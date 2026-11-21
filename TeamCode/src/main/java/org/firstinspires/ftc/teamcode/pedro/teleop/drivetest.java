@@ -41,11 +41,11 @@ public class drivetest extends LinearOpMode {
     private static final double FEEDER_INTAKE_TICKS_PER_SEC = FEEDER_INTAKE_RPM * FEEDER_TICKS_PER_REV / 60.0;
 
     // Launcher ("launcher"): goBILDA 6000 RPM motor (5203 1:1, 28 ticks/rev), velocity control.
-    // Left trigger toggles the launch sequence: launcher spins up first, and once it is
-    // at speed the feeder and intake start full speed (gate, not built yet, holds the balls).
+    // Left trigger toggles the launch sequence: launcher, feeder and intake all start
+    // together (gate, not built yet, holds the balls).
     private DcMotorEx launcherMotor;
     private static final double LAUNCHER_TICKS_PER_REV = 28;  // goBILDA 6000 RPM
-    private static final double LAUNCHER_TARGET_RPM = 5000;   // launcher speed (max ~6000)
+    private static final double LAUNCHER_TARGET_RPM = 3000;   // launcher speed (max ~6000)
     private static final double LAUNCHER_TOLERANCE_RPM = 150; // "at speed" window
     // PIDF for the launcher velocity loop. F = 32767 / max ticks/sec (6000 RPM = 2800 t/s) ~= 11.7
     private static final double LAUNCHER_P = 10.0;
@@ -55,7 +55,6 @@ public class drivetest extends LinearOpMode {
     private static final double SPINUP_FEEDER_POWER = 1.0;
     private static final double SPINUP_INTAKE_POWER = 1.0;
     private boolean launching = false;
-    private boolean launcherAtSpeed = false; // latched once reached, so feeding doesn't stop on dips
     private boolean lastLeftTrigger = false;
 
     @Override
@@ -134,15 +133,12 @@ public class drivetest extends LinearOpMode {
             boolean leftTrigger = gamepad1.left_trigger > 0.5;
             if (leftTrigger && !lastLeftTrigger) {
                 launching = !launching;
-                launcherAtSpeed = false;
                 gamepad1.rumble(200);
             }
             lastLeftTrigger = leftTrigger;
 
             double launcherRpm = Math.abs(launcherMotor.getVelocity()) * 60.0 / LAUNCHER_TICKS_PER_REV;
-            if (launching && Math.abs(launcherRpm - LAUNCHER_TARGET_RPM) < LAUNCHER_TOLERANCE_RPM) {
-                launcherAtSpeed = true;
-            }
+            boolean launcherAtSpeed = Math.abs(launcherRpm - LAUNCHER_TARGET_RPM) < LAUNCHER_TOLERANCE_RPM;
 
             // Work out what each motor should do, then set each one only once per loop
             // (setting a motor twice in one loop makes it stutter)
@@ -152,12 +148,10 @@ public class drivetest extends LinearOpMode {
             boolean feederSlow = false; // true = run feeder at FEEDER_INTAKE_RPM
 
             if (launching) {
-                // Step 1: spin the launcher up. Step 2: once at speed, feeder + intake full speed
+                // All three start at the same time; gate holds the balls until we shoot
                 launcherOn = true;
-                if (launcherAtSpeed) {
-                    feederPower = SPINUP_FEEDER_POWER;
-                    intakePower = SPINUP_INTAKE_POWER;
-                }
+                feederPower = SPINUP_FEEDER_POWER;
+                intakePower = SPINUP_INTAKE_POWER;
             } else if (intaking) {
                 intakePower = INTAKE_SPEED;
                 feederSlow = true;
@@ -182,7 +176,7 @@ public class drivetest extends LinearOpMode {
 
             telemetry.addData("Test: launcher (A) / feeder (B)", (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER" : ""));
             telemetry.addData("Intaking", intaking);
-            telemetry.addData("Launcher", launching ? (launcherAtSpeed ? "AT SPEED - FEEDING" : "SPINNING UP") : "OFF");
+            telemetry.addData("Launcher", launching ? (launcherAtSpeed ? "AT SPEED" : "SPINNING UP") : "OFF");
             telemetry.addData("Launcher RPM", "%.0f / %.0f", launcherRpm, LAUNCHER_TARGET_RPM);
             telemetry.addData("Feeder RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
             telemetry.addData("Turret power", turretPower);
