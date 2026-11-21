@@ -30,6 +30,7 @@ public class drivetest extends LinearOpMode {
     // Intake: same motor/settings as old drive.java ("intakeMotor", reversed, full power)
     private DcMotor intakeMotor;
     private static final double INTAKE_SPEED = 1.0;
+    private static final double EJECT_POWER = 1.0; // intake + feeder reverse speed when ejecting
     private boolean intaking = false;
     private boolean lastRightBumper = false;
 
@@ -45,7 +46,7 @@ public class drivetest extends LinearOpMode {
     // together (gate, not built yet, holds the balls).
     private DcMotorEx launcherMotor;
     private static final double LAUNCHER_TICKS_PER_REV = 28;  // goBILDA 6000 RPM
-    private static final double LAUNCHER_TARGET_RPM = 3000;   // launcher speed (max ~6000)
+    private static final double LAUNCHER_TARGET_RPM = 2450;
     private static final double LAUNCHER_TOLERANCE_RPM = 150; // "at speed" window
     // PIDF for the launcher velocity loop. F = 32767 / max ticks/sec (6000 RPM = 2800 t/s) ~= 11.7
     private static final double LAUNCHER_P = 10.0;
@@ -166,6 +167,15 @@ public class drivetest extends LinearOpMode {
                 feederSlow = false;
             }
 
+            // Eject (hold left bumper): run intake + feeder backwards to spit out pollen.
+            // Overrides everything else for those two motors.
+            boolean ejecting = gamepad1.left_bumper;
+            if (ejecting) {
+                intakePower = -EJECT_POWER;
+                feederPower = -EJECT_POWER;
+                feederSlow = false;
+            }
+
             launcherMotor.setVelocity(launcherOn ? LAUNCHER_TARGET_RPM * LAUNCHER_TICKS_PER_REV / 60.0 : 0);
             intakeMotor.setPower(intakePower);
             if (feederSlow) {
@@ -175,6 +185,7 @@ public class drivetest extends LinearOpMode {
             }
 
             telemetry.addData("Test: launcher (A) / feeder (B)", (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER" : ""));
+            telemetry.addData("Ejecting (LB)", ejecting);
             telemetry.addData("Intaking", intaking);
             telemetry.addData("Launcher", launching ? (launcherAtSpeed ? "AT SPEED" : "SPINNING UP") : "OFF");
             telemetry.addData("Launcher RPM", "%.0f / %.0f", launcherRpm, LAUNCHER_TARGET_RPM);
