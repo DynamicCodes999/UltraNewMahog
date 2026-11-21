@@ -36,7 +36,7 @@ public class drivetest extends LinearOpMode {
     // first ball rides up and sits under the gate; full speed during spin-up.
     private DcMotorEx feederMotor;
     private static final double FEEDER_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
-    private static final double FEEDER_INTAKE_RPM = 100;      // slow "stage the balls" speed
+    private static final double FEEDER_INTAKE_RPM = 150;      // slow "stage the balls" speed (was 100, +50%)
     private static final double FEEDER_INTAKE_TICKS_PER_SEC = FEEDER_INTAKE_RPM * FEEDER_TICKS_PER_REV / 60.0;
 
     // Launcher ("launcher"): left trigger toggles spin-up. While spun up the launcher,
@@ -67,6 +67,7 @@ public class drivetest extends LinearOpMode {
         feederMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
         launcherMotor = hardwareMap.get(DcMotor.class, "launcher");
+        launcherMotor.setDirection(DcMotorSimple.Direction.REVERSE);
         launcherMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT); // coast down
 
         leftBack.setDirection(DcMotor.Direction.REVERSE);
