@@ -49,12 +49,17 @@ public class drivetest extends LinearOpMode {
     private static final double LAUNCHER_TARGET_RPM = 2450;
     private static final double LAUNCHER_TOLERANCE_RPM = 150; // "at speed" window
     // PIDF for the launcher velocity loop. F = 32767 / max ticks/sec (6000 RPM = 2800 t/s) ~= 11.7
-    private static final double LAUNCHER_P = 10.0;
+    // P was 10: too weak, launcher recovered slowly after each ball. Raise if still slow,
+    // lower if the RPM oscillates/overshoots.
+    private static final double LAUNCHER_P = 60.0;
     private static final double LAUNCHER_I = 0.0;
     private static final double LAUNCHER_D = 0.0;
     private static final double LAUNCHER_F = 11.7;
     private static final double SPINUP_FEEDER_POWER = 1.0;
     private static final double SPINUP_INTAKE_POWER = 1.0;
+    // During the launch sequence the feeder only pushes a ball in while the launcher is
+    // at speed, so each ball waits for the launcher to recover. Set false to always feed.
+    private static final boolean FEED_ONLY_AT_SPEED = true;
     private boolean launching = false;
     private boolean lastLeftTrigger = false;
 
@@ -149,10 +154,15 @@ public class drivetest extends LinearOpMode {
             boolean feederSlow = false; // true = run feeder at FEEDER_INTAKE_RPM
 
             if (launching) {
-                // All three start at the same time; gate holds the balls until we shoot
+                // All three start at the same time; gate holds the balls until we shoot.
+                // Feeder pauses whenever the launcher drops below speed (after each ball)
+                // and resumes once it has recovered.
                 launcherOn = true;
-                feederPower = SPINUP_FEEDER_POWER;
                 intakePower = SPINUP_INTAKE_POWER;
+                boolean launcherFastEnough = launcherRpm >= LAUNCHER_TARGET_RPM - LAUNCHER_TOLERANCE_RPM;
+                if (!FEED_ONLY_AT_SPEED || launcherFastEnough) {
+                    feederPower = SPINUP_FEEDER_POWER;
+                }
             } else if (intaking) {
                 intakePower = INTAKE_SPEED;
                 feederSlow = true;
