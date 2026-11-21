@@ -19,7 +19,12 @@ public class drivetest extends LinearOpMode {
 
     // Turret: Axon servo in continuous mode ("turretspin" in the hub config)
     private CRServo turretSpin;
-    private static final double TURRET_POWER = 0.5; // raise/lower to change turret speed
+    private static final double TURRET_POWER = 0.3;      // nudge speed
+    private static final double TURRET_NUDGE_SEC = 0.1;  // how long each tap spins (bigger = bigger step)
+    private double turretDirection = 0;                  // -1 left, +1 right, 0 stopped
+    private boolean lastDpadLeft = false;
+    private boolean lastDpadRight = false;
+    private final ElapsedTime turretTimer = new ElapsedTime();
 
     // Intake: same motor/settings as old drive.java ("intakeMotor", reversed, full power)
     private DcMotor intakeMotor;
@@ -86,13 +91,23 @@ public class drivetest extends LinearOpMode {
             rightBack.setPower((y + x) - rz);
             rightFront.setPower((y - x) - rz);
 
-            // Turret: hold dpad left/right to spin
-            double turretPower = 0;
-            if (gamepad1.dpad_left || gamepad2.dpad_left) {
-                turretPower = -TURRET_POWER;
-            } else if (gamepad1.dpad_right || gamepad2.dpad_right) {
-                turretPower = TURRET_POWER;
+            // Turret: each tap of dpad left/right spins it a small step, then stops
+            boolean dpadLeft = gamepad1.dpad_left || gamepad2.dpad_left;
+            boolean dpadRight = gamepad1.dpad_right || gamepad2.dpad_right;
+            if (dpadLeft && !lastDpadLeft) {
+                turretDirection = -1;
+                turretTimer.reset();
+            } else if (dpadRight && !lastDpadRight) {
+                turretDirection = 1;
+                turretTimer.reset();
             }
+            lastDpadLeft = dpadLeft;
+            lastDpadRight = dpadRight;
+
+            if (turretTimer.seconds() > TURRET_NUDGE_SEC) {
+                turretDirection = 0; // step finished
+            }
+            double turretPower = turretDirection * TURRET_POWER;
             turretSpin.setPower(turretPower);
 
             // Intake: press right bumper to toggle
