@@ -4,6 +4,7 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
 /**
  * Drive-only version of drive.java: just the four mecanum wheels.
@@ -18,6 +19,12 @@ public class drivetest extends LinearOpMode {
     private CRServo turretSpin;
     private static final double TURRET_POWER = 0.5; // raise/lower to change turret speed
 
+    // Intake: same motor/settings as old drive.java ("intakeMotor", reversed, full power)
+    private DcMotor intakeMotor;
+    private static final double INTAKE_SPEED = 1.0;
+    private boolean intaking = false;
+    private boolean lastRightBumper = false;
+
     @Override
     public void runOpMode() {
         rightFront = hardwareMap.get(DcMotor.class, "rightFront");
@@ -25,6 +32,8 @@ public class drivetest extends LinearOpMode {
         leftBack = hardwareMap.get(DcMotor.class, "leftBack");
         leftFront = hardwareMap.get(DcMotor.class, "leftFront");
         turretSpin = hardwareMap.get(CRServo.class, "turretspin");
+        intakeMotor = hardwareMap.get(DcMotor.class, "intakeMotor");
+        intakeMotor.setDirection(DcMotorSimple.Direction.REVERSE);
 
         leftBack.setDirection(DcMotor.Direction.REVERSE);
         leftFront.setDirection(DcMotor.Direction.REVERSE);
@@ -57,6 +66,15 @@ public class drivetest extends LinearOpMode {
             }
             turretSpin.setPower(turretPower);
 
+            // Intake: press right bumper (gamepad1) once = on, press again = off
+            if (gamepad1.right_bumper && !lastRightBumper) {
+                intaking = !intaking;
+                intakeMotor.setPower(intaking ? INTAKE_SPEED : 0);
+                gamepad1.rumble(200);
+            }
+            lastRightBumper = gamepad1.right_bumper;
+
+            telemetry.addData("Intaking", intaking);
             telemetry.addData("Turret power", turretPower);
             telemetry.addData("Drive (y)", y);
             telemetry.addData("Strafe (x)", x);
