@@ -51,11 +51,12 @@ public class drivetest extends LinearOpMode {
         rightBack = hardwareMap.get(DcMotor.class, "rightBack");
         leftBack = hardwareMap.get(DcMotor.class, "leftBack");
         leftFront = hardwareMap.get(DcMotor.class, "leftFront");
-        turretSpin = hardwareMap.get(CRServo.class, "turretspin");
+        turretSpin = hardwareMap.get(CRServo.class, "axon");
         intakeMotor = hardwareMap.get(DcMotor.class, "intake");
         intakeMotor.setDirection(DcMotorSimple.Direction.REVERSE);
 
         feederMotor = hardwareMap.get(DcMotorEx.class, "feeder");
+        feederMotor.setDirection(DcMotorSimple.Direction.REVERSE);
         feederMotor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         feederMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER); // needs encoder cable plugged in
         feederMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
@@ -112,28 +113,38 @@ public class drivetest extends LinearOpMode {
 
             boolean launcherReady = launching && spinUpTimer.seconds() >= SPINUP_TIME_SEC;
 
+            // Work out what each motor should do, then set each one only once per loop
+            // (setting a motor twice in one loop makes it stutter)
+            double launcherPower = 0;
+            double intakePower = 0;
+            double feederPower = 0;
+            boolean feederSlow = false; // true = run feeder at ~100 RPM
+
             if (launching) {
                 // Everything full speed; gate holds the balls until we shoot
-                launcherMotor.setPower(LAUNCHER_POWER);
-                feederMotor.setPower(SPINUP_FEEDER_POWER);
-                intakeMotor.setPower(SPINUP_INTAKE_POWER);
-            } else {
-                launcherMotor.setPower(0);
-                if (intaking) {
-                    intakeMotor.setPower(INTAKE_SPEED);
-                    feederMotor.setVelocity(FEEDER_INTAKE_TICKS_PER_SEC); // ~100 RPM
-                } else {
-                    intakeMotor.setPower(0);
-                    feederMotor.setPower(0);
-                }
+                launcherPower = LAUNCHER_POWER;
+                feederPower = SPINUP_FEEDER_POWER;
+                intakePower = SPINUP_INTAKE_POWER;
+            } else if (intaking) {
+                intakePower = INTAKE_SPEED;
+                feederSlow = true;
             }
 
             // Test buttons (hold): run one motor on its own, overrides the above
             if (gamepad1.a) {
-                launcherMotor.setPower(LAUNCHER_POWER); // A = launcher only
+                launcherPower = LAUNCHER_POWER; // A = launcher only
             }
             if (gamepad1.b) {
-                feederMotor.setPower(SPINUP_FEEDER_POWER); // B = feeder only
+                feederPower = SPINUP_FEEDER_POWER; // B = feeder only
+                feederSlow = false;
+            }
+
+            launcherMotor.setPower(launcherPower);
+            intakeMotor.setPower(intakePower);
+            if (feederSlow) {
+                feederMotor.setVelocity(FEEDER_INTAKE_TICKS_PER_SEC); // ~100 RPM
+            } else {
+                feederMotor.setPower(feederPower);
             }
 
             telemetry.addData("Test: launcher (A) / feeder (B)", (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER" : ""));
