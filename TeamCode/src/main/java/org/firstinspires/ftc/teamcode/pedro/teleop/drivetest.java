@@ -4,7 +4,9 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 /**
  * Drive-only version of drive.java: just the four mecanum wheels.
@@ -25,6 +27,24 @@ public class drivetest extends LinearOpMode {
     private boolean intaking = false;
     private boolean lastRightBumper = false;
 
+    // Feeder: goBILDA 1150 RPM motor ("feeder"). Runs slow while intaking so the
+    // first ball rides up and sits under the gate; full speed during spin-up.
+    private DcMotorEx feederMotor;
+    private static final double FEEDER_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
+    private static final double FEEDER_INTAKE_RPM = 100;      // slow "stage the balls" speed
+    private static final double FEEDER_INTAKE_TICKS_PER_SEC = FEEDER_INTAKE_RPM * FEEDER_TICKS_PER_REV / 60.0;
+
+    // Launcher ("launcher"): left trigger toggles spin-up. While spun up the launcher,
+    // feeder and intake all run full speed; the gate (not built yet) holds the balls.
+    private DcMotor launcherMotor;
+    private static final double LAUNCHER_POWER = 1.0;
+    private static final double SPINUP_FEEDER_POWER = 1.0;
+    private static final double SPINUP_INTAKE_POWER = 1.0;
+    private static final double SPINUP_TIME_SEC = 1.5;        // time to reach speed
+    private boolean launching = false;
+    private boolean lastLeftTrigger = false;
+    private final ElapsedTime spinUpTimer = new ElapsedTime();
+
     @Override
     public void runOpMode() {
         rightFront = hardwareMap.get(DcMotor.class, "rightFront");
@@ -32,8 +52,16 @@ public class drivetest extends LinearOpMode {
         leftBack = hardwareMap.get(DcMotor.class, "leftBack");
         leftFront = hardwareMap.get(DcMotor.class, "leftFront");
         turretSpin = hardwareMap.get(CRServo.class, "turretspin");
-        intakeMotor = hardwareMap.get(DcMotor.class, "intakeMotor");
+        intakeMotor = hardwareMap.get(DcMotor.class, "intake");
         intakeMotor.setDirection(DcMotorSimple.Direction.REVERSE);
+
+        feederMotor = hardwareMap.get(DcMotorEx.class, "feeder");
+        feederMotor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        feederMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER); // needs encoder cable plugged in
+        feederMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+
+        launcherMotor = hardwareMap.get(DcMotor.class, "launcher");
+        launcherMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT); // coast down
 
         leftBack.setDirection(DcMotor.Direction.REVERSE);
         leftFront.setDirection(DcMotor.Direction.REVERSE);
@@ -57,7 +85,7 @@ public class drivetest extends LinearOpMode {
             rightBack.setPower((y + x) - rz);
             rightFront.setPower((y - x) - rz);
 
-            // Turret: hold dpad left/right (either gamepad) to spin, release to stop
+            // Turret: hold dpad left/right to spin
             double turretPower = 0;
             if (gamepad1.dpad_left || gamepad2.dpad_left) {
                 turretPower = -TURRET_POWER;
@@ -66,15 +94,43 @@ public class drivetest extends LinearOpMode {
             }
             turretSpin.setPower(turretPower);
 
-            // Intake: press right bumper (gamepad1) once = on, press again = off
+            // Intake: press right bumper to toggle
             if (gamepad1.right_bumper && !lastRightBumper) {
                 intaking = !intaking;
-                intakeMotor.setPower(intaking ? INTAKE_SPEED : 0);
                 gamepad1.rumble(200);
             }
             lastRightBumper = gamepad1.right_bumper;
 
+            // Launcher spin-up: press left trigger to toggle
+            boolean leftTrigger = gamepad1.left_trigger > 0.5;
+            if (leftTrigger && !lastLeftTrigger) {
+                launching = !launching;
+                if (launching) spinUpTimer.reset();
+                gamepad1.rumble(200);
+            }
+            lastLeftTrigger = leftTrigger;
+
+            boolean launcherReady = launching && spinUpTimer.seconds() >= SPINUP_TIME_SEC;
+
+            if (launching) {
+                // Everything full speed; gate holds the balls until we shoot
+                launcherMotor.setPower(LAUNCHER_POWER);
+                feederMotor.setPower(SPINUP_FEEDER_POWER);
+                intakeMotor.setPower(SPINUP_INTAKE_POWER);
+            } else {
+                launcherMotor.setPower(0);
+                if (intaking) {
+                    intakeMotor.setPower(INTAKE_SPEED);
+                    feederMotor.setVelocity(FEEDER_INTAKE_TICKS_PER_SEC); // ~100 RPM
+                } else {
+                    intakeMotor.setPower(0);
+                    feederMotor.setPower(0);
+                }
+            }
+
             telemetry.addData("Intaking", intaking);
+            telemetry.addData("Launcher", launching ? (launcherReady ? "READY" : "SPINNING UP") : "OFF");
+            telemetry.addData("Feeder RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
             telemetry.addData("Turret power", turretPower);
             telemetry.addData("Drive (y)", y);
             telemetry.addData("Strafe (x)", x);
