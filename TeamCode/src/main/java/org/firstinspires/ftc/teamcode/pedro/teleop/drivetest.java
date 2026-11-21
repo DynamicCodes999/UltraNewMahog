@@ -57,9 +57,9 @@ public class drivetest extends LinearOpMode {
     private static final double LAUNCHER_F = 11.7;
     private static final double SPINUP_FEEDER_POWER = 1.0;
     private static final double SPINUP_INTAKE_POWER = 1.0;
-    // During the launch sequence the feeder only pushes a ball in while the launcher is
-    // at speed, so each ball waits for the launcher to recover. Set false to always feed.
-    private static final boolean FEED_ONLY_AT_SPEED = true;
+    // Fast recovery: whenever the launcher is this far below target, give it full power
+    // instead of waiting on the PIDF, so it gets back to speed between balls quicker.
+    private static final double BOOST_BELOW_RPM = 100;
     private boolean launching = false;
     private boolean lastLeftTrigger = false;
 
@@ -154,15 +154,10 @@ public class drivetest extends LinearOpMode {
             boolean feederSlow = false; // true = run feeder at FEEDER_INTAKE_RPM
 
             if (launching) {
-                // All three start at the same time; gate holds the balls until we shoot.
-                // Feeder pauses whenever the launcher drops below speed (after each ball)
-                // and resumes once it has recovered.
+                // All three start at the same time and run continuously (no pausing)
                 launcherOn = true;
                 intakePower = SPINUP_INTAKE_POWER;
-                boolean launcherFastEnough = launcherRpm >= LAUNCHER_TARGET_RPM - LAUNCHER_TOLERANCE_RPM;
-                if (!FEED_ONLY_AT_SPEED || launcherFastEnough) {
-                    feederPower = SPINUP_FEEDER_POWER;
-                }
+                feederPower = SPINUP_FEEDER_POWER;
             } else if (intaking) {
                 intakePower = INTAKE_SPEED;
                 feederSlow = true;
@@ -186,7 +181,14 @@ public class drivetest extends LinearOpMode {
                 feederSlow = false;
             }
 
-            launcherMotor.setVelocity(launcherOn ? LAUNCHER_TARGET_RPM * LAUNCHER_TICKS_PER_REV / 60.0 : 0);
+            boolean boosting = launcherOn && launcherRpm < LAUNCHER_TARGET_RPM - BOOST_BELOW_RPM;
+            if (!launcherOn) {
+                launcherMotor.setVelocity(0);
+            } else if (boosting) {
+                launcherMotor.setPower(1.0); // full power to recover speed fast after a ball
+            } else {
+                launcherMotor.setVelocity(LAUNCHER_TARGET_RPM * LAUNCHER_TICKS_PER_REV / 60.0); // PIDF hold
+            }
             intakeMotor.setPower(intakePower);
             if (feederSlow) {
                 feederMotor.setVelocity(FEEDER_INTAKE_TICKS_PER_SEC); // ~100 RPM
@@ -198,7 +200,7 @@ public class drivetest extends LinearOpMode {
             telemetry.addData("Ejecting (LB)", ejecting);
             telemetry.addData("Intaking", intaking);
             telemetry.addData("Launcher", launching ? (launcherAtSpeed ? "AT SPEED" : "SPINNING UP") : "OFF");
-            telemetry.addData("Launcher RPM", "%.0f / %.0f", launcherRpm, LAUNCHER_TARGET_RPM);
+            telemetry.addData("Launcher RPM", "%.0f / %.0f%s", launcherRpm, LAUNCHER_TARGET_RPM, boosting ? "  BOOST" : "");
             telemetry.addData("Feeder RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
             telemetry.addData("Turret power", turretPower);
             telemetry.addData("Drive (y)", y);
