@@ -128,6 +128,15 @@ public class drivetest extends LinearOpMode {
                 }
             }
 
+            // Test buttons (hold): run one motor on its own, overrides the above
+            if (gamepad1.a) {
+                launcherMotor.setPower(LAUNCHER_POWER); // A = launcher only
+            }
+            if (gamepad1.b) {
+                feederMotor.setPower(SPINUP_FEEDER_POWER); // B = feeder only
+            }
+
+            telemetry.addData("Test: launcher (A) / feeder (B)", (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER" : ""));
             telemetry.addData("Intaking", intaking);
             telemetry.addData("Launcher", launching ? (launcherReady ? "READY" : "SPINNING UP") : "OFF");
             telemetry.addData("Feeder RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
