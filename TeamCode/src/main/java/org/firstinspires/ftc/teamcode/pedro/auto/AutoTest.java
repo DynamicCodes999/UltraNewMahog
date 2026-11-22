@@ -37,8 +37,8 @@ import java.util.Locale;
  *                      to park. Needs Pedro set up in Constants.
  *  2 DRIVE STRAIGHT    Drives forward X in and back, over and over, shows the stopping error.
  *                      Checks that Pedro is tuned.
- *  3 FULL ROUTE        Drives the whole scrimmage route on the real field: preloads -> GARDEN
- *                      sweep -> shoot spot -> flower -> shoot spot -> park in the loading zone. Pretend shoot/grab = it
+ *  3 FULL ROUTE        Drives the whole route on the real field: preloads at the start spot ->
+ *                      GARDEN -> back to the same spot -> flower -> same spot -> loading zone. Pretend shoot/grab = it
  *                      just stops. Checks the FieldMap spots (does it reach the flowers?).
  *  4 AVOID OBSTACLE    Drive straight with a pretend obstacle in the middle; it must go around.
  *                      Checks the path planner (Marrow Weaver).
@@ -134,28 +134,26 @@ public class AutoTest extends LinearOpMode {
         drive.addObstacle(map.hiveZone());
         double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
 
-        // The scrimmage route (like the top teams):
-        //   preloads TIP the hive (audience cell up at the start) -> GARDEN -> shoot at the new
-        //   up cell (far) -> fastest flower -> shoot again (8 pollen = 2nd tip) -> park
-        org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell farCell =
-                org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell.FAR;
+        // Your route: preloads from the start spot (tips the hive) -> GARDEN -> back to the SAME
+        // spot, shoot -> nearest flower -> same spot, shoot (2nd tip) -> park in the loading zone.
+        // The turret aims at whichever cell is up, so every shot is from the same spot.
         AutoSettings.Flower garden = AutoSettings.Flower.GARDEN;
-        Pose shootFar = map.shootSpot(farCell, false);
+        Pose shootSpot = map.start(startSpot);
         AutoSettings.Flower flower =
-                map.flower(AutoSettings.Flower.ALLIANCE_WALL).distance(shootFar)
-                        <= map.flower(AutoSettings.Flower.SCORING_SIDE).distance(shootFar)
+                map.flower(AutoSettings.Flower.ALLIANCE_WALL).distance(shootSpot)
+                        <= map.flower(AutoSettings.Flower.SCORING_SIDE).distance(shootSpot)
                         ? AutoSettings.Flower.ALLIANCE_WALL : AutoSettings.Flower.SCORING_SIDE;
         Pose parkA = map.park(AutoSettings.ParkSpot.A), parkB = map.park(AutoSettings.ParkSpot.B);
-        Pose park = shootFar.distance(parkA) <= shootFar.distance(parkB) ? parkA : parkB;
+        Pose park = shootSpot.distance(parkA) <= shootSpot.distance(parkB) ? parkA : parkB;
 
         Leg[] legs = {
                 new Leg("PRETEND shoot 4 preloads (tips the hive)", null, 0, false, 1),
                 new Leg("to the GARDEN (rolling)", map.flowerApproach(garden), fast, true, 0),
-                new Leg("sweep the garden + PRETEND intake", map.flower(garden), slow, false, 1),
-                new Leg("to the shooting spot (far cell up) + PRETEND shoot", shootFar, fast, false, 1),
+                new Leg("garden pickup + PRETEND intake", map.flower(garden), slow, false, 1),
+                new Leg("back to the same spot + PRETEND shoot", shootSpot, fast, false, 1),
                 new Leg("to " + flower + " (rolling)", map.flowerApproach(flower), fast, true, 0),
                 new Leg("creep into " + flower + " + PRETEND intake", map.flower(flower), slow, false, 1),
-                new Leg("back to the shooting spot + PRETEND shoot (2nd tip)", shootFar, fast, false, 1),
+                new Leg("back to the same spot + PRETEND shoot (2nd tip)", shootSpot, fast, false, 1),
                 new Leg("park in the loading zone", park, fast, false, 0),
         };
 

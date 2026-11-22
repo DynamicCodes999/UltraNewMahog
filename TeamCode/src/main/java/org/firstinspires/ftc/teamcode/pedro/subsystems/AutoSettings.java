@@ -113,6 +113,15 @@ public class AutoSettings {
         @Override public String toString() { return label; }
     }
 
+    /** Where to shoot from. The turret aims at whichever cell is up, so one spot can do both. */
+    public enum ShootSpot {
+        SAME_SPOT("Same spot every time (where the preloads were shot)"),
+        NEAREST("Whichever shooting spot is closest"),
+        UP_CELL("The spot in front of the up cell");
+        public final String label; ShootSpot(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
     // ---- chosen values (defaults if the menu is skipped) ----
     public Alliance alliance = Alliance.RED;
     public StartSpot start = StartSpot.AUDIENCE_WALL;
@@ -129,6 +138,7 @@ public class AutoSettings {
     public Speed speed = Speed.SAFE;
     public PretendTip pretendTip = PretendTip.REALISTIC;
     /** Go to the garden on the first trip (it's right by the audience-wall start), then fastest. */
+    public ShootSpot shootSpot = ShootSpot.SAME_SPOT;
     public boolean gardenFirst = false;   // our 3 in intake can only reach ~1-2 garden balls
 
     /** Queue every question. Call prompter.run() every INIT loop until it's done. */
@@ -142,6 +152,7 @@ public class AutoSettings {
              .prompt("delay", new ValuePrompt<>("START DELAY (s)", Integer.class, 0, 10, 0, 1))
              .prompt("trips", new OptionPrompt<>("TRIPS - pickup -> grab -> shoot = 1 trip", Trips.class))
              .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (our intake reaches only ~1-2 garden balls) (yes = garden on trip 1, then the fastest flower)", false))
+             .prompt("shootSpot", new OptionPrompt<>("SHOOTING SPOT", ShootSpot.class))
              .prompt("pretendTip", new OptionPrompt<>("PRETEND HIVE TIP - when should it happen?", PretendTip.class))
              .prompt("speed", new OptionPrompt<>("SPEED", Speed.class))
              .showSummary();
@@ -159,6 +170,7 @@ public class AutoSettings {
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
          .prompt("flowerEmpty", new OptionPrompt<>("IF A FLOWER IS EMPTY", IfFlowerEmpty.class))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
+         .prompt("shootSpot", new OptionPrompt<>("SHOOTING SPOT", ShootSpot.class))
          .prompt("blocked", new OptionPrompt<>("IF A ROBOT BLOCKS OUR SHOT", IfShotBlocked.class))
          .prompt("tips", new OptionPrompt<>("IF THE HIVE TIPS", IfHiveTips.class))
          .prompt("partner", new OptionPrompt<>("PARTNER WORKS IN (we stay out)", PartnerSide.class))
@@ -187,6 +199,7 @@ public class AutoSettings {
         s.speed = p.getOrDefault("speed", s.speed);
         s.pretendTip = p.getOrDefault("pretendTip", s.pretendTip);
         s.gardenFirst = p.getOrDefault("gardenFirst", s.gardenFirst);
+        s.shootSpot = p.getOrDefault("shootSpot", s.shootSpot);
         if (s.trips.count == 0) s.flowers.clear();
         return s;
     }

@@ -171,6 +171,8 @@ public class SmartAuto extends LinearOpMode {
     private final Map<Flower, Double> emptyAt = new EnumMap<>(Flower.class);
     private final ElapsedTime replanTimer = new ElapsedTime();
     private Cell shootCell = Cell.AUDIENCE;
+    /** Where the preloads were shot from (used by "same spot every time"). */
+    private Pose homeSpot = null;
     private boolean useBackupSpot = false;
     private boolean firing = false;
     private boolean forceFire = false;
@@ -345,8 +347,7 @@ public class SmartAuto extends LinearOpMode {
 
             case DRIVE_TO_SHOOT:
                 // Hive tipped on the way: change to the new up cell's spot
-                if (settings.ifHiveTips == IfHiveTips.GO_TO_UP_SIDE && tracker.isTipConfirmed()
-                        && upCell() != shootCell) {
+                if (tipMovesUs()) {
                     goShoot("hive tipped: " + upCell() + " is up now, switching spots");
                     break;
                 }
@@ -460,8 +461,7 @@ public class SmartAuto extends LinearOpMode {
                 || (tracker.hasTarget() && tracker.getTargetCell() != tracker.getUpCell());
 
         // Hive tipped while we're here
-        if (pedro && settings.ifHiveTips == IfHiveTips.GO_TO_UP_SIDE && tracker.isTipConfirmed()
-                && upCell() != shootCell && !firing) {
+        if (pedro && !firing && tipMovesUs()) {
             goShoot("hive tipped: moving to the " + upCell() + " spot");
             return;
         }
@@ -523,7 +523,7 @@ public class SmartAuto extends LinearOpMode {
 
         // Running out of time: shoot what we have instead of waiting for a full load
         if (balls.balls() > 0) {
-            Pose spot = map.shootSpot(upCell(), false);
+            Pose spot = shootSpotFor(upCell(), false, follower.pose());
             double finish = drive.estimateFromHere(spot) + SHOOT_EST_SEC
                     + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
             if (timeLeft() < finish + 0.5) {
@@ -563,8 +563,7 @@ public class SmartAuto extends LinearOpMode {
 
     /** PRETEND shooting: the moment the robot is at the spot and stopped, every ball is fired. */
     private void runPretendShoot(boolean pedro) {
-        if (pedro && settings.ifHiveTips == IfHiveTips.GO_TO_UP_SIDE && tracker.isTipConfirmed()
-                && upCell() != shootCell) {
+        if (pedro && tipMovesUs()) {
             goShoot("hive tipped: moving to the " + upCell() + " spot");
             return;
         }
@@ -674,7 +673,7 @@ public class SmartAuto extends LinearOpMode {
      */
     private boolean retryIntake(String reason) {
         if (follower == null || intakeTry >= MAX_INTAKE_RETRIES) return false;
-        Pose spot = map.shootSpot(upCell(), false);
+        Pose spot = shootSpotFor(upCell(), false, follower.pose());
         Pose back = backOutPose(currentFlower);
         double need = drive.estimateFromHere(back) + drive.estimateSec(back, map.flower(currentFlower)) + INTAKE_EST_SEC
                 + drive.estimateSec(map.flower(currentFlower), spot) + SHOOT_EST_SEC
@@ -714,6 +713,7 @@ public class SmartAuto extends LinearOpMode {
     // ================= DECISIONS =================
 
     private void shotDone(String reason) {
+        if (homeSpot == null && follower != null) homeSpot = follower.pose();   // where the preloads were shot
         firing = false;
         forceFire = false;
         jamRetries = 0;
@@ -730,7 +730,7 @@ public class SmartAuto extends LinearOpMode {
         Flower f = bestFlower();
         if (f == null) { goPark(reason + ". No usable flowers right now"); return; }
 
-        Pose spot = map.shootSpot(upCell(), false);
+        Pose spot = shootSpotFor(upCell(), false, follower.pose());
         double need = tripCost(f) + SHOOT_EST_SEC + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
         if (timeLeft() < need) {
             goPark(String.format(Locale.US, "%s. Trip to %s needs %.1f s, only %.1f s left",
@@ -752,7 +752,7 @@ public class SmartAuto extends LinearOpMode {
     /** Seconds: here -> flower -> grab -> the shooting spot for the cell that's up RIGHT NOW. */
     private double tripCost(Flower f) {
         return drive.estimateFromHere(map.flowerApproach(f)) + INTAKE_EST_SEC
-                + drive.estimateSec(map.flower(f), map.shootSpot(upCell(), false));
+                + drive.estimateSec(map.flower(f), shootSpotFor(upCell(), false, map.flower(f)));
     }
 
     /** Garden first (if chosen) on trip 1, otherwise the fastest usable pickup spot. */
@@ -786,7 +786,7 @@ public class SmartAuto extends LinearOpMode {
         ballFinder.lookAtHive();        // shooting needs a fresh look at the hive
         shootCell = upCell();
         if (follower == null) { enter(Step.SHOOT, reason); return; }
-        drive.goTo(map.shootSpot(shootCell, useBackupSpot));
+        drive.goTo(shootSpotFor(shootCell, useBackupSpot, follower.pose()));
         enter(Step.DRIVE_TO_SHOOT, reason + " (" + shootCell + " up" + (useBackupSpot ? ", backup spot" : "") + ")");
     }
 
@@ -843,11 +843,47 @@ public class SmartAuto extends LinearOpMode {
 
     private Pose currentTarget() {
         switch (step) {
-            case DRIVE_TO_SHOOT: return map.shootSpot(shootCell, useBackupSpot);
+            case DRIVE_TO_SHOOT: return shootSpotFor(shootCell, useBackupSpot, follower.pose());
             case DRIVE_TO_FLOWER: return currentFlower == null ? null : map.flowerApproach(currentFlower);
             case PARK: return parkPose();
             default: return null;
         }
+    }
+
+    /**
+     * Where to shoot from, per the menu's SHOOTING SPOT choice. The turret aims at whichever
+     * cell is up, so one spot can work for both cells.
+     *   SAME_SPOT   the spot the preloads were shot from, every time
+     *   NEAREST     whichever shooting spot is closest to 'from'
+     *   UP_CELL     the spot in front of the up cell
+     * backup = the backup spot when the shot is blocked.
+     */
+    private Pose shootSpotFor(Cell cell, boolean backup, Pose from) {
+        if (backup) return map.shootSpot(cell, true);
+        switch (settings.shootSpot) {
+            case SAME_SPOT:
+                return homeSpot != null ? homeSpot : map.shootSpot(cell, false);
+            case NEAREST: {
+                Pose a = map.shootSpot(Cell.AUDIENCE, false), f = map.shootSpot(Cell.FAR, false);
+                return from.distance(a) <= from.distance(f) ? a : f;
+            }
+            default:
+                return map.shootSpot(cell, false);
+        }
+    }
+
+    /**
+     * The hive tipped: does that mean DRIVING somewhere? Only if the menu says follow the up cell
+     * AND the new cell's shooting spot is a different place. Otherwise the turret just aims at
+     * the new up cell from where we are.
+     */
+    private boolean tipMovesUs() {
+        Cell u = upCell();
+        if (u == shootCell || !tracker.isTipConfirmed() || settings.ifHiveTips != IfHiveTips.GO_TO_UP_SIDE) return false;
+        Pose here = follower.pose();
+        boolean moves = shootSpotFor(u, useBackupSpot, here).distance(shootSpotFor(shootCell, useBackupSpot, here)) > 2;
+        if (!moves) { shootCell = u; note("hive tipped: " + u + " is up, aiming at it from the same spot"); }
+        return moves;
     }
 
     private boolean readyToFire() {
