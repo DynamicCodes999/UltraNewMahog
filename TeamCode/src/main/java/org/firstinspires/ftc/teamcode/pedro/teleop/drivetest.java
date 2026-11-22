@@ -60,8 +60,7 @@ public class drivetest extends LinearOpMode {
     private static final double LAUNCHER_D = 0.0;
     private static final double LAUNCHER_F = 11.7;
     private static final double SPINUP_FEEDER_POWER = 1.0;
-    private static final double SPINUP_INTAKE_RPM = 420;   // intake speed during the launch sequence
-    private static final double SPINUP_INTAKE_POWER = SPINUP_INTAKE_RPM / INTAKE_RPM; // as a fraction of INTAKE_RPM
+    private static final double SPINUP_INTAKE_POWER = 1.0; // 1.0 = INTAKE_RPM
     // Fast recovery: whenever the launcher is this far below target, give it full power
     // instead of waiting on the PIDF, so it gets back to speed between balls quicker.
     private static final double BOOST_BELOW_RPM = 100;
