@@ -65,8 +65,24 @@ public class SmartAuto extends LinearOpMode {
      */
     public static boolean PRETEND_MECHANISMS = true;
     public static int PRETEND_BALLS_PER_FLOWER = 3;
+    /** Pretend the very first grab of the match misses, to show the robot retrying. */
+    public static boolean PRETEND_FIRST_GRAB_MISSES = true;
     /** "Stopped" = slower than this (in/s). */
     public static double PRETEND_SETTLED_SPEED = 2;
+
+    // ---- RETRIES: don't give up after one failed attempt (like Marrow's RetryCommand idea) ----
+    /** Failed grab at a flower: back out, realign, and try again this many times. */
+    public static int MAX_INTAKE_RETRIES = 2;
+    /** Back out this far before re-trying a grab. */
+    public static double RETRY_BACK_IN = 6;
+    /** Each retry shifts sideways this much (alternating left/right) to realign... */
+    public static double RETRY_SIDE_IN = 3;
+    /** ...and pushes this much deeper into the flower than the last try. */
+    public static double RETRY_EXTRA_REACH_IN = 1.5;
+    /** Missed a loose ball: re-detect and chase again this many times. */
+    public static int MAX_CHASE_RETRIES = 2;
+    /** Jam while shooting: eject and re-try feeding this many times. */
+    public static int MAX_JAM_RETRIES = 2;
 
     /** Ball hunting: look at the floor this long before giving up. */
     public static double SEARCH_LOOK_SEC = 1.0;
@@ -102,7 +118,7 @@ public class SmartAuto extends LinearOpMode {
     public static double BACK_OFF_IN = 5;
     public static int MAX_STUCK_PER_TARGET = 2;
 
-    enum Step { DELAY, DRIVE_TO_SHOOT, SHOOT, JAM_CLEAR, DRIVE_TO_FLOWER, INTAKE, SEARCH, CHASE, BACK_OFF, PARK, PARKED, DONE }
+    enum Step { DELAY, DRIVE_TO_SHOOT, SHOOT, JAM_CLEAR, DRIVE_TO_FLOWER, INTAKE, RETRY_INTAKE, SEARCH, CHASE, BACK_OFF, PARK, PARKED, DONE }
 
     // hardware / subsystems
     private Follower follower;
@@ -116,6 +132,10 @@ public class SmartAuto extends LinearOpMode {
     private BallFinder ballFinder;
     private final Map<Flower, Integer> pretendFlowerBalls = new EnumMap<>(Flower.class);
     private boolean pretendTipped = false;
+    private int intakeTry = 0;          // 0 = first attempt at this flower
+    private int attemptStartBalls = 0;  // balls when this attempt started
+    private int chaseTries = 0;
+    private boolean pretendMissDone = false;
     private int volleys = 0;
     private Pose chaseTarget = null;
     private int chaseStartBalls = 0;
@@ -339,12 +359,27 @@ public class SmartAuto extends LinearOpMode {
                 if (drive.distanceToTarget() < INTAKE_EARLY_IN) shooter.setIntaking(true);
                 if (drive.arrived()) {
                     drive.goTo(map.flower(currentFlower), INTAKE_POWER);
+                    attemptStartBalls = balls.balls();
                     enter(Step.INTAKE, "creeping into " + currentFlower);
                 }
                 break;
 
             case INTAKE:
                 runIntake();
+                break;
+
+            case RETRY_INTAKE:
+                // backed out: now realign (shift sideways, reach deeper) and creep in again
+                shooter.setIntaking(true);
+                if (drive.isStuck()) { handleStuck(); break; }
+                if (drive.arrived()) {
+                    drive.goTo(retryPose(currentFlower, intakeTry), INTAKE_POWER);
+                    creepDone = false;
+                    lastGrabs = balls.grabsTotal();
+                    attemptStartBalls = balls.balls();
+                    enter(Step.INTAKE, "re-creeping into " + currentFlower + " (try " + (intakeTry + 1)
+                            + " of " + (MAX_INTAKE_RETRIES + 1) + ")");
+                }
                 break;
 
             case SEARCH:
@@ -429,12 +464,12 @@ public class SmartAuto extends LinearOpMode {
 
         // Feeding but nothing coming out
         if (firing && balls.secSinceShot() > NO_SHOT_SEC) {
-            if (jamRetries == 0) {
+            if (jamRetries < MAX_JAM_RETRIES) {
                 jamRetries++;
-                enter(Step.JAM_CLEAR, "no shot detected: clearing a jam");
+                enter(Step.JAM_CLEAR, "no shot detected: clearing a jam (retry " + jamRetries + " of " + MAX_JAM_RETRIES + ")");
             } else {
                 balls.set(0);
-                shotDone("no shots detected after a jam clear: assuming empty");
+                shotDone("no shots after " + MAX_JAM_RETRIES + " jam clears: assuming empty");
             }
         }
     }
@@ -463,6 +498,11 @@ public class SmartAuto extends LinearOpMode {
             return;
         }
         if (creepDone && noGrabTimer.seconds() > FLOWER_EMPTY_SEC) {
+            // Didn't work? Try again before deciding the flower is empty.
+            boolean gotNothing = balls.balls() == attemptStartBalls;
+            if (gotNothing && retryIntake(currentFlower + ": grab didn't work")) return;
+            if (!gotNothing && intakeTry == 0 && !balls.isFull()
+                    && retryIntake(currentFlower + ": only got " + balls.balls() + ", trying for more")) return;
             markEmpty(currentFlower);
             if (balls.balls() > 0) {
                 shotIsFromTrip = true;
@@ -470,6 +510,7 @@ public class SmartAuto extends LinearOpMode {
             } else if (settings.ifFlowerEmpty == IfFlowerEmpty.SEARCH_BALLS && !pretend() && ballFinder.canSeeFloor()) {
                 drive.holdHere();
                 ballFinder.lookAtFloor();
+                chaseTries = 0;
                 enter(Step.SEARCH, currentFlower + " empty: looking for loose balls");
             } else if (settings.ifFlowerEmpty == IfFlowerEmpty.PARK) {
                 goPark(currentFlower + " empty: parking (menu choice)");
@@ -507,8 +548,13 @@ public class SmartAuto extends LinearOpMode {
         int left = pretendFlowerBalls.containsKey(currentFlower)
                 ? pretendFlowerBalls.get(currentFlower) : PRETEND_BALLS_PER_FLOWER;
         int took = 0;
+        if (PRETEND_FIRST_GRAB_MISSES && !pretendMissDone) {
+            pretendMissDone = true;   // first grab of the match "misses": watch it retry
+            if (retryIntake("PRETEND: first grab at " + currentFlower + " missed")) return;
+        }
         while (left > 0 && !balls.isFull()) { balls.pretendGrab(); left--; took++; }
         pretendFlowerBalls.put(currentFlower, left);
+        if (took == 0 && retryIntake("PRETEND: " + currentFlower + " grab didn't work")) return;
         if (left == 0) markEmpty(currentFlower);
         if (balls.balls() > 0) {
             shotIsFromTrip = true;
@@ -549,11 +595,19 @@ public class SmartAuto extends LinearOpMode {
         if (grabbed && !balls.isFull()) {
             // got one: look for another while there's time
             chaseStartBalls = balls.balls();
+            chaseTries = 0;
             drive.holdHere();
             enter(Step.SEARCH, "grabbed a loose ball (" + balls.balls() + "), looking for more");
         } else if (balls.isFull() || (drive.arrived() && stepTimer.seconds() > 0.5) || stepTimer.seconds() > CHASE_MAX_SEC) {
             if (balls.balls() > 0) { shotIsFromTrip = true; goShoot("done chasing, have " + balls.balls()); }
-            else { ballFinder.lookAtHive(); nextTripOrPark("missed the loose ball"); }
+            else if (chaseTries < MAX_CHASE_RETRIES) {
+                chaseTries++;
+                drive.holdHere();
+                ballFinder.lookAtFloor();
+                enter(Step.SEARCH, "missed the ball: re-detecting and trying again (retry "
+                        + chaseTries + " of " + MAX_CHASE_RETRIES + ")");
+            }
+            else { ballFinder.lookAtHive(); nextTripOrPark("missed the loose ball " + (chaseTries + 1) + " times"); }
         }
     }
 
@@ -563,6 +617,44 @@ public class SmartAuto extends LinearOpMode {
         double dir = Math.atan2(ball.y() - here.y(), ball.x() - here.x());
         double back = FieldMap.INTAKE_FRONT_FROM_CENTER_IN - 1;
         return new Pose(ball.x() - back * Math.cos(dir), ball.y() - back * Math.sin(dir), dir);
+    }
+
+    /**
+     * Grab failed: if there are retries left AND time for a retry plus the rest of the trip and
+     * parking, back out and go again. Returns false if it's time to give up on this flower.
+     */
+    private boolean retryIntake(String reason) {
+        if (follower == null || intakeTry >= MAX_INTAKE_RETRIES) return false;
+        Pose spot = map.shootSpot(upCell(), false);
+        Pose back = backOutPose(currentFlower);
+        double need = drive.estimateFromHere(back) + drive.estimateSec(back, map.flower(currentFlower)) + INTAKE_EST_SEC
+                + drive.estimateSec(map.flower(currentFlower), spot) + SHOOT_EST_SEC
+                + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
+        if (timeLeft() < need) {
+            note(reason + ": no time for a retry");
+            return false;
+        }
+        intakeTry++;
+        drive.goTo(back, INTAKE_POWER * 1.5);
+        enter(Step.RETRY_INTAKE, reason + ". RETRY " + intakeTry + " of " + MAX_INTAKE_RETRIES
+                + ": backing out to realign");
+        return true;
+    }
+
+    /** RETRY_BACK_IN straight back out of the flower. */
+    private Pose backOutPose(Flower f) {
+        Pose p = map.flower(f);
+        return new Pose(p.x() - RETRY_BACK_IN * Math.cos(p.heading()), p.y() - RETRY_BACK_IN * Math.sin(p.heading()), p.heading());
+    }
+
+    /** Try k: shifted sideways (right, then left, ...) and k * RETRY_EXTRA_REACH_IN deeper. */
+    private Pose retryPose(Flower f, int k) {
+        Pose p = map.flower(f);
+        double h = p.heading();
+        double side = (k % 2 == 1 ? 1 : -1) * RETRY_SIDE_IN;
+        double reach = k * RETRY_EXTRA_REACH_IN;
+        return new Pose(p.x() + reach * Math.cos(h) - side * Math.sin(h),
+                p.y() + reach * Math.sin(h) + side * Math.cos(h), h);
     }
 
     // ================= DECISIONS =================
@@ -593,6 +685,7 @@ public class SmartAuto extends LinearOpMode {
         }
         currentFlower = f;
         creepDone = false;
+        intakeTry = 0;
         lastGrabs = balls.grabsTotal();
         replanTimer.reset();
         drive.goTo(map.flowerApproach(f), settings.speed.maxPower, true);   // roll through, no stop
@@ -729,6 +822,10 @@ public class SmartAuto extends LinearOpMode {
                 ? String.format(Locale.US, "%.1f s   (park needs %.1f s)", timeLeft(), parkCost())
                 : String.format(Locale.US, "%.1f s", timeLeft()));
         telemetry.addData("BALLS", balls.describe());
+        if (intakeTry > 0 || chaseTries > 0 || jamRetries > 0) {
+            telemetry.addData("RETRIES", "grab %d/%d  chase %d/%d  jam %d/%d", intakeTry, MAX_INTAKE_RETRIES,
+                    chaseTries, MAX_CHASE_RETRIES, jamRetries, MAX_JAM_RETRIES);
+        }
         telemetry.addData("TRIPS", "%d / %s   flower %s   empty %s", tripsDone,
                 settings.trips.count == 99 ? "max" : String.valueOf(settings.trips.count),
                 currentFlower == null ? "-" : currentFlower, emptyAt.keySet());
