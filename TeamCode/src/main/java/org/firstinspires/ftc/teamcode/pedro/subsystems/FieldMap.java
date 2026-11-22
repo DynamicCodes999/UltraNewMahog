@@ -55,15 +55,18 @@ public class FieldMap {
 
     /**
      * GARDEN (game manual 9.3 / 10.3.1): a 23 in x 2 in strip along the AUDIENCE wall, starting in
-     * our corner (red: x 0..23, y 0..2). 4 pollen sit in a line against the wall, starting in
-     * the corner. The robot SWEEPS along the line with the intake on:
+     * our corner (red: x 0..23, y 0..2). 4 pollen sit in a line against the wall from the corner.
+     *
+     * Our intake is narrow and in the front middle of an 18 in robot, so driving ALONG the wall
+     * can't reach balls touching it. Instead the robot FACES the wall (heading 270) with the
+     * intake just off the balls and STRAFES along the line from the open end toward the corner:
      *   GARDEN_SWEEP_START -> GARDEN_SWEEP_END, {x, y, heading}.
-     * Default: drive along the wall toward the corner, intake first (heading 180).
-     * CHECK with AutoTest "3 FULL ROUTE": if the intake is narrow and misses balls against the
-     * wall, try facing the wall and strafing instead: START {24, 12, 270}, END {9.5, 12, 270}.
+     * y = robot center to the wall = intake front distance + ~1 in.
+     * The robot can't get its center closer than half its width (9 in) to the side wall, so the
+     * CORNER ball may be out of reach with a narrow intake. CHECK with AutoTest "3 FULL ROUTE".
      */
-    public static double[] GARDEN_SWEEP_START = {34, 9.5, 180};
-    public static double[] GARDEN_SWEEP_END = {10, 9.5, 180};
+    public static double[] GARDEN_SWEEP_START = {27, 10, 270};
+    public static double[] GARDEN_SWEEP_END = {9.5, 10, 270};
 
     // ---------- RED: our choices, PLACEHOLDERS ----------
     public static double[] START_AUDIENCE_WALL = {56, 9, 90};

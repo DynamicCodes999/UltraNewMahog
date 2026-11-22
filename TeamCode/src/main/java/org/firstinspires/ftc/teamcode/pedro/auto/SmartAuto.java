@@ -692,8 +692,13 @@ public class SmartAuto extends LinearOpMode {
         return true;
     }
 
-    /** RETRY_BACK_IN straight back out of the flower. */
+    /** RETRY_BACK_IN straight back out of the flower. Garden: back to the sweep start, sweep again. */
     private Pose backOutPose(Flower f) {
+        if (f == Flower.GARDEN) {
+            Pose st = map.flowerApproach(f);
+            return new Pose(st.x() - RETRY_BACK_IN * Math.cos(st.heading()),
+                    st.y() - RETRY_BACK_IN * Math.sin(st.heading()), st.heading());
+        }
         Pose p = map.flower(f);
         return new Pose(p.x() - RETRY_BACK_IN * Math.cos(p.heading()), p.y() - RETRY_BACK_IN * Math.sin(p.heading()), p.heading());
     }
