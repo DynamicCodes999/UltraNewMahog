@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 
 /**
  * Intake + feeder + launcher, same hardware and settings as drivetest.
@@ -60,7 +61,6 @@ public class Shooter {
     }
 
     public void setIntaking(boolean on) { intaking = on; }
-    public boolean isIntaking() { return intaking; }
     public void setEjecting(boolean on) { ejecting = on; }
     public void setSpinning(boolean on) { spinning = on; }
     public boolean isSpinning() { return spinning; }
@@ -73,6 +73,14 @@ public class Shooter {
     public double getLauncherRpm() {
         return Math.abs(launcher.getVelocity()) * 60.0 / LAUNCHER_TICKS_PER_REV;
     }
+
+    public boolean isIntaking() { return intaking; }
+
+    /** Intake motor current, amps (a short spike = a ball was grabbed). */
+    public double getIntakeAmps() { return intake.getCurrent(CurrentUnit.AMPS); }
+
+    /** Intake speed, RPM (dips briefly when a ball is grabbed). */
+    public double getIntakeRpm() { return Math.abs(intake.getVelocity()) * 60.0 / INTAKE_TICKS_PER_REV; }
 
     public boolean isAtSpeed() {
         return spinning && Math.abs(getLauncherRpm() - targetRpm) < AT_SPEED_TOLERANCE_RPM;

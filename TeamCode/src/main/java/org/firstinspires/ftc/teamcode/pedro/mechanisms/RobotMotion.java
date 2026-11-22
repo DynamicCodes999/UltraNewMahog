@@ -34,6 +34,8 @@ public class RobotMotion {
 
     private final IMU imu;
     private Localizer localizer = null;
+    /** False when an auto's Follower owns the localizer (Follower.update() already updates it). */
+    private boolean updateLocalizer = true;
 
     private double imuHeadingDeg = 0;
     private double yawRateDegPerSec = 0;
@@ -55,13 +57,27 @@ public class RobotMotion {
         }
     }
 
+    /**
+     * For autos: share the auto's Follower instead of making a second one (two Pinpoint drivers
+     * on one device would fight). Call follower.update() yourself before update().
+     */
+    public RobotMotion(HardwareMap hardwareMap, Follower follower) {
+        imu = hardwareMap.get(IMU.class, "imu");
+        imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(HUB_LOGO, HUB_USB)));
+        imu.resetYaw();
+        if (follower != null) {
+            localizer = follower.localizer;
+            updateLocalizer = false;
+        }
+    }
+
     /** Call once per loop. */
     public void update() {
         imuHeadingDeg = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
         yawRateDegPerSec = imu.getRobotAngularVelocity(AngleUnit.DEGREES).zRotationRate;
 
         if (localizer != null) {
-            localizer.update();
+            if (updateLocalizer) localizer.update();
             Pose pose = localizer.pose();
             Velocity v = localizer.velocity();
             x = pose.x();

@@ -337,6 +337,19 @@ public class Turret {
         return motion.getRobotVxForward() * Math.cos(a) + motion.getRobotVyLeft() * Math.sin(a);
     }
 
+    /**
+     * Autos: tell the turret where the hive is on the field (from the field map) so it can aim
+     * by odometry before the camera ever sees the tags. Camera sightings keep refining it.
+     */
+    public void setHiveFieldPosition(double x, double y) {
+        hiveFieldX = x;
+        hiveFieldY = y;
+        hiveFieldKnown = true;
+    }
+
+    /** Current turret angle, degrees (0 = straight forward). */
+    public double getAngleDeg() { return angleDeg; }
+
     /** Distance to the remembered hive position from odometry, inches (NaN if unknown). */
     public double getOdometryDistance(RobotMotion motion) {
         if (!hiveFieldKnown || !motion.hasOdometry()) return Double.NaN;

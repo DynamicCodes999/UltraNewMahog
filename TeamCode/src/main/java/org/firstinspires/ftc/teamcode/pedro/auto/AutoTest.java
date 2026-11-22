@@ -1,0 +1,238 @@
+package org.firstinspires.ftc.teamcode.pedro.auto;
+
+import static com.pedropathing.api.Paths.line;
+
+import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Pose;
+import com.pedropathing.revhub.localizers.PinpointLocalizer;
+import com.qualcomm.hardware.lynx.LynxModule;
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import com.skeletonarmy.marrow.TimerEx;
+import com.skeletonarmy.marrow.prompts.OptionPrompt;
+import com.skeletonarmy.marrow.prompts.Prompter;
+import com.skeletonarmy.marrow.prompts.ValuePrompt;
+import com.skeletonarmy.marrow.zones.CircleZone;
+import com.skeletonarmy.marrow.zones.Point;
+import com.skeletonarmy.marrow.zones.PolygonZone;
+import com.skeletonarmy.marrow.zones.Zone;
+
+import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
+import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
+
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Tests the pieces of SmartAuto one at a time. Pick a test in INIT (dpad + A).
+ *
+ *  LINE          Pedro drives forward X inches and back, over and over. Shows the end error.
+ *                (needs Pedro tuned)
+ *  WEAVER        Same, but with a pretend obstacle in the middle: Marrow Weaver must go around it.
+ *                (needs Pedro tuned)
+ *  STUCK         Drives forward slowly. Block it with your foot/a box: it should say STUCK,
+ *                back off, and plan around the spot. (needs Pedro tuned)
+ *  BALL_COUNTER  No driving. RB intake, LT launcher, hold RT to feed. Watch shots / grabs count
+ *                and the numbers used to set BallCounter's thresholds.
+ *  ZONES_TIME    No driving: PUSH the robot by hand. Works with only the Pinpoint set up.
+ *                Shows the pose, which zones the robot is in, and a 30 s countdown that tells
+ *                you when SmartAuto would leave for park from where the robot is.
+ *
+ * Plan spots at visualizer.pedropathing.com, type them into FieldMap, then check them here.
+ */
+@Autonomous(name = "AutoTest", group = "auto")
+public class AutoTest extends LinearOpMode {
+
+    enum Test { LINE, WEAVER, STUCK, BALL_COUNTER, ZONES_TIME }
+
+    @Override
+    public void runOpMode() {
+        List<LynxModule> hubs = hardwareMap.getAll(LynxModule.class);
+        for (LynxModule hub : hubs) hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
+
+        Prompter prompter = new Prompter(this);
+        prompter.prompt("test", new OptionPrompt<>("TEST", Test.class))
+                .prompt("distance", new ValuePrompt<>("DISTANCE (in)", Integer.class, 12, 72, 24, 6))
+                .showIf(() -> {
+                    Test t = prompter.getOrDefault("test", Test.LINE);
+                    return t == Test.LINE || t == Test.WEAVER || t == Test.STUCK;
+                })
+                .prompt("alliance", new OptionPrompt<>("ALLIANCE (for zones)", Alliance.RED, Alliance.BLUE))
+                .showIf(() -> prompter.getOrDefault("test", Test.LINE) == Test.ZONES_TIME)
+                .showSummary();
+
+        while (opModeInInit() && !prompter.isCompleted()) prompter.run();
+        Test test = prompter.getOrDefault("test", Test.LINE);
+        int distance = prompter.getOrDefault("distance", 24);
+        Alliance alliance = prompter.getOrDefault("alliance", Alliance.RED);
+
+        switch (test) {
+            case LINE:
+            case WEAVER:
+            case STUCK:
+                runDriveTest(test, distance, hubs);
+                break;
+            case BALL_COUNTER:
+                runBallCounter(hubs);
+                break;
+            case ZONES_TIME:
+                runZones(alliance, hubs);
+                break;
+        }
+    }
+
+    // ---------------- LINE / WEAVER / STUCK ----------------
+    private void runDriveTest(Test test, int distance, List<LynxModule> hubs) {
+        Follower follower;
+        try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
+        if (follower == null) {
+            while (opModeInInit()) {
+                telemetry.addLine("PEDRO NOT TUNED: Constants.create() returned null.");
+                telemetry.addLine("Run the Pinpoint + Foresight tuners first, or pick BALL_COUNTER / ZONES_TIME.");
+                telemetry.update();
+            }
+            return;
+        }
+        AutoDrive drive = new AutoDrive(follower);
+        Pose a = new Pose(72, 72, 0);                  // pretend we're in the middle of the field
+        Pose b = new Pose(72 + distance, 72, 0);
+        follower.setPose(a);
+        if (test == Test.WEAVER) drive.addObstacle(new CircleZone(new Point(72 + distance / 2.0, 72), 5));
+        drive.setMaxPower(test == Test.STUCK ? 0.4 : 0.7);
+
+        while (opModeInInit()) {
+            telemetry.addData("Test", test);
+            telemetry.addLine(test == Test.WEAVER
+                    ? "Drives " + distance + " in forward and back, going AROUND a pretend 10 in circle in the middle."
+                    : test == Test.STUCK
+                    ? "Drives forward slowly. Block it: watch for STUCK -> back off -> re-plan."
+                    : "Drives " + distance + " in forward, then back. Repeats. Check the end error.");
+            telemetry.addLine("Clear space " + (distance + 12) + " in in front of the robot.");
+            telemetry.update();
+        }
+        if (isStopRequested()) return;
+
+        boolean forward = true;
+        drive.goTo(b);
+        int legs = 0, stucks = 0;
+        String lastEnd = "-";
+        while (opModeIsActive()) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            follower.update();
+            drive.update();
+
+            if (test == Test.STUCK && drive.isStuck()) {
+                stucks++;
+                drive.markBlockedAhead();
+                drive.backOff(AutoDrive.STUCK_OBSTACLE_RADIUS_IN / 2);
+                lastEnd = "STUCK #" + stucks + ": backed off, will re-plan around it";
+                while (opModeIsActive() && !drive.arrived()) { follower.update(); drive.update(); }
+                drive.goTo(forward ? b : a);
+            } else if (drive.arrived() && !drive.isDriving()) {
+                Pose p = follower.pose(), t = forward ? b : a;
+                lastEnd = String.format(Locale.US, "leg %d end error: %.2f in, %.1f deg", ++legs,
+                        p.distance(t), Math.toDegrees(p.heading() - t.heading()));
+                forward = !forward;
+                drive.goTo(forward ? b : a);
+            }
+
+            Pose p = follower.pose();
+            telemetry.addData("Pose", "x %.1f  y %.1f  h %.1f", p.x(), p.y(), Math.toDegrees(p.heading()));
+            telemetry.addData("Going", forward ? "forward" : "back");
+            telemetry.addData("Path", drive.lastUsedWeaver() ? "Weaver (around obstacles)" : "straight line");
+            telemetry.addData("Obstacles", drive.obstacles().size());
+            telemetry.addData("Speed", "%.1f in/s  (learned avg %.0f)", follower.velocity().linSpeed(), drive.learnedAvgSpeed());
+            telemetry.addData("Last", lastEnd);
+            if (!drive.note().isEmpty()) telemetry.addData("Note", drive.note());
+            telemetry.update();
+        }
+        follower.stop();
+    }
+
+    // ---------------- BALL COUNTER ----------------
+    private void runBallCounter(List<LynxModule> hubs) {
+        Shooter shooter = new Shooter(hardwareMap);
+        BallCounter counter = new BallCounter();
+        while (opModeInInit()) {
+            telemetry.addLine("RB intake on/off, LT launcher on/off, hold RT = feed (shoot).");
+            telemetry.addLine("Dpad UP = reset count to 3.  Watch 'shots' go up once per ball.");
+            telemetry.update();
+        }
+        double minRpm = 0;
+        while (opModeIsActive()) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            if (gamepad1.rightBumperWasPressed()) shooter.setIntaking(!shooter.isIntaking());
+            if (gamepad1.leftTriggerWasPressed()) shooter.setSpinning(!shooter.isSpinning());
+            if (gamepad1.dpadUpWasPressed()) counter.set(BallCounter.PRELOADS);
+            shooter.setTargetRpm(2450);
+            shooter.setFeeding(gamepad1.right_trigger > 0.5);
+            shooter.update();
+            counter.update(shooter);
+
+            double rpm = shooter.getLauncherRpm();
+            if (!shooter.isFeeding()) minRpm = rpm; else minRpm = Math.min(minRpm, rpm);
+            telemetry.addData("Count", counter.describe());
+            telemetry.addData("Launcher", "%.0f / %.0f RPM   lowest while feeding %.0f (dip %.0f)",
+                    rpm, shooter.getTargetRpm(), minRpm, shooter.getTargetRpm() - minRpm);
+            telemetry.addData("Shot = dip bigger than", "%.0f RPM (BallCounter.SHOT_DIP_RPM)", BallCounter.SHOT_DIP_RPM);
+            telemetry.addData("Intake", "%.2f A  (normal %.2f A)  %.0f RPM", shooter.isIntaking() ? shooter.getIntakeAmps() : 0,
+                    counter.ampsBase(), shooter.getIntakeRpm());
+            telemetry.addData("Grab = current above normal by", "%.2f A (BallCounter.GRAB_AMPS_ABOVE_BASE)", BallCounter.GRAB_AMPS_ABOVE_BASE);
+            shooter.addTelemetry(telemetry);
+            telemetry.update();
+        }
+        shooter.stop();
+    }
+
+    // ---------------- ZONES + TIME ----------------
+    private void runZones(Alliance alliance, List<LynxModule> hubs) {
+        PinpointLocalizer pinpoint;
+        try { pinpoint = new PinpointLocalizer(hardwareMap, Constants.pinpoint()); }
+        catch (Exception e) { pinpoint = null; }
+        FieldMap map = new FieldMap(alliance);
+        AutoSettings.StartSpot start = AutoSettings.StartSpot.NEAR_HIVE;
+        Zone audienceHalf = map.partnerZone(AutoSettings.PartnerSide.AUDIENCE_HALF);
+        Zone farHalf = map.partnerZone(AutoSettings.PartnerSide.FAR_HALF);
+        Zone hive = map.hiveZone();
+
+        while (opModeInInit()) {
+            if (pinpoint == null) telemetry.addLine("Pinpoint not found: check the config name '" + Constants.PINPOINT_NAME + "'");
+            telemetry.addLine("Place the robot on the " + alliance + " NEAR-HIVE start spot, then press START.");
+            telemetry.addLine("Then push it around by hand.");
+            telemetry.update();
+        }
+        if (isStopRequested() || pinpoint == null) return;
+        pinpoint.setPose(map.start(start));
+        TimerEx clock = new TimerEx(SmartAuto.AUTO_LENGTH_SEC);
+        clock.start();
+        double avgSpeed = AutoDrive.START_AVG_SPEED_IN_PER_SEC;
+
+        while (opModeIsActive()) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            pinpoint.update();
+            Pose p = pinpoint.pose();
+            PolygonZone robot = new PolygonZone(FieldMap.ROBOT_LENGTH_IN, FieldMap.ROBOT_WIDTH_IN);
+            robot.setPosition(p.x(), p.y());
+            robot.setRotation(p.heading());
+            Point center = new Point(p.x(), p.y());
+
+            Pose parkA = map.park(AutoSettings.ParkSpot.A), parkB = map.park(AutoSettings.ParkSpot.B);
+            double toParkA = p.distance(parkA) * 1.15 / avgSpeed + AutoDrive.SETTLE_SEC + 2;
+
+            telemetry.addData("Pose", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
+            telemetry.addData("Time left", "%.1f s", clock.getRemaining());
+            telemetry.addData("Park A", "%.0f in away, needs %.1f s %s", p.distance(parkA), toParkA,
+                    clock.getRemaining() <= toParkA ? "-> SMARTAUTO WOULD LEAVE FOR PARK NOW" : "");
+            telemetry.addData("Park B", "%.0f in away", p.distance(parkB));
+            telemetry.addData("In audience half", robot.isInside(audienceHalf) ? "YES" : "no");
+            telemetry.addData("In far half", robot.isInside(farHalf) ? "YES" : "no");
+            telemetry.addData("Touching hive keep-out", robot.isInside(hive) ? "YES" : "no");
+            for (int i = 1; i <= map.flowerCount(); i++) {
+                telemetry.addData("Flower " + i, "%.0f in away", center.distanceTo(new Point(map.flower(i).x(), map.flower(i).y())));
+            }
+            telemetry.update();
+        }
+    }
+}

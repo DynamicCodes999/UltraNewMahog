@@ -29,4 +29,5 @@ dependencies {
 
     // FTCLib: GamepadEx / GamepadKeys used by teleop/drive.java
     implementation 'org.ftclib.ftclib:core:2.1.1'
+    implementation 'com.skeletonarmyftc.marrow:core:1.2.5'
 }

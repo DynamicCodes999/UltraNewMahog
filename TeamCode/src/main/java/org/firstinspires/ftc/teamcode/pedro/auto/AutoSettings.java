@@ -1,0 +1,163 @@
+package org.firstinspires.ftc.teamcode.pedro.auto;
+
+import com.skeletonarmy.marrow.prompts.MultiOptionPrompt;
+import com.skeletonarmy.marrow.prompts.OptionPrompt;
+import com.skeletonarmy.marrow.prompts.Prompter;
+import com.skeletonarmy.marrow.prompts.ValuePrompt;
+
+import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The INIT menu (Marrow Prompter). Dpad up/down = pick, A = confirm, B = go back on the summary.
+ * Set it AFTER talking to the alliance partner.
+ */
+public class AutoSettings {
+
+    public enum StartSpot {
+        NEAR_HIVE("Near the hive"), FAR("Far from the hive");
+        final String label; StartSpot(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum PreloadShot {
+        FROM_START("Shoot right from the start spot"), DRIVE_CLOSER("Drive to the shooting spot first");
+        final String label; PreloadShot(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum Flower {
+        F1("Flower 1"), F2("Flower 2"), F3("Flower 3"), F4("Flower 4");
+        final String label; Flower(String l) { label = l; }
+        @Override public String toString() { return label; }
+        public int number() { return ordinal() + 1; }
+    }
+
+    public enum Trips {
+        ZERO("0 - shoot preloads, then park", 0),
+        ONE("1 trip to a flower", 1),
+        TWO("2 trips", 2),
+        THREE("3 trips", 3),
+        FOUR("4 trips", 4),
+        MAX("As many as time allows", 99);
+        final String label; final int count;
+        Trips(String l, int c) { label = l; count = c; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum IfFlowerEmpty {
+        NEXT_FLOWER("Go to the next flower"), GO_SHOOT("Go shoot what we have"), PARK("Go park");
+        final String label; IfFlowerEmpty(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum IfShotBlocked {
+        BACKUP_SPOT("Move to the backup shooting spot"),
+        SHOOT_ANYWAY("Aim by odometry and shoot anyway"),
+        SKIP("Skip shooting, keep the balls");
+        final String label; IfShotBlocked(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum IfHiveTips {
+        GO_TO_UP_SIDE("Drive to the up cell's shooting spot"),
+        SHOOT_FROM_HERE("Stay and shoot if the turret can see the up cell");
+        final String label; IfHiveTips(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum PartnerSide {
+        NONE("Nowhere / we can go anywhere"),
+        AUDIENCE_HALF("Audience half of our side"),
+        FAR_HALF("Far half of our side");
+        final String label; PartnerSide(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum ParkSpot {
+        A("Park spot A"), B("Park spot B");
+        final String label; ParkSpot(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum Speed {
+        SAFE("SAFE (60% speed, use until Pedro is tuned well)", 0.6),
+        FAST("FAST (full speed)", 1.0);
+        final String label; final double maxPower;
+        Speed(String l, double p) { label = l; maxPower = p; }
+        @Override public String toString() { return label; }
+    }
+
+    // ---- chosen values (defaults if the menu is skipped) ----
+    public Alliance alliance = Alliance.RED;
+    public StartSpot start = StartSpot.NEAR_HIVE;
+    public int startDelaySec = 0;
+    public PreloadShot preloadShot = PreloadShot.FROM_START;
+    public List<Flower> flowers = new ArrayList<>();
+    public Trips trips = Trips.ONE;
+    public IfFlowerEmpty ifFlowerEmpty = IfFlowerEmpty.NEXT_FLOWER;
+    public IfShotBlocked ifShotBlocked = IfShotBlocked.BACKUP_SPOT;
+    public IfHiveTips ifHiveTips = IfHiveTips.GO_TO_UP_SIDE;
+    public PartnerSide partnerSide = PartnerSide.NONE;
+    public ParkSpot park = ParkSpot.A;
+    public int parkMarginSec = 2;
+    public Speed speed = Speed.SAFE;
+
+    /** Queue every question. Call prompter.run() every INIT loop until it's done. */
+    public static void addPrompts(Prompter p) {
+        p.prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
+         .prompt("start", new OptionPrompt<>("START SPOT - where is the robot placed?", StartSpot.class))
+         .prompt("delay", new ValuePrompt<>("START DELAY (s) - wait so the partner can go first", Integer.class, 0, 10, 0, 1))
+         .prompt("preload", new OptionPrompt<>("PRELOAD SHOT", PreloadShot.class))
+         .prompt("trips", new OptionPrompt<>("TRIPS - flower -> grab -> shoot = 1 trip", Trips.class))
+         .prompt("flowers", new MultiOptionPrompt<>("FLOWERS WE MAY USE, in order (skip the partner's)",
+                 true, true, 4, Flower.F1, Flower.F2, Flower.F3, Flower.F4))
+                .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
+         .prompt("flowerEmpty", new OptionPrompt<>("IF A FLOWER IS EMPTY", IfFlowerEmpty.class))
+                .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
+         .prompt("blocked", new OptionPrompt<>("IF A ROBOT BLOCKS OUR SHOT", IfShotBlocked.class))
+         .prompt("tips", new OptionPrompt<>("IF THE HIVE TIPS", IfHiveTips.class))
+         .prompt("partner", new OptionPrompt<>("PARTNER WORKS IN (we stay out)", PartnerSide.class))
+         .prompt("park", new OptionPrompt<>("PARK (always last)", ParkSpot.class))
+         .prompt("parkMargin", new ValuePrompt<>("EXTRA PARK TIME (s) - safety margin when leaving to park", Integer.class, 0, 6, 2, 1))
+         .prompt("speed", new OptionPrompt<>("SPEED", Speed.class))
+         .showSummary();
+    }
+
+    /** Read the answers (call once prompter.isCompleted()). */
+    public static AutoSettings from(Prompter p) {
+        AutoSettings s = new AutoSettings();
+        s.alliance = p.getOrDefault("alliance", s.alliance);
+        s.start = p.getOrDefault("start", s.start);
+        s.startDelaySec = p.getOrDefault("delay", s.startDelaySec);
+        s.preloadShot = p.getOrDefault("preload", s.preloadShot);
+        s.trips = p.getOrDefault("trips", s.trips);
+        List<Flower> f = p.getOrDefault("flowers", null);
+        if (f != null) s.flowers = new ArrayList<>(f);
+        s.ifFlowerEmpty = p.getOrDefault("flowerEmpty", s.ifFlowerEmpty);
+        s.ifShotBlocked = p.getOrDefault("blocked", s.ifShotBlocked);
+        s.ifHiveTips = p.getOrDefault("tips", s.ifHiveTips);
+        s.partnerSide = p.getOrDefault("partner", s.partnerSide);
+        s.park = p.getOrDefault("park", s.park);
+        s.parkMarginSec = p.getOrDefault("parkMargin", s.parkMarginSec);
+        s.speed = p.getOrDefault("speed", s.speed);
+        if (s.trips.count == 0) s.flowers.clear();
+        return s;
+    }
+
+    /** One line in plain words, e.g. "RED, near hive: shoot 3 -> F1 -> shoot -> F2 -> shoot -> park A". */
+    public String plan() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(alliance).append(", ").append(start == StartSpot.NEAR_HIVE ? "near hive" : "far start");
+        if (startDelaySec > 0) sb.append(", wait ").append(startDelaySec).append("s");
+        sb.append(": shoot preloads");
+        if (trips.count > 0) {
+            sb.append(" -> ").append(trips == Trips.MAX ? "max" : String.valueOf(trips.count))
+              .append(" trip(s) using ").append(flowers);
+        }
+        sb.append(" -> park ").append(park.name());
+        return sb.toString();
+    }
+}
