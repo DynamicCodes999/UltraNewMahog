@@ -35,7 +35,14 @@ public class Turret {
     public enum State { OFF, MANUAL, LOCKED, COAST, ODOMETRY, HOLD, SEARCH }
 
     /** Flip to -1 if the turret turns AWAY from the tags. (+power should turn it RIGHT.) */
-    public static double TRACK_DIRECTION = 1.0;
+    public static double TRACK_DIRECTION = -1.0; // robot test: +1 turned AWAY from the tags
+
+    /** How far the Limelight sits to the LEFT of the shooter's center line, inches (measure it;
+     *  negative if it's to the right). The camera then has to see the target slightly to the
+     *  right of its center for the SHOOTER to point straight at it. */
+    public static double CAMERA_LEFT_OF_SHOOTER_IN = 0.0;
+    /** Distance used for that correction when there's no 3D range. */
+    public static double TYPICAL_SHOT_RANGE_IN = 60.0;
 
     // ---- Lock-on (power per degree of error) ----
     public static double kP = 0.025;
@@ -149,7 +156,8 @@ public class Turret {
             power = 0;
             resetPd();
         } else if (tracker.hasTarget()) {
-            double tx = tracker.getAimTx();
+            // tx as seen from the SHOOTER, not the camera (camera is mounted off to the side)
+            double tx = tracker.getAimTx() - cameraOffsetDeg(tracker.getTargetRangeIn());
             enter(State.LOCKED, tx - leadDeg);
             lostTimer.reset();
             if (Math.abs(tx) > 0.5) lastSeenSide = Math.signum(tx);
@@ -237,6 +245,13 @@ public class Turret {
         }
         if (Double.isNaN(best)) best = Range.clip(desiredDeg, minAngle(), maxAngle());
         return angleDeg - best;
+    }
+
+    /** Angle the target appears right of camera center when the shooter is aimed at it. */
+    private double cameraOffsetDeg(double rangeIn) {
+        if (CAMERA_LEFT_OF_SHOOTER_IN == 0) return 0;
+        double r = (Double.isNaN(rangeIn) || rangeIn < 12) ? TYPICAL_SHOT_RANGE_IN : rangeIn;
+        return Math.toDegrees(Math.atan2(CAMERA_LEFT_OF_SHOOTER_IN, r));
     }
 
     /** Aim this far LEFT (+) of the hive to cancel the robot's sideways motion. */

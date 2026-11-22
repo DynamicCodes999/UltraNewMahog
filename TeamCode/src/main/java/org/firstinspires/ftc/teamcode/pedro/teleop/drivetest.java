@@ -11,12 +11,9 @@ import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
-import org.firstinspires.ftc.teamcode.pedro.mechanisms.MecanumMix;
-
 /**
  * Mechanism test teleop (gamepad 1):
  *   Sticks             drive / strafe / turn
- *   Y                  cycle strafe pattern (find the one that slides straight)
  *   Dpad L/R (tap)     turret small step; turret stays locked otherwise
  *   Right bumper       intake toggle (feeder runs slow to stage balls)
  *   Left trigger       launch sequence toggle (launcher + feeder + intake)
@@ -140,12 +137,10 @@ public class drivetest extends LinearOpMode {
             double y = -Math.pow(gamepad1.left_stick_y, 3);  // forward / back
             double rz = Math.pow(gamepad1.right_stick_x, 3); // turn
 
-            if (gamepad1.yWasPressed()) MecanumMix.nextMode();  // Y = try the next strafe pattern
-            double[] wheels = MecanumMix.powers(y, x, rz);
-            leftFront.setPower(wheels[0]);
-            leftBack.setPower(wheels[1]);
-            rightFront.setPower(wheels[2]);
-            rightBack.setPower(wheels[3]);
+            leftBack.setPower((y - x) + rz);
+            leftFront.setPower(y + x + rz);
+            rightBack.setPower((y + x) - rz);
+            rightFront.setPower((y - x) - rz);
 
             // Turret: each tap of dpad left/right spins it a small step, then stops
             boolean dpadLeft = gamepad1.dpad_left || gamepad2.dpad_left;
@@ -271,7 +266,6 @@ public class drivetest extends LinearOpMode {
                 feederMotor.setPower(feederPower);
             }
 
-            telemetry.addData("Strafe pattern (Y)", MecanumMix.modeName());
             telemetry.addData("Test: launcher (A) / feeder (B) / intake (X)",
                     (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER " : "") + (gamepad1.x ? "INTAKE" : ""));
             telemetry.addData("Ejecting (LB)", ejecting);
