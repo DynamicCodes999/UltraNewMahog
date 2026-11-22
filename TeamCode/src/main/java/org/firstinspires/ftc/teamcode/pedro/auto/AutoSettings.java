@@ -93,6 +93,17 @@ public class AutoSettings {
         @Override public String toString() { return label; }
     }
 
+    /** Pretend mode only: when the hive "tips" (an event, not a time). */
+    public enum PretendTip {
+        AFTER_TRIP_1("Right after the trip-1 volley", 2),
+        AFTER_PRELOADS("Right after the preload volley", 1),
+        AFTER_TRIP_2("Right after the trip-2 volley", 3),
+        NEVER("Never (only a real tip seen by the camera)", 0);
+        final String label; final int afterVolley;
+        PretendTip(String l, int v) { label = l; afterVolley = v; }
+        @Override public String toString() { return label; }
+    }
+
     // ---- chosen values (defaults if the menu is skipped) ----
     public Alliance alliance = Alliance.RED;
     public StartSpot start = StartSpot.AUDIENCE_WALL;
@@ -107,6 +118,7 @@ public class AutoSettings {
     public ParkSpot park = ParkSpot.NEAREST;
     public int parkMarginSec = 2;
     public Speed speed = Speed.SAFE;
+    public PretendTip pretendTip = PretendTip.AFTER_TRIP_1;
 
     /** Queue every question. Call prompter.run() every INIT loop until it's done. */
     public static void addPrompts(Prompter p) { addPrompts(p, false); }
@@ -118,6 +130,7 @@ public class AutoSettings {
              .prompt("start", new OptionPrompt<>("START SPOT - where is the robot placed?", StartSpot.class))
              .prompt("delay", new ValuePrompt<>("START DELAY (s)", Integer.class, 0, 10, 0, 1))
              .prompt("trips", new OptionPrompt<>("TRIPS - flower -> grab -> shoot = 1 trip", Trips.class))
+             .prompt("pretendTip", new OptionPrompt<>("PRETEND HIVE TIP - when should it happen?", PretendTip.class))
              .prompt("speed", new OptionPrompt<>("SPEED", Speed.class))
              .showSummary();
             return;
@@ -158,6 +171,7 @@ public class AutoSettings {
         s.park = p.getOrDefault("park", s.park);
         s.parkMarginSec = p.getOrDefault("parkMargin", s.parkMarginSec);
         s.speed = p.getOrDefault("speed", s.speed);
+        s.pretendTip = p.getOrDefault("pretendTip", s.pretendTip);
         if (s.trips.count == 0) s.flowers.clear();
         return s;
     }
