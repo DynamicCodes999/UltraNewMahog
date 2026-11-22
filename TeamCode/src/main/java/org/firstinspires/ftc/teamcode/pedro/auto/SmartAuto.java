@@ -77,16 +77,16 @@ public class SmartAuto extends LinearOpMode {
     /** Failed grab at a flower: back out, realign, and try again this many times. */
     public static int MAX_INTAKE_RETRIES = 2;
     /** Back out this far before re-trying a grab. */
-    public static double RETRY_BACK_IN = 6;
+    public static double RETRY_BACK_IN = 4;
     /**
-     * How each retry realigns, gently: {sideways inches (+ = left), turn degrees (+ = left),
-     * extra reach inches}. Retry 1 comes in a little left and angled, retry 2 a little right
-     * and angled the other way, so the intake sweeps a wider area. No extra depth by default
-     * (pushing deeper can jam the intake on the flower); raise the 3rd number to try it.
+     * How each retry comes back in: {sideways inches (+ = left), turn degrees (+ = left),
+     * extra reach inches}. Default = straight back in to the SAME spot, no shift, no extra
+     * depth: back up RETRY_BACK_IN, then drive in again. If testing shows balls get missed
+     * off to one side, try e.g. {2, 10, 0} and {-2, -10, 0}.
      */
     public static double[][] RETRY_PATTERN = {
-            {2, 10, 0},
-            {-2, -10, 0},
+            {0, 0, 0},
+            {0, 0, 0},
     };
     /** Retries creep in a bit slower than the first try (fraction of INTAKE_POWER). */
     public static double RETRY_CREEP_SCALE = 0.8;
