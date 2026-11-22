@@ -5,6 +5,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.Gamepad;
 
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.MecanumMix;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.RobotMotion;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Turret;
 import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker;
@@ -74,10 +75,11 @@ public class TurretTrackTest extends LinearOpMode {
             double x = Math.pow(gamepad1.left_stick_x, 3);
             double y = -Math.pow(gamepad1.left_stick_y, 3);
             double turn = Math.pow(gamepad1.right_stick_x, 3);
-            leftFront.setPower(y + x + turn);
-            leftBack.setPower(y - x + turn);
-            rightFront.setPower(y - x - turn);
-            rightBack.setPower(y + x - turn);
+            double[] wheels = MecanumMix.powers(y, x, turn); // same strafe pattern as drivetest
+            leftFront.setPower(wheels[0]);
+            leftBack.setPower(wheels[1]);
+            rightFront.setPower(wheels[2]);
+            rightBack.setPower(wheels[3]);
 
             // ---- Buttons ----
             if (gamepad1.xWasPressed()) alliance = Alliance.BLUE;

@@ -11,9 +11,19 @@ import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
-/**
- * Drive-only version of drive.java: just the four mecanum wheels.
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.MecanumMix;
 
+/**
+ * Mechanism test teleop (gamepad 1):
+ *   Sticks             drive / strafe / turn
+ *   Y                  cycle strafe pattern (find the one that slides straight)
+ *   Dpad L/R (tap)     turret small step; turret stays locked otherwise
+ *   Right bumper       intake toggle (feeder runs slow to stage balls)
+ *   Left trigger       launch sequence toggle (launcher + feeder + intake)
+ *   Hold X             intake only
+ *   Hold B             feeder only
+ *   Hold A             launcher only
+ *   Hold left bumper   eject ("poop"): intake + feeder backwards
  */
 @TeleOp(name = "drivetest")
 public class drivetest extends LinearOpMode {
@@ -130,10 +140,12 @@ public class drivetest extends LinearOpMode {
             double y = -Math.pow(gamepad1.left_stick_y, 3);  // forward / back
             double rz = Math.pow(gamepad1.right_stick_x, 3); // turn
 
-            leftBack.setPower((y - x) + rz);
-            leftFront.setPower(y + x + rz);
-            rightBack.setPower((y + x) - rz);
-            rightFront.setPower((y - x) - rz);
+            if (gamepad1.yWasPressed()) MecanumMix.nextMode();  // Y = try the next strafe pattern
+            double[] wheels = MecanumMix.powers(y, x, rz);
+            leftFront.setPower(wheels[0]);
+            leftBack.setPower(wheels[1]);
+            rightFront.setPower(wheels[2]);
+            rightBack.setPower(wheels[3]);
 
             // Turret: each tap of dpad left/right spins it a small step, then stops
             boolean dpadLeft = gamepad1.dpad_left || gamepad2.dpad_left;
@@ -230,6 +242,9 @@ public class drivetest extends LinearOpMode {
                 feederPower = SPINUP_FEEDER_POWER; // B = feeder only
                 feederSlow = false;
             }
+            if (gamepad1.x) {
+                intakePower = INTAKE_SPEED;        // X = intake only
+            }
 
             // Eject (hold left bumper): run intake + feeder backwards to spit out pollen.
             // Overrides everything else for those two motors.
@@ -256,7 +271,9 @@ public class drivetest extends LinearOpMode {
                 feederMotor.setPower(feederPower);
             }
 
-            telemetry.addData("Test: launcher (A) / feeder (B)", (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER" : ""));
+            telemetry.addData("Strafe pattern (Y)", MecanumMix.modeName());
+            telemetry.addData("Test: launcher (A) / feeder (B) / intake (X)",
+                    (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER " : "") + (gamepad1.x ? "INTAKE" : ""));
             telemetry.addData("Ejecting (LB)", ejecting);
             telemetry.addData("Intake RPM", "%.0f / %.0f", Math.abs(intakeMotor.getVelocity()) * 60.0 / INTAKE_TICKS_PER_REV, INTAKE_RPM);
             telemetry.addData("Intaking", intaking);
