@@ -29,7 +29,7 @@ public class drivetest extends LinearOpMode {
 
     // Intake: same motor/settings as old drive.java ("intakeMotor", reversed, full power)
     private DcMotor intakeMotor;
-    private static final double INTAKE_SPEED = 1.0;
+    private static final double INTAKE_SPEED = 0.5;        // half speed (was 1.0)
     private static final double EJECT_POWER = 1.0; // intake + feeder reverse speed when ejecting
     private boolean intaking = false;
     private boolean lastRightBumper = false;
@@ -56,7 +56,7 @@ public class drivetest extends LinearOpMode {
     private static final double LAUNCHER_D = 0.0;
     private static final double LAUNCHER_F = 11.7;
     private static final double SPINUP_FEEDER_POWER = 1.0;
-    private static final double SPINUP_INTAKE_POWER = 1.0;
+    private static final double SPINUP_INTAKE_POWER = 0.5; // half speed (was 1.0)
     // Fast recovery: whenever the launcher is this far below target, give it full power
     // instead of waiting on the PIDF, so it gets back to speed between balls quicker.
     private static final double BOOST_BELOW_RPM = 100;
