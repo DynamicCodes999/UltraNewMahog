@@ -74,10 +74,9 @@ public class TurretTrackTest extends LinearOpMode {
             double x = Math.pow(gamepad1.left_stick_x, 3);
             double y = -Math.pow(gamepad1.left_stick_y, 3);
             double turn = Math.pow(gamepad1.right_stick_x, 3);
-            // Strafe flipped on the FRONT wheels (same fix as drivetest)
-            leftFront.setPower(y - x + turn);
+            leftFront.setPower(y + x + turn);
             leftBack.setPower(y - x + turn);
-            rightFront.setPower(y + x - turn);
+            rightFront.setPower(y - x - turn);
             rightBack.setPower(y + x - turn);
 
             // ---- Buttons ----

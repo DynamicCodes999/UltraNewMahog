@@ -130,12 +130,10 @@ public class drivetest extends LinearOpMode {
             double y = -Math.pow(gamepad1.left_stick_y, 3);  // forward / back
             double rz = Math.pow(gamepad1.right_stick_x, 3); // turn
 
-            // Strafe (x) is flipped on the two FRONT wheels: strafing was wrong on the robot
-            // while forward/back and turning were right.
             leftBack.setPower((y - x) + rz);
-            leftFront.setPower((y - x) + rz);
+            leftFront.setPower(y + x + rz);
             rightBack.setPower((y + x) - rz);
-            rightFront.setPower((y + x) - rz);
+            rightFront.setPower((y - x) - rz);
 
             // Turret: each tap of dpad left/right spins it a small step, then stops
             boolean dpadLeft = gamepad1.dpad_left || gamepad2.dpad_left;
