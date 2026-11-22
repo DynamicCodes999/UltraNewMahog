@@ -30,7 +30,7 @@ public class drivetest extends LinearOpMode {
     // Intake: goBILDA 1150 RPM motor ("intake"), reversed, speed-controlled (needs encoder cable)
     private DcMotorEx intakeMotor;
     private static final double INTAKE_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
-    private static final double INTAKE_RPM = 625;             // target 600-650 RPM
+    private static final double INTAKE_RPM = 350;             // intake speed
     private static final double INTAKE_TICKS_PER_SEC = INTAKE_RPM * INTAKE_TICKS_PER_REV / 60.0;
     private static final double INTAKE_SPEED = 1.0;           // 1.0 = run at INTAKE_RPM
     // Eject ("poop"): intake + feeder backwards at the same speed as the intake
