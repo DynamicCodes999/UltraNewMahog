@@ -7,7 +7,6 @@ import static com.pedropathing.api.Paths.line;
 
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
-import com.pedropathing.revhub.localizers.PinpointLocalizer;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
@@ -35,7 +34,7 @@ import java.util.Locale;
  *
  *  1 FIELD POSITION    No motors. PUSH the robot by hand. Checks the Pinpoint position, which
  *                      field zone it's in, distance to flowers/park, and when the auto would leave
- *                      to park. Needs only the Pinpoint (no Pedro tuning).
+ *                      to park. Needs Pedro set up in Constants.
  *  2 DRIVE STRAIGHT    Drives forward X in and back, over and over, shows the stopping error.
  *                      Checks that Pedro is tuned.
  *  3 FULL ROUTE        Drives the whole scrimmage route on the real field: preloads -> GARDEN
@@ -334,6 +333,8 @@ public class AutoTest extends LinearOpMode {
             double rpm = shooter.getLauncherRpm();
             if (!shooter.isFeeding()) minRpm = rpm; else minRpm = Math.min(minRpm, rpm);
             telemetry.addData("Count", counter.describe());
+            telemetry.addData("Loaded sensor", !counter.hasLoadedSensor() ? "not configured ('loadedSensor')"
+                    : (counter.isLoaded() ? "BALL WAITING  " : "empty  ") + counter.loadedColorText());
             telemetry.addData("Grab detection", counter.grabMethod()
                     + (counter.hasSensor() ? (counter.sensorSeesBall() ? "  (BALL NOW)" : "  (clear)") : ""));
             telemetry.addData("Launcher", "%.0f / %.0f RPM   lowest while feeding %.0f (dip %.0f)",
@@ -350,9 +351,12 @@ public class AutoTest extends LinearOpMode {
 
     // ---------------- ZONES + TIME ----------------
     private void runZones(Alliance alliance, List<LynxModule> hubs) {
-        PinpointLocalizer pinpoint;
-        try { pinpoint = new PinpointLocalizer(hardwareMap, Constants.pinpoint()); }
-        catch (Exception e) { pinpoint = null; }
+        // Uses the localizer from whatever you set up in Constants.create().
+        com.pedropathing.localization.Localizer pinpoint;
+        try {
+            Follower f = Constants.create(hardwareMap);
+            pinpoint = f == null ? null : f.localizer;
+        } catch (Exception e) { pinpoint = null; }
         FieldMap map = new FieldMap(alliance);
         AutoSettings.StartSpot start = AutoSettings.StartSpot.AUDIENCE_WALL;
         Zone audienceHalf = map.partnerZone(AutoSettings.PartnerSide.AUDIENCE_HALF);
@@ -360,7 +364,7 @@ public class AutoTest extends LinearOpMode {
         Zone hive = map.hiveZone();
 
         while (opModeInInit()) {
-            if (pinpoint == null) telemetry.addLine("Pinpoint not found: check the config name '" + Constants.PINPOINT_NAME + "'");
+            if (pinpoint == null) telemetry.addLine("PEDRO NOT SET UP: Constants.create() returned null. Finish the Pedro setup first.");
             telemetry.addLine("Place the robot on the " + alliance + " AUDIENCE-WALL start spot, then press START.");
             telemetry.addLine("Then push it around by hand.");
             telemetry.update();

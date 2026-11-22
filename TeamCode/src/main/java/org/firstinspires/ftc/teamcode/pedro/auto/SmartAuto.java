@@ -70,8 +70,6 @@ public class SmartAuto extends LinearOpMode {
     public static int PRETEND_BALLS_PER_FLOWER = 4;   // flowers AND the garden start with 4 (manual 10.3.1)
     /** REALISTIC pretend tip: the first up cell already holds 3 nectar, so 3 pollen tip it; after that 8. */
     public static int PRETEND_FIRST_TIP_POLLEN = 3, PRETEND_NEXT_TIP_POLLEN = 8;
-    /** Pretend the very first grab of the match misses, to show the robot retrying. */
-    public static boolean PRETEND_FIRST_GRAB_MISSES = true;
     /** "Stopped" = slower than this (in/s). */
     public static double PRETEND_SETTLED_SPEED = 2;
 
@@ -148,7 +146,6 @@ public class SmartAuto extends LinearOpMode {
     private int intakeTry = 0;          // 0 = first attempt at this flower
     private int attemptStartBalls = 0;  // balls when this attempt started
     private int chaseTries = 0;
-    private boolean pretendMissDone = false;
     private int volleys = 0;
     private int pollenInUpCell = 0;
     private int pollenToTip = PRETEND_FIRST_TIP_POLLEN;
@@ -469,8 +466,13 @@ public class SmartAuto extends LinearOpMode {
             return;
         }
 
-        // Done: counter says empty
+        // Done: counter says empty, or the loaded sensor confirms nothing is left
         if (balls.isEmpty()) { shotDone("all balls shot"); return; }
+        if (balls.confirmedEmptyWhileShooting(firing)) {
+            balls.set(0);
+            shotDone("loaded sensor: nothing left to shoot");
+            return;
+        }
 
         // Tags hidden (robot in the way?)
         if (tracker.hasTarget()) noTagTimer.reset();
@@ -599,10 +601,6 @@ public class SmartAuto extends LinearOpMode {
         int left = pretendFlowerBalls.containsKey(currentFlower)
                 ? pretendFlowerBalls.get(currentFlower) : PRETEND_BALLS_PER_FLOWER;
         int took = 0;
-        if (PRETEND_FIRST_GRAB_MISSES && !pretendMissDone) {
-            pretendMissDone = true;   // first grab of the match "misses": watch it retry
-            if (retryIntake("PRETEND: first grab at " + currentFlower + " missed")) return;
-        }
         while (left > 0 && !balls.isFull()) { balls.pretendGrab(); left--; took++; }
         pretendFlowerBalls.put(currentFlower, left);
         if (took == 0 && retryIntake("PRETEND: " + currentFlower + " grab didn't work")) return;
@@ -887,6 +885,7 @@ public class SmartAuto extends LinearOpMode {
                 ? String.format(Locale.US, "%.1f s   (park needs %.1f s)", timeLeft(), parkCost())
                 : String.format(Locale.US, "%.1f s", timeLeft()));
         telemetry.addData("BALLS", balls.describe() + (pretend() ? "  (pretend)" : "  via " + balls.grabMethod()));
+        if (balls.hasLoadedSensor()) telemetry.addData("LOADED", balls.isLoaded() ? "ball waiting at the launcher" : "empty");
         if (intakeTry > 0 || chaseTries > 0 || jamRetries > 0) {
             telemetry.addData("RETRIES", "grab %d/%d  chase %d/%d  jam %d/%d", intakeTry, MAX_INTAKE_RETRIES,
                     chaseTries, MAX_CHASE_RETRIES, jamRetries, MAX_JAM_RETRIES);

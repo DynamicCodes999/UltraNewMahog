@@ -4,6 +4,8 @@ import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
 import com.qualcomm.robotcore.hardware.DistanceSensor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
+import com.qualcomm.robotcore.hardware.NormalizedRGBA;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
@@ -23,6 +25,12 @@ import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
  *           - current jumps GRAB_AMPS_ABOVE_BASE over normal, OR
  *           - intake speed drops more than GRAB_RPM_DROP_FRACTION below normal.
  *           Works, but less reliable (balls that slide in easily can be missed).
+ *
+ *  LOADED (REV Color Sensor V3 named "loadedSensor", where the next ball waits under the
+ *           turret gate): a ball closer than LOADED_SENSOR_IN = loaded and ready to shoot.
+ *           - While shooting, the spot staying EMPTY for EMPTY_CONFIRM_SEC = really out of balls
+ *             (catches a missed shot count).
+ *           - If it sees a ball but the count says 0, the count is fixed to 1.
  *
  * Thresholds are GUESSES until tested: run AutoTest -> "6 BALL COUNTING".
  */
@@ -44,17 +52,52 @@ public class BallCounter {
     public static double BALL_SENSOR_IN = 2.5;
 
     private final DistanceSensor ballSensor;
+    /** REV Color Sensor V3 at the waiting spot (it also works as a short-range distance sensor). */
+    private final DistanceSensor loadedSensor;
+    private final NormalizedColorSensor loadedColor;
+    /** With "loadedSensor": closer than this = a ball is waiting there. */
+    public static double LOADED_SENSOR_IN = 1.5;
+    /** Shooting + waiting spot empty this long = out of balls. */
+    public static double EMPTY_CONFIRM_SEC = 0.25;
+    private boolean loaded = false;
+    private final ElapsedTime sinceLoaded = new ElapsedTime();
     private boolean sensorSawBall = false;
     private double rpmBase = Double.NaN;
 
     /** No sensor: counts from the motors only. */
-    public BallCounter() { ballSensor = null; }
+    public BallCounter() { ballSensor = null; loadedSensor = null; loadedColor = null; }
 
     /** Uses the "ballSensor" distance sensor if it's in the config, motors otherwise. */
     public BallCounter(HardwareMap hardwareMap) {
         DistanceSensor d;
         try { d = hardwareMap.get(DistanceSensor.class, "ballSensor"); } catch (Exception e) { d = null; }
         ballSensor = d;
+        DistanceSensor l;
+        NormalizedColorSensor c;
+        try { l = hardwareMap.get(DistanceSensor.class, "loadedSensor"); } catch (Exception e) { l = null; }
+        try { c = hardwareMap.get(NormalizedColorSensor.class, "loadedSensor"); } catch (Exception e) { c = null; }
+        loadedSensor = l;
+        loadedColor = c;
+    }
+
+    public boolean hasLoadedSensor() { return loadedSensor != null; }
+
+    /** A ball is waiting at the launcher (false without the sensor). */
+    public boolean isLoaded() { return loaded; }
+
+    /** Seconds the waiting spot has been empty (0 while a ball is there, or without the sensor). */
+    public double secEmpty() { return loadedSensor == null || loaded ? 0 : sinceLoaded.seconds(); }
+
+    /** With the loaded sensor: shooting and the waiting spot has stayed empty -> out of balls. */
+    public boolean confirmedEmptyWhileShooting(boolean feeding) {
+        return loadedSensor != null && feeding && secEmpty() > EMPTY_CONFIRM_SEC;
+    }
+
+    /** Color seen by the loaded sensor as "r g b" (for telemetry), or "" without it. */
+    public String loadedColorText() {
+        if (loadedColor == null) return "";
+        NormalizedRGBA c = loadedColor.getNormalizedColors();
+        return String.format(java.util.Locale.US, "r%.2f g%.2f b%.2f", c.red, c.green, c.blue);
     }
 
     public boolean hasSensor() { return ballSensor != null; }
@@ -77,6 +120,14 @@ public class BallCounter {
 
     /** Call once per loop after shooter.update(). */
     public void update(Shooter shooter) {
+        // ---- loaded sensor ----
+        if (loadedSensor != null) {
+            loaded = loadedSensor.getDistance(DistanceUnit.INCH) < LOADED_SENSOR_IN;
+            if (loaded) {
+                sinceLoaded.reset();
+                if (balls == 0) balls = 1;   // a ball IS there: fix an undercount
+            }
+        }
         // ---- shots ----
         if (shooter.isFeeding()) {
             double target = shooter.getTargetRpm();
