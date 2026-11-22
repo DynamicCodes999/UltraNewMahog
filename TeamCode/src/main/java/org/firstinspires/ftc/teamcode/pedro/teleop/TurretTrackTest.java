@@ -5,25 +5,27 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.Gamepad;
 
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.RobotMotion;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Turret;
 import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker;
 import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
+import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell;
 
 /**
- * Test: drive around and check the turret locks onto our alliance's HIVE tags.
+ * Test: drive around and check the turret locks onto our alliance's HIVE.
  *
- * INIT (before PLAY):  X = BLUE alliance, B = RED alliance  (can also change during the run)
+ * INIT:  X = BLUE, B = RED  (also works during the run)
  *
- * Gamepad 1 during the run:
- *   Left stick      drive / strafe
- *   Right stick X   turn
- *   Y               auto-tracking on/off (starts ON)
- *   Dpad L/R (hold) manual turret override
- *   X / B           switch to BLUE / RED
+ * Gamepad 1:
+ *   Left stick       drive / strafe          Right stick X   turn
+ *   Y                auto-tracking on/off    Dpad L/R (hold) manual turret
+ *   Dpad UP          force: FAR cell is up   Dpad DOWN       force: AUDIENCE cell is up
+ *   Left bumper      back to automatic up/down detection
  *
- * Controller light: GREEN = locked on the UP cell (OK to shoot)
- *                   YELLOW = locked on a cell but it's DOWN or tip state unknown (don't shoot)
- *                   RED = no tags (holding / searching)
+ * Light: GREEN = OK to shoot (up cell, fresh, not tipping, centered & steady)
+ *        YELLOW = sees our hive but not OK (reason on screen)
+ *        RED = no tags
+ * Rumble: short = lock gained, long = lock lost
  */
 @TeleOp(name = "TurretTrackTest", group = "test")
 public class TurretTrackTest extends LinearOpMode {
@@ -44,24 +46,28 @@ public class TurretTrackTest extends LinearOpMode {
 
         Alliance alliance = Alliance.RED;
         HiveTracker tracker = new HiveTracker(hardwareMap, alliance);
+        RobotMotion motion = new RobotMotion(hardwareMap);
         Turret turret = new Turret(hardwareMap, "axon");
 
-        // ---- Pick alliance before start ----
         while (opModeInInit()) {
             if (gamepad1.x) alliance = Alliance.BLUE;
             if (gamepad1.b) alliance = Alliance.RED;
             tracker.setAlliance(alliance);
-            tracker.update(); // lets you check the camera before PLAY
+            tracker.update();
+            motion.update();
 
-            telemetry.addLine("Press X for BLUE, B for RED");
-            telemetry.addData("ALLIANCE", alliance);
-            telemetry.addData("Tracking tags", alliance == Alliance.RED ? "30-37" : "38-45");
+            telemetry.addLine("Press X for BLUE, B for RED. Turret must face straight forward.");
+            telemetry.addData("ALLIANCE", "%s (tags %s)", alliance, alliance == Alliance.RED ? "30-37" : "38-45");
+            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "not found (basic mode)");
             tracker.addTelemetry(telemetry);
+            motion.addTelemetry(telemetry);
             telemetry.update();
         }
 
+        boolean wasLocked = false;
+
         while (opModeIsActive()) {
-            // Drive
+            // ---- Drive ----
             double x = Math.pow(gamepad1.left_stick_x, 3);
             double y = -Math.pow(gamepad1.left_stick_y, 3);
             double turn = Math.pow(gamepad1.right_stick_x, 3);
@@ -70,39 +76,47 @@ public class TurretTrackTest extends LinearOpMode {
             rightFront.setPower(y - x - turn);
             rightBack.setPower(y + x - turn);
 
-            // Alliance + tracking toggles
+            // ---- Buttons ----
             if (gamepad1.xWasPressed()) alliance = Alliance.BLUE;
             if (gamepad1.bWasPressed()) alliance = Alliance.RED;
             tracker.setAlliance(alliance);
             if (gamepad1.yWasPressed()) turret.setTrackingEnabled(!turret.isTrackingEnabled());
+            if (gamepad1.dpadUpWasPressed()) tracker.forceUpCell(Cell.FAR);
+            if (gamepad1.dpadDownWasPressed()) tracker.forceUpCell(Cell.AUDIENCE);
+            if (gamepad1.leftBumperWasPressed()) tracker.forceUpCell(null);
 
-            // Manual override
             double manual = 0;
             if (gamepad1.dpad_left) manual = -MANUAL_TURRET_POWER;
             else if (gamepad1.dpad_right) manual = MANUAL_TURRET_POWER;
 
-            // Vision + turret
+            // ---- Sense + aim ----
+            motion.update();
             tracker.update();
-            turret.update(tracker, manual, turn);
+            turret.update(tracker, motion, manual);
 
-            boolean okToShoot = tracker.isAimingAtUpCell() && turret.isOnTarget();
+            boolean locked = turret.getState() == Turret.State.LOCKED;
+            boolean okToShoot = tracker.isShotAllowed() && turret.isSteadyOnTarget();
 
-            if (okToShoot) {
-                gamepad1.setLedColor(0, 255, 0, Gamepad.LED_DURATION_CONTINUOUS);
-            } else if (tracker.hasTarget()) {
-                gamepad1.setLedColor(255, 200, 0, Gamepad.LED_DURATION_CONTINUOUS);
-            } else {
-                gamepad1.setLedColor(255, 0, 0, Gamepad.LED_DURATION_CONTINUOUS);
-            }
+            if (locked && !wasLocked) gamepad1.rumble(150);
+            if (!locked && wasLocked) gamepad1.rumble(600);
+            wasLocked = locked;
 
+            if (okToShoot) gamepad1.setLedColor(0, 255, 0, Gamepad.LED_DURATION_CONTINUOUS);
+            else if (tracker.hasTarget()) gamepad1.setLedColor(255, 200, 0, Gamepad.LED_DURATION_CONTINUOUS);
+            else gamepad1.setLedColor(255, 0, 0, Gamepad.LED_DURATION_CONTINUOUS);
+
+            // ---- Telemetry ----
+            String block = tracker.shotBlockReason();
+            if (block == null && !turret.isSteadyOnTarget()) block = "not centered/steady yet";
             telemetry.addData("ALLIANCE", alliance);
+            telemetry.addData("OK TO SHOOT", okToShoot ? "YES" : "no - " + block);
             telemetry.addData("Auto-tracking (Y)", turret.isTrackingEnabled() ? "ON" : "OFF");
-            telemetry.addData("OK TO SHOOT", okToShoot ? "YES" : "no");
-            telemetry.addData("Aiming at", tracker.hasTarget()
-                    ? tracker.getTargetCell() + (tracker.isAimingAtUpCell() ? " (UP)" : " (not confirmed up)")
-                    : "nothing");
+            telemetry.addData("Aiming at", tracker.hasTarget() ? tracker.getTargetCell() + " cell" : "nothing");
+            telemetry.addData("Up cell", tracker.getForcedUpCell() != null
+                    ? tracker.getForcedUpCell() + " (forced, LB = auto)" : String.valueOf(tracker.getUpCell()));
             turret.addTelemetry(telemetry);
             tracker.addTelemetry(telemetry);
+            motion.addTelemetry(telemetry);
             telemetry.update();
         }
 
