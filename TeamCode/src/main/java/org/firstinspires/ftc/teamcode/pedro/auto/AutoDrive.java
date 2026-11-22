@@ -39,6 +39,8 @@ public class AutoDrive {
     public static double SETTLE_SEC = 0.4;
     /** Close enough to call it arrived even if Pedro is still correcting. */
     public static double ARRIVED_IN = 1.5;
+    /** For pass-through points: "arrived" this far out, so the next path starts while still rolling. */
+    public static double PASS_THROUGH_IN = 6;
     public static double ARRIVED_DEG = 5;
 
     // Stuck = trying to move but speed stays below STUCK_SPEED for STUCK_SEC
@@ -59,6 +61,7 @@ public class AutoDrive {
     private final ElapsedTime driveTimer = new ElapsedTime();
     private final ElapsedTime slowTimer = new ElapsedTime();
     private boolean usedWeaver = false;
+    private boolean passThrough = false;
     private String lastNote = "";
 
     public AutoDrive(Follower follower) {
@@ -79,11 +82,18 @@ public class AutoDrive {
 
     public Pose pose() { return follower.pose(); }
 
-    /** Start driving to target from wherever we are now. */
-    public void goTo(Pose target) { goTo(target, maxPower); }
+    /** Start driving to target from wherever we are now (stops there). */
+    public void goTo(Pose target) { goTo(target, maxPower, false); }
 
-    public void goTo(Pose target, double power) {
+    public void goTo(Pose target, double power) { goTo(target, power, false); }
+
+    /**
+     * passThrough = true: don't brake at the end. arrived() turns true PASS_THROUGH_IN early so the
+     * next path starts while the robot is still moving (no stop-and-go).
+     */
+    public void goTo(Pose target, double power, boolean passThrough) {
         this.target = target;
+        this.passThrough = passThrough;
         Pose from = follower.pose();
         driveStartDist = from.distance(target);
         Path path = null;
@@ -105,6 +115,9 @@ public class AutoDrive {
         }
         if (path == null) path = line(from, target).linear(from.heading(), target.heading());
         path = withSpeed(path, power);
+        if (passThrough && follower.algorithm() instanceof Foresight) {
+            path = path.with(((Foresight) follower.algorithm()).config.brakeAtEnd.at(false));
+        }
         follower.follow(path);
         driveTimer.reset();
         slowTimer.reset();
@@ -129,7 +142,9 @@ public class AutoDrive {
         if (target == null) return true;
         Pose p = follower.pose();
         double headingErr = Math.abs(Math.toDegrees(angleWrap(p.heading() - target.heading())));
-        boolean close = p.distance(target) < ARRIVED_IN && headingErr < ARRIVED_DEG;
+        boolean close = passThrough
+                ? p.distance(target) < PASS_THROUGH_IN
+                : p.distance(target) < ARRIVED_IN && headingErr < ARRIVED_DEG;
         boolean done = !follower.isBusy() || close;
         if (done && driveStartDist > 12 && driveTimer.seconds() > SETTLE_SEC) {
             // learn the real average speed (slow average so one weird drive doesn't wreck it)
@@ -170,6 +185,7 @@ public class AutoDrive {
         Pose savedTarget = target;
         follower.follow(withSpeed(line(p, back).constant(p.heading()), maxPower));
         target = back;
+        passThrough = false;
         driveTimer.reset();
         slowTimer.reset();
         lastBlockedTarget = savedTarget;
@@ -187,6 +203,7 @@ public class AutoDrive {
     /** Stop and hold where we are. */
     public void holdHere() {
         target = null;
+        passThrough = false;
         follower.hold(follower.pose());
     }
 

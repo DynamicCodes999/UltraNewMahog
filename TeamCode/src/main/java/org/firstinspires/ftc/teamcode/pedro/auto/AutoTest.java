@@ -5,6 +5,7 @@ import static com.pedropathing.api.Paths.line;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.pedropathing.revhub.localizers.PinpointLocalizer;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
@@ -27,6 +28,12 @@ import java.util.Locale;
 /**
  * Tests the pieces of SmartAuto one at a time. Pick a test in INIT (dpad + A).
  *
+ *  PATH_RUN      DRIVE ONLY, everything else off. Drives the whole scrimmage route on the real
+ *                field: preloads -> flower -> shoot -> other flower -> shoot -> park, with
+ *                pretend pauses for intake / shooting. Rolls through approach points.
+ *                (needs Pedro tuned; place the robot on the chosen start spot)
+ *  BALL_FINDER   Camera only, no motors. Shows the balls the Limelight color pipeline finds
+ *                and where it thinks they are. Dpad UP = look at floor, DOWN = look at hive.
  *  LINE          Pedro drives forward X inches and back, over and over. Shows the end error.
  *                (needs Pedro tuned)
  *  WEAVER        Same, but with a pretend obstacle in the middle: Marrow Weaver must go around it.
@@ -44,7 +51,7 @@ import java.util.Locale;
 @Autonomous(name = "AutoTest", group = "auto")
 public class AutoTest extends LinearOpMode {
 
-    enum Test { LINE, WEAVER, STUCK, BALL_COUNTER, ZONES_TIME }
+    enum Test { PATH_RUN, LINE, WEAVER, STUCK, BALL_COUNTER, ZONES_TIME, BALL_FINDER }
 
     @Override
     public void runOpMode() {
@@ -58,16 +65,28 @@ public class AutoTest extends LinearOpMode {
                     Test t = prompter.getOrDefault("test", Test.LINE);
                     return t == Test.LINE || t == Test.WEAVER || t == Test.STUCK;
                 })
-                .prompt("alliance", new OptionPrompt<>("ALLIANCE (for zones)", Alliance.RED, Alliance.BLUE))
-                .showIf(() -> prompter.getOrDefault("test", Test.LINE) == Test.ZONES_TIME)
+                .prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
+                .showIf(() -> {
+                    Test t = prompter.getOrDefault("test", Test.LINE);
+                    return t == Test.ZONES_TIME || t == Test.PATH_RUN;
+                })
+                .prompt("start", new OptionPrompt<>("START SPOT", AutoSettings.StartSpot.class))
+                .showIf(() -> prompter.getOrDefault("test", Test.LINE) == Test.PATH_RUN)
                 .showSummary();
 
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
         Test test = prompter.getOrDefault("test", Test.LINE);
         int distance = prompter.getOrDefault("distance", 24);
         Alliance alliance = prompter.getOrDefault("alliance", Alliance.RED);
+        AutoSettings.StartSpot start = prompter.getOrDefault("start", AutoSettings.StartSpot.AUDIENCE_WALL);
 
         switch (test) {
+            case PATH_RUN:
+                runPathRun(alliance, start, hubs);
+                break;
+            case BALL_FINDER:
+                runBallFinder(hubs);
+                break;
             case LINE:
             case WEAVER:
             case STUCK:
@@ -80,6 +99,127 @@ public class AutoTest extends LinearOpMode {
                 runZones(alliance, hubs);
                 break;
         }
+    }
+
+    // ---------------- PATH RUN (drive only) ----------------
+    private static class Leg {
+        final String name; final Pose pose; final double power; final boolean rollThrough; final double pauseSec;
+        Leg(String n, Pose p, double pw, boolean r, double pause) { name = n; pose = p; power = pw; rollThrough = r; pauseSec = pause; }
+    }
+
+    private void runPathRun(Alliance alliance, AutoSettings.StartSpot startSpot, List<LynxModule> hubs) {
+        Follower follower;
+        try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
+        if (follower == null) {
+            while (opModeInInit()) {
+                telemetry.addLine("PEDRO NOT TUNED: Constants.create() returned null. Tune Pedro first.");
+                telemetry.update();
+            }
+            return;
+        }
+        FieldMap map = new FieldMap(alliance);
+        AutoDrive drive = new AutoDrive(follower);
+        drive.addObstacle(map.hiveZone());
+        double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
+
+        // Same route as the scrimmage plan: first flower = alliance wall, shoot at the spot nearest
+        // to it; then the hive "tips" and we use the scoring-side flower and its nearest spot.
+        AutoSettings.Flower f1 = AutoSettings.Flower.ALLIANCE_WALL, f2 = AutoSettings.Flower.SCORING_SIDE;
+        Pose shoot1 = nearestShootSpot(map, map.flower(f1));
+        Pose shoot2 = nearestShootSpot(map, map.flower(f2));
+        Pose parkA = map.park(AutoSettings.ParkSpot.A), parkB = map.park(AutoSettings.ParkSpot.B);
+        Pose park = shoot2.distance(parkA) <= shoot2.distance(parkB) ? parkA : parkB;
+
+        Leg[] legs = {
+                new Leg("PRETEND shoot preloads", null, 0, false, 1.0),
+                new Leg("to " + f1 + " (rolling)", map.flowerApproach(f1), fast, true, 0),
+                new Leg("creep into " + f1 + " + PRETEND intake", map.flower(f1), slow, false, 0.9),
+                new Leg("to shooting spot 1 + PRETEND shoot", shoot1, fast, false, 1.0),
+                new Leg("PRETEND hive tip -> " + f2 + " (rolling)", map.flowerApproach(f2), fast, true, 0),
+                new Leg("creep into " + f2 + " + PRETEND intake", map.flower(f2), slow, false, 0.9),
+                new Leg("to shooting spot 2 + PRETEND shoot", shoot2, fast, false, 1.0),
+                new Leg("park (nearest)", park, fast, false, 0),
+        };
+
+        follower.setPose(map.start(startSpot));
+        while (opModeInInit()) {
+            telemetry.addLine("PATH RUN: DRIVE ONLY, every mechanism is off.");
+            telemetry.addData("Place robot on", "%s %s start", alliance, startSpot);
+            for (Leg l : legs) telemetry.addLine("  - " + l.name);
+            telemetry.update();
+        }
+        if (isStopRequested()) return;
+        follower.setPose(map.start(startSpot));
+
+        ElapsedTime clock = new ElapsedTime(), legTimer = new ElapsedTime();
+        int i = 0;
+        boolean pausing = false;
+        if (legs[0].pose != null) drive.goTo(legs[0].pose, legs[0].power, legs[0].rollThrough); else pausing = true;
+        while (opModeIsActive() && i < legs.length) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            follower.update();
+            drive.update();
+            Leg leg = legs[i];
+            if (!pausing && (leg.pose == null || drive.arrived())) {
+                pausing = true;
+                legTimer.reset();
+                if (!leg.rollThrough) drive.holdHere();
+            }
+            if (pausing && legTimer.seconds() >= leg.pauseSec) {
+                i++;
+                pausing = false;
+                if (i < legs.length) {
+                    if (legs[i].pose != null) drive.goTo(legs[i].pose, legs[i].power, legs[i].rollThrough);
+                    else { pausing = true; legTimer.reset(); }
+                }
+            }
+            Pose p = follower.pose();
+            telemetry.addData("Time", "%.1f s", clock.seconds());
+            telemetry.addData("Leg", "%d/%d  %s%s", Math.min(i + 1, legs.length), legs.length,
+                    i < legs.length ? legs[i].name : "done", pausing ? "  (pausing)" : "");
+            telemetry.addData("Pose", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
+            telemetry.addData("Path", drive.lastUsedWeaver() ? "Weaver (around hive)" : "straight line");
+            telemetry.update();
+        }
+        while (opModeIsActive()) {   // hold at park
+            follower.update();
+            telemetry.addData("DONE", "route finished in %.1f s", clock.seconds());
+            telemetry.update();
+        }
+        follower.stop();
+    }
+
+    private static Pose nearestShootSpot(FieldMap map, Pose from) {
+        Pose a = map.shootSpot(org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell.AUDIENCE, false);
+        Pose f = map.shootSpot(org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell.FAR, false);
+        return from.distance(a) <= from.distance(f) ? a : f;
+    }
+
+    // ---------------- BALL FINDER (camera only) ----------------
+    private void runBallFinder(List<LynxModule> hubs) {
+        Limelight3A limelight = hardwareMap.get(Limelight3A.class, "limelight");
+        limelight.setPollRateHz(100);
+        limelight.pipelineSwitch(BallFinder.HIVE_PIPELINE);
+        limelight.start();
+        BallFinder finder = new BallFinder(hardwareMap, limelight);
+        while (opModeInInit()) {
+            telemetry.addLine("BALL FINDER: camera only, no motors. Robot is treated as sitting at (0,0) facing +x.");
+            telemetry.addData("Tilt servo 'cameraTilt'", finder.hasTilt() ? "found" : "not found (fixed camera)");
+            telemetry.addData("Can see the floor", finder.canSeeFloor() ? "yes" : "NO: the camera points up at the hive");
+            telemetry.addLine("Dpad UP = look at floor (ball pipeline " + BallFinder.BALL_PIPELINE + "), DOWN = look at hive.");
+            telemetry.update();
+        }
+        while (opModeIsActive()) {
+            if (gamepad1.dpadUpWasPressed()) finder.lookAtFloor();
+            if (gamepad1.dpadDownWasPressed()) finder.lookAtHive();
+            Pose ball = finder.update(new Pose(0, 0, 0), 0);
+            telemetry.addData("Mode", finder.isLookingAtFloor() ? "FLOOR (balls)" : "HIVE (tags)");
+            telemetry.addData("Result", finder.describe());
+            if (ball != null) telemetry.addData("Ball (robot frame)", "%.1f in ahead, %.1f in left", ball.x(), ball.y());
+            telemetry.addLine("Put a ball at a known distance and check the numbers. If off, fix CAMERA_HEIGHT_IN / PITCH_DOWN_DEG.");
+            telemetry.update();
+        }
+        limelight.stop();
     }
 
     // ---------------- LINE / WEAVER / STUCK ----------------

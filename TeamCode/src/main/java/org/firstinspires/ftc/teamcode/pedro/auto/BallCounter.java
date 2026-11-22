@@ -88,6 +88,10 @@ public class BallCounter {
     public double lastDipMinRpm() { return minRpmInDip; }
     public double ampsBase() { return ampsBase; }
 
+    /** PRETEND mode: count a shot / a grab without any motor. */
+    public void pretendShot() { if (balls > 0) { balls--; shotsTotal++; sinceShot.reset(); } }
+    public void pretendGrab() { if (balls < CAPACITY) { balls++; grabsTotal++; sinceGrab.reset(); } }
+
     /** Overwrite the count (e.g. assume empty after giving up on a shot). */
     public void set(int n) { balls = Math.max(0, Math.min(CAPACITY, n)); }
 

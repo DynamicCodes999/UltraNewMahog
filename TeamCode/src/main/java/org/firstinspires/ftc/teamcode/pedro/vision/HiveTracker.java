@@ -494,6 +494,9 @@ public class HiveTracker {
 
     public boolean isConnected() { return limelight.isConnected(); }
 
+    /** For BallFinder: it borrows the camera (switches to the ball pipeline, then back to 0). */
+    public Limelight3A getLimelight() { return limelight; }
+
     public void addTelemetry(Telemetry telemetry) {
         telemetry.addData("Limelight", (isConnected() ? "connected" : "NOT CONNECTED") + "  age " + resultAgeMs + " ms");
         telemetry.addData("Tip state", "%s %s%s", tipState,

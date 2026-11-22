@@ -53,6 +53,30 @@ import java.util.Map;
 public class SmartAuto extends LinearOpMode {
 
     public static double AUTO_LENGTH_SEC = 30;
+
+    /**
+     * PRETEND MODE (on for now): intake, feeder, launcher and turret stay OFF. The robot drives
+     * the real paths and PRETENDS: aiming takes PRETEND_AIM_SEC, each shot PRETEND_SHOT_SEC,
+     * each grab PRETEND_GRAB_SEC, each flower has PRETEND_BALLS_PER_FLOWER balls (then it's empty,
+     * so you see the "flower empty" reaction too). The hive pretends to tip at PRETEND_TIP_AT_SEC
+     * (0 = never) so you see the robot switch sides. Set false when the mechanisms are ready.
+     */
+    public static boolean PRETEND_MECHANISMS = true;
+    public static double PRETEND_AIM_SEC = 0.4;
+    public static double PRETEND_SHOT_SEC = 0.35;
+    public static double PRETEND_GRAB_SEC = 0.3;
+    public static int PRETEND_BALLS_PER_FLOWER = 3;
+    public static double PRETEND_TIP_AT_SEC = 12;
+
+    /** Ball hunting: look at the floor this long before giving up. */
+    public static double SEARCH_LOOK_SEC = 1.0;
+    /** Chasing a ball: give up after this long without grabbing it. */
+    public static double CHASE_MAX_SEC = 2.5;
+
+    /** Subclasses (ScrimmageAuto) override these. */
+    protected boolean pretend() { return PRETEND_MECHANISMS; }
+    protected boolean shortMenu() { return false; }
+    protected String title() { return "SMART AUTO"; }
     /** Planning estimates (only for "is there time?", never for deciding balls). */
     public static double INTAKE_EST_SEC = 1.5;
     public static double SHOOT_EST_SEC = 1.5;
@@ -78,7 +102,7 @@ public class SmartAuto extends LinearOpMode {
     public static double BACK_OFF_IN = 5;
     public static int MAX_STUCK_PER_TARGET = 2;
 
-    enum Step { DELAY, DRIVE_TO_SHOOT, SHOOT, JAM_CLEAR, DRIVE_TO_FLOWER, INTAKE, BACK_OFF, PARK, PARKED, DONE }
+    enum Step { DELAY, DRIVE_TO_SHOOT, SHOOT, JAM_CLEAR, DRIVE_TO_FLOWER, INTAKE, SEARCH, CHASE, BACK_OFF, PARK, PARKED, DONE }
 
     // hardware / subsystems
     private Follower follower;
@@ -89,6 +113,12 @@ public class SmartAuto extends LinearOpMode {
     private Shooter shooter;
     private ShotSolver solver;
     private final BallCounter balls = new BallCounter();
+    private BallFinder ballFinder;
+    private final Map<Flower, Integer> pretendFlowerBalls = new EnumMap<>(Flower.class);
+    private final ElapsedTime pretendTimer = new ElapsedTime();
+    private boolean pretendTipped = false;
+    private Pose chaseTarget = null;
+    private int chaseStartBalls = 0;
 
     // plan
     private AutoSettings settings = new AutoSettings();
@@ -140,11 +170,13 @@ public class SmartAuto extends LinearOpMode {
         tracker = new HiveTracker(hardwareMap, settings.alliance);
         turret = new Turret(hardwareMap, "axon");
         shooter = new Shooter(hardwareMap);
+        shooter.setOutputsEnabled(!pretend());
+        ballFinder = new BallFinder(hardwareMap, tracker.getLimelight());
         ShotTable table = new ShotTable();
         solver = new ShotSolver(table);
 
         Prompter prompter = new Prompter(this);
-        AutoSettings.addPrompts(prompter);
+        AutoSettings.addPrompts(prompter, shortMenu());
         boolean applied = false;
         boolean menuFailed = false;
 
@@ -167,7 +199,9 @@ public class SmartAuto extends LinearOpMode {
             tracker.update();
             if (pedro) follower.update();
 
-            telemetry.addLine("=== SMART AUTO READY ===");
+            telemetry.addLine("=== " + title() + " READY ===");
+            if (pretend()) telemetry.addLine("PRETEND MODE: only the drive moves. Shots, intake and the "
+                    + (PRETEND_TIP_AT_SEC > 0 ? "hive tip (at " + (int) PRETEND_TIP_AT_SEC + " s)" : "hive tip") + " are pretend.");
             if (menuFailed) telemetry.addLine("!! Menu failed: using DEFAULT settings !!");
             telemetry.addData("PLAN", settings.plan());
             telemetry.addData("Pedro", pedro ? "tuned, start pose set" : "NOT TUNED: will only shoot preloads from here");
@@ -197,7 +231,17 @@ public class SmartAuto extends LinearOpMode {
             if (pedro) { follower.update(); drive.update(); }
             motion.update();
             tracker.update();
-            turret.update(tracker, motion, 0);
+            if (pretend()) {
+                turret.stop();          // turret stays off in pretend mode
+                if (!pretendTipped && PRETEND_TIP_AT_SEC > 0 && matchClock.seconds() > PRETEND_TIP_AT_SEC) {
+                    pretendTipped = true;
+                    Cell now = upCell() == Cell.FAR ? Cell.AUDIENCE : Cell.FAR;
+                    tracker.forceUpCell(now);
+                    note("PRETEND: the hive tipped, " + now + " cell is up now");
+                }
+            } else {
+                turret.update(tracker, motion, 0);
+            }
             shooter.setTargetRpm(solver.update(tracker, turret, motion));
 
             // ---- decide ----
@@ -209,8 +253,8 @@ public class SmartAuto extends LinearOpMode {
 
             // ---- act ----
             shooter.setFeeding(firing);
-            shooter.update();
-            balls.update(shooter);
+            shooter.update();               // all motors stay at 0 in pretend mode
+            if (!pretend()) balls.update(shooter);
 
             if (telemetryTimer.milliseconds() > 100) {
                 telemetryTimer.reset();
@@ -294,7 +338,7 @@ public class SmartAuto extends LinearOpMode {
                             && tripCost(currentFlower) - tripCost(best) > SWITCH_GAIN_SEC) {
                         String from = String.valueOf(currentFlower);
                         currentFlower = best;
-                        drive.goTo(map.flowerApproach(best));
+                        drive.goTo(map.flowerApproach(best), settings.speed.maxPower, true);
                         note("switched " + from + " -> " + best + " (faster now, " + upCell() + " up)");
                     }
                 }
@@ -307,6 +351,14 @@ public class SmartAuto extends LinearOpMode {
 
             case INTAKE:
                 runIntake();
+                break;
+
+            case SEARCH:
+                runSearch(pedro);
+                break;
+
+            case CHASE:
+                runChase();
                 break;
 
             case BACK_OFF:
@@ -338,6 +390,7 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private void runShoot(boolean pedro) {
+        if (pretend()) { runPretendShoot(pedro); return; }
         boolean hiveUnsafe = tracker.isTipUnsettled()
                 || (tracker.hasTarget() && tracker.getTargetCell() != tracker.getUpCell());
 
@@ -394,8 +447,17 @@ public class SmartAuto extends LinearOpMode {
 
     private void runIntake() {
         shooter.setIntaking(true);
+        if (!creepDone && drive.arrived()) { creepDone = true; noGrabTimer.reset(); pretendTimer.reset(); }
+        if (pretend() && creepDone && pretendTimer.seconds() > PRETEND_GRAB_SEC) {
+            pretendTimer.reset();
+            int left = pretendFlowerBalls.containsKey(currentFlower)
+                    ? pretendFlowerBalls.get(currentFlower) : PRETEND_BALLS_PER_FLOWER;
+            if (left > 0 && !balls.isFull()) {
+                balls.pretendGrab();
+                pretendFlowerBalls.put(currentFlower, left - 1);
+            }
+        }
         if (balls.grabsTotal() != lastGrabs) { lastGrabs = balls.grabsTotal(); noGrabTimer.reset(); }
-        if (!creepDone && drive.arrived()) { creepDone = true; noGrabTimer.reset(); }
 
         // Running out of time: shoot what we have instead of waiting for a full load
         if (balls.balls() > 0) {
@@ -419,12 +481,73 @@ public class SmartAuto extends LinearOpMode {
             if (balls.balls() > 0) {
                 shotIsFromTrip = true;
                 goShoot(currentFlower + " ran out, have " + balls.balls() + ": going to shoot");
+            } else if (settings.ifFlowerEmpty == IfFlowerEmpty.SEARCH_BALLS && !pretend() && ballFinder.canSeeFloor()) {
+                drive.holdHere();
+                ballFinder.lookAtFloor();
+                enter(Step.SEARCH, currentFlower + " empty: looking for loose balls");
             } else if (settings.ifFlowerEmpty == IfFlowerEmpty.PARK) {
                 goPark(currentFlower + " empty: parking (menu choice)");
             } else {
                 nextTripOrPark(currentFlower + " empty");
             }
         }
+    }
+
+    /** PRETEND shooting: aim delay, then one pretend shot every PRETEND_SHOT_SEC. */
+    private void runPretendShoot(boolean pedro) {
+        if (pedro && settings.ifHiveTips == IfHiveTips.GO_TO_UP_SIDE && tracker.isTipConfirmed()
+                && upCell() != shootCell && !firing) {
+            goShoot("hive tipped: moving to the " + upCell() + " spot");
+            return;
+        }
+        if (balls.isEmpty()) { shotDone("all balls shot (pretend)"); return; }
+        if (!firing && readyToFire()) { firing = true; pretendTimer.reset(); why = "PRETEND firing"; }
+        if (firing && pretendTimer.seconds() > PRETEND_SHOT_SEC) { pretendTimer.reset(); balls.pretendShot(); }
+    }
+
+    /** Stand still and look at the floor for a ball. */
+    private void runSearch(boolean pedro) {
+        if (!pedro) { enter(Step.DONE, "no Pedro"); return; }
+        Pose ball = ballFinder.update(follower.pose(), turret.getAngleDeg());
+        if (ball != null) {
+            chaseTarget = ball;
+            chaseStartBalls = balls.balls();
+            shooter.setIntaking(true);
+            drive.goTo(intakePoseFor(ball), INTAKE_POWER * 1.5);
+            enter(Step.CHASE, String.format(Locale.US, "saw a ball at (%.0f, %.0f): chasing it", ball.x(), ball.y()));
+        } else if (stepTimer.seconds() > SEARCH_LOOK_SEC) {
+            ballFinder.lookAtHive();
+            nextTripOrPark("no loose balls seen");
+        }
+    }
+
+    /** Drive at the ball with the intake on, updating the target as the camera sees it better. */
+    private void runChase() {
+        shooter.setIntaking(true);
+        Pose ball = ballFinder.update(follower.pose(), turret.getAngleDeg());
+        if (ball != null && chaseTarget != null && ball.distance(chaseTarget) > 4) {
+            chaseTarget = ball;
+            drive.goTo(intakePoseFor(ball), INTAKE_POWER * 1.5);
+        }
+        if (drive.isStuck()) { handleStuck(); return; }
+        boolean grabbed = balls.balls() > chaseStartBalls;
+        if (grabbed && !balls.isFull()) {
+            // got one: look for another while there's time
+            chaseStartBalls = balls.balls();
+            drive.holdHere();
+            enter(Step.SEARCH, "grabbed a loose ball (" + balls.balls() + "), looking for more");
+        } else if (balls.isFull() || (drive.arrived() && stepTimer.seconds() > 0.5) || stepTimer.seconds() > CHASE_MAX_SEC) {
+            if (balls.balls() > 0) { shotIsFromTrip = true; goShoot("done chasing, have " + balls.balls()); }
+            else { ballFinder.lookAtHive(); nextTripOrPark("missed the loose ball"); }
+        }
+    }
+
+    /** Where the robot center should be so the intake front lands on the ball. */
+    private Pose intakePoseFor(Pose ball) {
+        Pose here = follower.pose();
+        double dir = Math.atan2(ball.y() - here.y(), ball.x() - here.x());
+        double back = FieldMap.INTAKE_FRONT_FROM_CENTER_IN - 1;
+        return new Pose(ball.x() - back * Math.cos(dir), ball.y() - back * Math.sin(dir), dir);
     }
 
     // ================= DECISIONS =================
@@ -457,7 +580,7 @@ public class SmartAuto extends LinearOpMode {
         creepDone = false;
         lastGrabs = balls.grabsTotal();
         replanTimer.reset();
-        drive.goTo(map.flowerApproach(f));
+        drive.goTo(map.flowerApproach(f), settings.speed.maxPower, true);   // roll through, no stop
         enter(Step.DRIVE_TO_FLOWER, String.format(Locale.US, "%s. Trip %d: %s is fastest (%.1f s needed, %.1f s left)",
                 reason, tripsDone + 1, f, need, timeLeft()));
     }
@@ -489,6 +612,7 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private void goShoot(String reason) {
+        ballFinder.lookAtHive();        // shooting needs a fresh look at the hive
         shootCell = upCell();
         if (follower == null) { enter(Step.SHOOT, reason); return; }
         drive.goTo(map.shootSpot(shootCell, useBackupSpot));
@@ -496,6 +620,7 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private void goPark(String reason) {
+        ballFinder.lookAtHive();
         lockedPark = parkPose();     // decide once, then commit (no flip-flopping)
         drive.goTo(lockedPark);
         enter(Step.PARK, reason + String.format(Locale.US, " -> park at (%.0f, %.0f)", lockedPark.x(), lockedPark.y()));
@@ -555,6 +680,7 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private boolean readyToFire() {
+        if (pretend()) return stepTimer.seconds() > PRETEND_AIM_SEC;
         return tracker.isShotAllowed() && turret.isSteadyOnTarget() && shooter.isAtSpeed();
     }
 
@@ -580,6 +706,7 @@ public class SmartAuto extends LinearOpMode {
     // ================= SCREEN / LOG =================
 
     private void showTelemetry(boolean pedro) {
+        if (pretend()) telemetry.addLine("PRETEND MODE: mechanisms off");
         telemetry.addData("STEP", "%s  (%.1f s)", step, stepTimer.seconds());
         telemetry.addData("WHY", why);
         telemetry.addData("TIME LEFT", pedro
@@ -603,6 +730,7 @@ public class SmartAuto extends LinearOpMode {
                 telemetry.addLine("!! INSIDE THE PARTNER'S ZONE !!");
             }
         }
+        telemetry.addData("CAMERA", ballFinder.describe());
         shooter.addTelemetry(telemetry);
         telemetry.update();
     }

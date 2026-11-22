@@ -48,7 +48,10 @@ public class AutoSettings {
     }
 
     public enum IfFlowerEmpty {
-        NEXT_FLOWER("Go to the next flower"), GO_SHOOT("Go shoot what we have"), PARK("Go park");
+        NEXT_FLOWER("Go to the next flower"),
+        SEARCH_BALLS("Look for loose balls with the camera (needs camera tilt)"),
+        GO_SHOOT("Go shoot what we have"),
+        PARK("Go park");
         final String label; IfFlowerEmpty(String l) { label = l; }
         @Override public String toString() { return label; }
     }
@@ -95,8 +98,8 @@ public class AutoSettings {
     public StartSpot start = StartSpot.AUDIENCE_WALL;
     public int startDelaySec = 0;
     public PreloadShot preloadShot = PreloadShot.FROM_START;
-    public List<Flower> flowers = new ArrayList<>();
-    public Trips trips = Trips.ONE;
+    public List<Flower> flowers = new ArrayList<>(java.util.Arrays.asList(Flower.values()));
+    public Trips trips = Trips.TWO;
     public IfFlowerEmpty ifFlowerEmpty = IfFlowerEmpty.NEXT_FLOWER;
     public IfShotBlocked ifShotBlocked = IfShotBlocked.BACKUP_SPOT;
     public IfHiveTips ifHiveTips = IfHiveTips.GO_TO_UP_SIDE;
@@ -106,7 +109,19 @@ public class AutoSettings {
     public Speed speed = Speed.SAFE;
 
     /** Queue every question. Call prompter.run() every INIT loop until it's done. */
-    public static void addPrompts(Prompter p) {
+    public static void addPrompts(Prompter p) { addPrompts(p, false); }
+
+    /** shortMenu = only the essentials (scrimmage): alliance, start, delay, trips, speed. */
+    public static void addPrompts(Prompter p, boolean shortMenu) {
+        if (shortMenu) {
+            p.prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
+             .prompt("start", new OptionPrompt<>("START SPOT - where is the robot placed?", StartSpot.class))
+             .prompt("delay", new ValuePrompt<>("START DELAY (s)", Integer.class, 0, 10, 0, 1))
+             .prompt("trips", new OptionPrompt<>("TRIPS - flower -> grab -> shoot = 1 trip", Trips.class))
+             .prompt("speed", new OptionPrompt<>("SPEED", Speed.class))
+             .showSummary();
+            return;
+        }
         p.prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
          .prompt("start", new OptionPrompt<>("START SPOT - where is the robot placed?", StartSpot.class))
          .prompt("delay", new ValuePrompt<>("START DELAY (s) - wait so the partner can go first", Integer.class, 0, 10, 0, 1))

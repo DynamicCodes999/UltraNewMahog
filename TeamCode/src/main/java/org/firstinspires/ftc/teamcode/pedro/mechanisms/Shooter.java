@@ -38,6 +38,8 @@ public class Shooter {
     private boolean intaking = false, ejecting = false, spinning = false, feeding = false;
     private double targetRpm = 2450;
     private boolean boosting = false;
+    /** False = PRETEND: every motor stays at 0 power no matter what is asked. */
+    private boolean outputsEnabled = true;
 
     public Shooter(HardwareMap hardwareMap) {
         intake = hardwareMap.get(DcMotorEx.class, "intake");
@@ -86,8 +88,18 @@ public class Shooter {
         return spinning && Math.abs(getLauncherRpm() - targetRpm) < AT_SPEED_TOLERANCE_RPM;
     }
 
+    /** Turn off every motor output (pretend mode for testing paths). */
+    public void setOutputsEnabled(boolean enabled) { outputsEnabled = enabled; }
+    public boolean outputsEnabled() { return outputsEnabled; }
+
     /** Call once per loop. Each motor gets exactly one command (no stutter). */
     public void update() {
+        if (!outputsEnabled) {
+            intake.setPower(0);
+            feeder.setPower(0);
+            launcher.setPower(0);
+            return;
+        }
         double intakeTps = INTAKE_RPM * INTAKE_TICKS_PER_REV / 60.0;
 
         // Launcher

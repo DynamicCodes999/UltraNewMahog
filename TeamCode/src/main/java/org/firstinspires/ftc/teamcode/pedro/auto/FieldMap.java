@@ -37,9 +37,18 @@ public class FieldMap {
     public static double[] AUDIENCE_CELL = {47.3, 55};                // TODO measure cell centers
     public static double[] FAR_CELL = {47.3, 86.4};
 
-    /** Robot pose to intake each flower (front of robot at the flower). */
-    public static double[] FLOWER_ALLIANCE_WALL = {13, 47, 180};
-    public static double[] FLOWER_SCORING_SIDE = {46.75, 128, 90};
+    /**
+     * Flower TIPS (the point of the flower that sticks out the farthest) and the direction the
+     * robot faces to intake it. The robot's intake spot is calculated from these.
+     */
+    public static double[] FLOWER_ALLIANCE_WALL_TIP = {3.8, 47, 180};
+    public static double[] FLOWER_SCORING_SIDE_TIP = {46.75, 137.7, 90};
+
+    /** MEASURE: robot center to the front edge of the intake, inches. */
+    public static double INTAKE_FRONT_FROM_CENTER_IN = 9;
+    /** How far the intake front goes PAST the flower tip to grab balls, inches. Raise if it falls short. */
+    public static double FLOWER_REACH_IN = 2;
+    /** Approach point this far back from the intake spot; the robot rolls through it without stopping. */
     public static double FLOWER_APPROACH_IN = 10;
 
     // ---------- RED: our choices, PLACEHOLDERS ----------
@@ -80,8 +89,12 @@ public class FieldMap {
         return pose(backup ? SHOOT_AUDIENCE_UP_BACKUP : SHOOT_AUDIENCE_UP);
     }
 
+    /** Robot pose to intake flower f: intake front FLOWER_REACH_IN past the flower tip. */
     public Pose flower(AutoSettings.Flower f) {
-        return pose(f == AutoSettings.Flower.SCORING_SIDE ? FLOWER_SCORING_SIDE : FLOWER_ALLIANCE_WALL);
+        double[] tip = f == AutoSettings.Flower.SCORING_SIDE ? FLOWER_SCORING_SIDE_TIP : FLOWER_ALLIANCE_WALL_TIP;
+        double h = Math.toRadians(tip[2]);
+        double back = INTAKE_FRONT_FROM_CENTER_IN - FLOWER_REACH_IN;
+        return pose(new double[]{tip[0] - back * Math.cos(h), tip[1] - back * Math.sin(h), tip[2]});
     }
 
     /** A point FLOWER_APPROACH_IN behind the flower spot, same heading. */
