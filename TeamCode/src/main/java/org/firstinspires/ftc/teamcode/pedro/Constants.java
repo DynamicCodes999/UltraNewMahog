@@ -13,17 +13,6 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
-/**
- * Pedro Pathing setup: goBILDA Pinpoint (2 odometry pods + its own IMU) and the mecanum drive.
- *
- * NOT TUNED YET. create() returns null until FORESIGHT is filled in, so nothing tries to
- * drive a path with wrong numbers. Everything that uses Pedro checks for null and falls back.
- *
- * Tuning order (Pedro AutoTune procedures in the procedures folder):
- *   1. Mecanum Tuner   -> check the motor directions below
- *   2. Pinpoint Tuner  -> paste pod type, directions and offsets into pinpoint()
- *   3. Foresight Tuner -> paste the generated ForesightConfig into foresight()
- */
 public class Constants {
 
     /** Pinpoint name in the Driver Hub configuration. */

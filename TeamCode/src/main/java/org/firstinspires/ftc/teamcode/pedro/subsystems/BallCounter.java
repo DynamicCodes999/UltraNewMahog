@@ -27,8 +27,9 @@ import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
  * Thresholds are GUESSES until tested: run AutoTest -> "6 BALL COUNTING".
  */
 public class BallCounter {
-    public static int CAPACITY = 3;
-    public static int PRELOADS = 3;
+    /** How many balls the robot can hold. The rules preload 4 (manual 10.3.4). SET to your robot. */
+    public static int CAPACITY = 4;
+    public static int PRELOADS = 4;
 
     public static double SHOT_DIP_RPM = 250;
     public static double REARM_RPM = 120;

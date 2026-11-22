@@ -67,7 +67,9 @@ public class SmartAuto extends LinearOpMode {
      * Set false when the mechanisms are ready.
      */
     public static boolean PRETEND_MECHANISMS = true;
-    public static int PRETEND_BALLS_PER_FLOWER = 3;
+    public static int PRETEND_BALLS_PER_FLOWER = 4;   // flowers AND the garden start with 4 (manual 10.3.1)
+    /** REALISTIC pretend tip: the first up cell already holds 3 nectar, so 3 pollen tip it; after that 8. */
+    public static int PRETEND_FIRST_TIP_POLLEN = 3, PRETEND_NEXT_TIP_POLLEN = 8;
     /** Pretend the very first grab of the match misses, to show the robot retrying. */
     public static boolean PRETEND_FIRST_GRAB_MISSES = true;
     /** "Stopped" = slower than this (in/s). */
@@ -114,7 +116,7 @@ public class SmartAuto extends LinearOpMode {
     /** At the flower, no new ball for this long -> flower is out. */
     public static double FLOWER_EMPTY_SEC = 0.6;
     /** An empty flower may be refilled: try it again after this long. */
-    public static double FLOWER_RETRY_SEC = 8;
+    public static double FLOWER_RETRY_SEC = 999;   // nothing refills during auto
     /** While driving to a flower, switch to another one if it's now this much faster (s). */
     public static double SWITCH_GAIN_SEC = 1.0;
     /** How often the robot re-checks its choices while driving, s. */
@@ -148,6 +150,8 @@ public class SmartAuto extends LinearOpMode {
     private int chaseTries = 0;
     private boolean pretendMissDone = false;
     private int volleys = 0;
+    private int pollenInUpCell = 0;
+    private int pollenToTip = PRETEND_FIRST_TIP_POLLEN;
     private Pose chaseTarget = null;
     private int chaseStartBalls = 0;
 
@@ -240,6 +244,7 @@ public class SmartAuto extends LinearOpMode {
             telemetry.addData("Camera", tracker.hasTarget()
                     ? "sees our " + settings.alliance + " hive tags"
                     : "does NOT see our hive tags (wrong alliance? not in view?)");
+            telemetry.addData("Start side check", startSideCheck());
             telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing (odometry aiming off)");
             telemetry.addData("Shot table", (table.isLoadedFromFile() ? "saved: " : "defaults: ") + table.describe());
             telemetry.addLine("Turret must face straight forward. Restart the OpMode to change the menu.");
@@ -297,6 +302,22 @@ public class SmartAuto extends LinearOpMode {
         turret.stop();
         shooter.stop();
         saveLog();
+    }
+
+    /**
+     * Uses the camera to double-check the start side: from the audience-side wall the AUDIENCE
+     * cell's tags are closer than the FAR cell's (and the other way from the rear wall).
+     */
+    private String startSideCheck() {
+        HiveTracker.CellView a = tracker.view(Cell.AUDIENCE), f = tracker.view(Cell.FAR);
+        if (Double.isNaN(a.rangeIn) || Double.isNaN(f.rangeIn)) {
+            return "camera can't see both cells (can't double-check)";
+        }
+        boolean looksAudience = a.rangeIn < f.rangeIn;
+        boolean chose = settings.start == AutoSettings.StartSpot.AUDIENCE_WALL;
+        String seen = looksAudience ? "AUDIENCE side" : "REAR side";
+        return looksAudience == chose ? "OK, camera agrees: " + seen
+                : "!! MISMATCH: camera thinks we're on the " + seen + " - check the START SPOT !!";
     }
 
     private void applyPlan(boolean pedro) {
@@ -551,11 +572,23 @@ public class SmartAuto extends LinearOpMode {
         volleys++;
         String tip = "";
         int tipAfter = settings.pretendTip.afterVolley;
-        if (!pretendTipped && tipAfter > 0 && volleys >= tipAfter) {
+        boolean tipNow;
+        if (tipAfter < 0) {                       // REALISTIC: count pollen in the up cell
+            pollenInUpCell += n;
+            tipNow = pollenInUpCell >= pollenToTip;
+        } else {
+            tipNow = !pretendTipped && tipAfter > 0 && volleys >= tipAfter;
+        }
+        if (tipNow) {
             pretendTipped = true;
             Cell now = upCell() == Cell.FAR ? Cell.AUDIENCE : Cell.FAR;
             tracker.forceUpCell(now);
-            tip = ". PRETEND: the hive tipped, " + now + " cell is up now";
+            tip = String.format(Locale.US, ". PRETEND: %d pollen in the cell TIPPED the hive (+20), %s cell is up now",
+                    pollenInUpCell, now);
+            pollenInUpCell = 0;
+            pollenToTip = PRETEND_NEXT_TIP_POLLEN;
+        } else if (tipAfter < 0) {
+            tip = String.format(Locale.US, " (%d/%d pollen to tip)", pollenInUpCell, pollenToTip);
         }
         shotDone("PRETEND fired " + n + " (volley " + volleys + ")" + tip);
     }
@@ -707,8 +740,10 @@ public class SmartAuto extends LinearOpMode {
         lastGrabs = balls.grabsTotal();
         replanTimer.reset();
         drive.goTo(map.flowerApproach(f), settings.speed.maxPower, true);   // roll through, no stop
-        enter(Step.DRIVE_TO_FLOWER, String.format(Locale.US, "%s. Trip %d: %s is fastest (%.1f s needed, %.1f s left)",
-                reason, tripsDone + 1, f, need, timeLeft()));
+        enter(Step.DRIVE_TO_FLOWER, String.format(Locale.US, "%s. Trip %d: %s%s (%.1f s needed, %.1f s left)",
+                reason, tripsDone + 1, f,
+                f == Flower.GARDEN && settings.gardenFirst && tripsDone == 0 ? " (garden first)" : " is fastest",
+                need, timeLeft()));
     }
 
     /** Seconds: here -> flower -> grab -> the shooting spot for the cell that's up RIGHT NOW. */
@@ -717,20 +752,27 @@ public class SmartAuto extends LinearOpMode {
                 + drive.estimateSec(map.flower(f), map.shootSpot(upCell(), false));
     }
 
-    /** Fastest usable flower: allowed in the menu, not the partner's, not recently empty. */
+    /** Garden first (if chosen) on trip 1, otherwise the fastest usable pickup spot. */
     private Flower bestFlower() {
+        double now = matchClock == null ? 0 : matchClock.seconds();
+        if (settings.gardenFirst && tripsDone == 0 && usable(Flower.GARDEN, now)) return Flower.GARDEN;
         Flower best = null;
         double bestCost = Double.MAX_VALUE;
-        double now = matchClock == null ? 0 : matchClock.seconds();
         for (Flower f : settings.flowers) {
-            Double empty = emptyAt.get(f);
-            if (empty != null && now - empty < FLOWER_RETRY_SEC) continue;
-            Pose p = map.flower(f);
-            if (partnerZone != null && partnerZone.contains(new Point(p.x(), p.y()))) continue;
+            if (!usable(f, now)) continue;
             double c = tripCost(f);
             if (c < bestCost) { bestCost = c; best = f; }
         }
         return best;
+    }
+
+    /** Allowed in the menu, not the partner's, and not found empty. */
+    private boolean usable(Flower f, double now) {
+        if (!settings.flowers.contains(f)) return false;
+        Double empty = emptyAt.get(f);
+        if (empty != null && now - empty < FLOWER_RETRY_SEC) return false;
+        Pose p = map.flower(f);
+        return partnerZone == null || !partnerZone.contains(new Point(p.x(), p.y()));
     }
 
     private void markEmpty(Flower f) {

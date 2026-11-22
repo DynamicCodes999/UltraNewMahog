@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedro.subsystems;
 
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
+import com.skeletonarmy.marrow.prompts.BooleanPrompt;
 import com.skeletonarmy.marrow.prompts.MultiOptionPrompt;
 import com.skeletonarmy.marrow.prompts.OptionPrompt;
 import com.skeletonarmy.marrow.prompts.Prompter;
@@ -19,7 +20,8 @@ import java.util.List;
 public class AutoSettings {
 
     public enum StartSpot {
-        AUDIENCE_WALL("Audience wall"), FAR_WALL("Far wall");
+        AUDIENCE_WALL("Audience-side wall (the wall nearest the spectators, next to our garden)"),
+        FAR_WALL("Rear wall (the wall farthest from the spectators)");
         public final String label; StartSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
@@ -30,9 +32,11 @@ public class AutoSettings {
         @Override public String toString() { return label; }
     }
 
-    /** Our alliance's two flowers (BIOBUZZ field). */
+    /** Places the robot can pick up pollen (BIOBUZZ field). */
     public enum Flower {
-        ALLIANCE_WALL("Alliance-wall flower"), SCORING_SIDE("Scoring-side flower");
+        GARDEN("Our garden (4 pollen along the audience wall)"),
+        ALLIANCE_WALL("Alliance-wall flower"),
+        SCORING_SIDE("Scoring-side flower");
         public final String label; Flower(String l) { label = l; }
         @Override public String toString() { return label; }
     }
@@ -82,7 +86,9 @@ public class AutoSettings {
     }
 
     public enum ParkSpot {
-        NEAREST("Whichever park spot is closer at the time"), A("Park spot A"), B("Park spot B");
+        NEAREST("Loading zone, whichever end is closer"),
+        A("Loading zone, end nearer the audience"),
+        B("Loading zone, end nearer the rear wall");
         public final String label; ParkSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
@@ -97,6 +103,7 @@ public class AutoSettings {
 
     /** Pretend mode only: when the hive "tips" (an event, not a time). */
     public enum PretendTip {
+        REALISTIC("Like the real hive: 3 pollen tips it, then 8 more", -1),
         AFTER_TRIP_1("Right after the trip-1 volley", 2),
         AFTER_PRELOADS("Right after the preload volley", 1),
         AFTER_TRIP_2("Right after the trip-2 volley", 3),
@@ -120,7 +127,9 @@ public class AutoSettings {
     public ParkSpot park = ParkSpot.NEAREST;
     public int parkMarginSec = 2;
     public Speed speed = Speed.SAFE;
-    public PretendTip pretendTip = PretendTip.AFTER_TRIP_1;
+    public PretendTip pretendTip = PretendTip.REALISTIC;
+    /** Go to the garden on the first trip (it's right by the audience-wall start), then fastest. */
+    public boolean gardenFirst = true;
 
     /** Queue every question. Call prompter.run() every INIT loop until it's done. */
     public static void addPrompts(Prompter p) { addPrompts(p, false); }
@@ -131,7 +140,8 @@ public class AutoSettings {
             p.prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
              .prompt("start", new OptionPrompt<>("START SPOT - where is the robot placed?", StartSpot.class))
              .prompt("delay", new ValuePrompt<>("START DELAY (s)", Integer.class, 0, 10, 0, 1))
-             .prompt("trips", new OptionPrompt<>("TRIPS - flower -> grab -> shoot = 1 trip", Trips.class))
+             .prompt("trips", new OptionPrompt<>("TRIPS - pickup -> grab -> shoot = 1 trip", Trips.class))
+             .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (yes = garden on trip 1, then the fastest flower)", true))
              .prompt("pretendTip", new OptionPrompt<>("PRETEND HIVE TIP - when should it happen?", PretendTip.class))
              .prompt("speed", new OptionPrompt<>("SPEED", Speed.class))
              .showSummary();
@@ -142,8 +152,10 @@ public class AutoSettings {
          .prompt("delay", new ValuePrompt<>("START DELAY (s) - wait so the partner can go first", Integer.class, 0, 10, 0, 1))
          .prompt("preload", new OptionPrompt<>("PRELOAD SHOT", PreloadShot.class))
          .prompt("trips", new OptionPrompt<>("TRIPS - flower -> grab -> shoot = 1 trip", Trips.class))
-         .prompt("flowers", new MultiOptionPrompt<>("FLOWERS WE MAY USE (robot picks the fastest live; skip the partner's)",
-                 true, false, 2, Flower.ALLIANCE_WALL, Flower.SCORING_SIDE))
+         .prompt("flowers", new MultiOptionPrompt<>("PICKUP SPOTS WE MAY USE (skip the partner's)",
+                 true, false, 3, Flower.GARDEN, Flower.ALLIANCE_WALL, Flower.SCORING_SIDE))
+                .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
+         .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (yes = garden on trip 1, then the fastest)", true))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
          .prompt("flowerEmpty", new OptionPrompt<>("IF A FLOWER IS EMPTY", IfFlowerEmpty.class))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
@@ -174,6 +186,7 @@ public class AutoSettings {
         s.parkMarginSec = p.getOrDefault("parkMargin", s.parkMarginSec);
         s.speed = p.getOrDefault("speed", s.speed);
         s.pretendTip = p.getOrDefault("pretendTip", s.pretendTip);
+        s.gardenFirst = p.getOrDefault("gardenFirst", s.gardenFirst);
         if (s.trips.count == 0) s.flowers.clear();
         return s;
     }

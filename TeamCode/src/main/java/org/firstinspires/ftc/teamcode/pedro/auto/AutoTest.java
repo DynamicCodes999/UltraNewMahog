@@ -38,8 +38,8 @@ import java.util.Locale;
  *                      to park. Needs only the Pinpoint (no Pedro tuning).
  *  2 DRIVE STRAIGHT    Drives forward X in and back, over and over, shows the stopping error.
  *                      Checks that Pedro is tuned.
- *  3 FULL ROUTE        Drives the whole scrimmage route on the real field: preloads -> flower ->
- *                      shoot spot -> other flower -> shoot spot -> park. Pretend shoot/grab = it
+ *  3 FULL ROUTE        Drives the whole scrimmage route on the real field: preloads -> GARDEN
+ *                      sweep -> shoot spot -> flower -> shoot spot -> park in the loading zone. Pretend shoot/grab = it
  *                      just stops. Checks the FieldMap spots (does it reach the flowers?).
  *  4 AVOID OBSTACLE    Drive straight with a pretend obstacle in the middle; it must go around.
  *                      Checks the path planner (Marrow Weaver).
@@ -135,23 +135,29 @@ public class AutoTest extends LinearOpMode {
         drive.addObstacle(map.hiveZone());
         double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
 
-        // Same route as the scrimmage plan: first flower = alliance wall, shoot at the spot nearest
-        // to it; then the hive "tips" and we use the scoring-side flower and its nearest spot.
-        AutoSettings.Flower f1 = AutoSettings.Flower.ALLIANCE_WALL, f2 = AutoSettings.Flower.SCORING_SIDE;
-        Pose shoot1 = nearestShootSpot(map, map.flower(f1));
-        Pose shoot2 = nearestShootSpot(map, map.flower(f2));
+        // The scrimmage route (like the top teams):
+        //   preloads TIP the hive (audience cell up at the start) -> GARDEN -> shoot at the new
+        //   up cell (far) -> fastest flower -> shoot again (8 pollen = 2nd tip) -> park
+        org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell farCell =
+                org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell.FAR;
+        AutoSettings.Flower garden = AutoSettings.Flower.GARDEN;
+        Pose shootFar = map.shootSpot(farCell, false);
+        AutoSettings.Flower flower =
+                map.flower(AutoSettings.Flower.ALLIANCE_WALL).distance(shootFar)
+                        <= map.flower(AutoSettings.Flower.SCORING_SIDE).distance(shootFar)
+                        ? AutoSettings.Flower.ALLIANCE_WALL : AutoSettings.Flower.SCORING_SIDE;
         Pose parkA = map.park(AutoSettings.ParkSpot.A), parkB = map.park(AutoSettings.ParkSpot.B);
-        Pose park = shoot2.distance(parkA) <= shoot2.distance(parkB) ? parkA : parkB;
+        Pose park = shootFar.distance(parkA) <= shootFar.distance(parkB) ? parkA : parkB;
 
         Leg[] legs = {
-                new Leg("PRETEND shoot preloads", null, 0, false, 1.0),
-                new Leg("to " + f1 + " (rolling)", map.flowerApproach(f1), fast, true, 0),
-                new Leg("creep into " + f1 + " + PRETEND intake", map.flower(f1), slow, false, 0.9),
-                new Leg("to shooting spot 1 + PRETEND shoot", shoot1, fast, false, 1.0),
-                new Leg("PRETEND hive tip -> " + f2 + " (rolling)", map.flowerApproach(f2), fast, true, 0),
-                new Leg("creep into " + f2 + " + PRETEND intake", map.flower(f2), slow, false, 0.9),
-                new Leg("to shooting spot 2 + PRETEND shoot", shoot2, fast, false, 1.0),
-                new Leg("park (nearest)", park, fast, false, 0),
+                new Leg("PRETEND shoot 4 preloads (tips the hive)", null, 0, false, 1),
+                new Leg("to the GARDEN (rolling)", map.flowerApproach(garden), fast, true, 0),
+                new Leg("sweep the garden + PRETEND intake", map.flower(garden), slow, false, 1),
+                new Leg("to the shooting spot (far cell up) + PRETEND shoot", shootFar, fast, false, 1),
+                new Leg("to " + flower + " (rolling)", map.flowerApproach(flower), fast, true, 0),
+                new Leg("creep into " + flower + " + PRETEND intake", map.flower(flower), slow, false, 1),
+                new Leg("back to the shooting spot + PRETEND shoot (2nd tip)", shootFar, fast, false, 1),
+                new Leg("park in the loading zone", park, fast, false, 0),
         };
 
         follower.setPose(map.start(startSpot));

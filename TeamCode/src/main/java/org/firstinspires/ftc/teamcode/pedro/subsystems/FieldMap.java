@@ -53,6 +53,18 @@ public class FieldMap {
     /** Approach point this far back from the intake spot; the robot rolls through it without stopping. */
     public static double FLOWER_APPROACH_IN = 10;
 
+    /**
+     * GARDEN (game manual 9.3 / 10.3.1): a 23 in x 2 in strip along the AUDIENCE wall, starting in
+     * our corner (red: x 0..23, y 0..2). 4 pollen sit in a line against the wall, starting in
+     * the corner. The robot SWEEPS along the line with the intake on:
+     *   GARDEN_SWEEP_START -> GARDEN_SWEEP_END, {x, y, heading}.
+     * Default: drive along the wall toward the corner, intake first (heading 180).
+     * CHECK with AutoTest "3 FULL ROUTE": if the intake is narrow and misses balls against the
+     * wall, try facing the wall and strafing instead: START {24, 12, 270}, END {9.5, 12, 270}.
+     */
+    public static double[] GARDEN_SWEEP_START = {34, 9.5, 180};
+    public static double[] GARDEN_SWEEP_END = {10, 9.5, 180};
+
     // ---------- RED: our choices, PLACEHOLDERS ----------
     public static double[] START_AUDIENCE_WALL = {56, 9, 90};
     public static double[] START_FAR = {56, 135, 270};
@@ -64,8 +76,13 @@ public class FieldMap {
     public static double[] SHOOT_FAR_UP = {28, 88, 0};
     public static double[] SHOOT_FAR_UP_BACKUP = {22, 106, 0};
 
-    public static double[] PARK_A = {16, 16, 90};
-    public static double[] PARK_B = {16, 128, 270};
+    /**
+     * PARK = robot at least partly in OUR LOADING ZONE (manual 10.5): red = 11 in deep x 23 in
+     * wide on the red alliance wall, about x 0..11, y 97..120 (from the visualizer field).
+     * A and B = the two ends of the zone; "nearest" picks the closer one.
+     */
+    public static double[] PARK_A = {16, 102, 90};
+    public static double[] PARK_B = {16, 115, 270};
 
     /** Red side halves for "partner works in". {minX, minY, maxX, maxY} */
     public static double[] AUDIENCE_HALF = {0, 0, 72, 72};
@@ -93,6 +110,7 @@ public class FieldMap {
 
     /** Robot pose to intake flower f: intake front FLOWER_REACH_IN past the flower tip. */
     public Pose flower(AutoSettings.Flower f) {
+        if (f == AutoSettings.Flower.GARDEN) return pose(GARDEN_SWEEP_END);
         double[] tip = f == AutoSettings.Flower.SCORING_SIDE ? FLOWER_SCORING_SIDE_TIP : FLOWER_ALLIANCE_WALL_TIP;
         double h = Math.toRadians(tip[2]);
         double back = INTAKE_FRONT_FROM_CENTER_IN - FLOWER_REACH_IN;
@@ -101,6 +119,7 @@ public class FieldMap {
 
     /** A point FLOWER_APPROACH_IN behind the flower spot, same heading. */
     public Pose flowerApproach(AutoSettings.Flower f) {
+        if (f == AutoSettings.Flower.GARDEN) return pose(GARDEN_SWEEP_START);
         Pose p = flower(f);
         return new Pose(p.x() - FLOWER_APPROACH_IN * Math.cos(p.heading()),
                 p.y() - FLOWER_APPROACH_IN * Math.sin(p.heading()), p.heading());
