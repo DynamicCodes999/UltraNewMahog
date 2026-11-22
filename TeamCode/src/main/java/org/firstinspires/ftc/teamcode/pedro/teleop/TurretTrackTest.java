@@ -12,36 +12,24 @@ import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Turret;
 import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker;
 import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell;
 
 /**
- * Test: drive around and check the turret locks onto our alliance's HIVE.
+ * Test: drive around, the turret locks onto our alliance's HIVE, and shoot.
+ * Everything is on GAMEPAD 1.
  *
- * INIT:  X = BLUE, B = RED  (also works during the run)
+ * INIT:  X = BLUE, B = RED. Turret must face straight forward when you press INIT.
  *
- * Gamepad 1:
  *   Left stick       drive / strafe          Right stick X   turn
- *   Y                auto-tracking on/off    Dpad L/R (hold) manual turret
- *   Dpad UP          force: FAR cell is up   Dpad DOWN       force: AUDIENCE cell is up
- *   Left bumper      back to automatic up/down detection
- *   A                re-zero turret angle (press with the turret facing straight forward)
- *
- * Gamepad 2 (operator / shooter):
- *   Right bumper     intake on/off (feeder stages balls slowly)
- *   Left bumper      hold = eject ("poop")
+ *   Dpad L/R (hold)  move turret by hand (auto-tracking takes over when you let go)
+ *   Right bumper     intake on/off
+ *   Left bumper      hold = eject
  *   Left trigger     launcher spin-up on/off (speed set automatically from distance)
- *   Right trigger    hold = SHOOT. Waits until OK to shoot + launcher at speed, then fires
- *                    everything without pausing. Stops if the hive starts tipping.
- *   A                hold = FORCE shoot (skips the safety checks; launcher must be spinning)
- *   Dpad UP          last shot was SHORT  -> more RPM at that distance (learns)
- *   Dpad DOWN        last shot was LONG   -> less RPM at that distance (learns)
- *   X                save the learned shot table to the Control Hub
- *   Back             forget the saved table, go back to the defaults
+ *   Right trigger    hold = SHOOT (waits until OK to shoot + at speed, then fires everything)
+ *   Y                hold = FORCE shoot (skips the safety checks)
+ *   Dpad UP / DOWN   last shot was SHORT / LONG (adjusts RPM at that distance)
+ *   A                save the shot table
  *
- * Light: GREEN = OK to shoot (up cell, fresh, not tipping, centered & steady)
- *        YELLOW = sees our hive but not OK (reason on screen)
- *        RED = no tags
- * Rumble: short = lock gained, long = lock lost
+ * Light: GREEN = OK to shoot and at speed, YELLOW = sees our hive, RED = no tags
  */
 @TeleOp(name = "TurretTrackTest", group = "test")
 public class TurretTrackTest extends LinearOpMode {
@@ -110,16 +98,6 @@ public class TurretTrackTest extends LinearOpMode {
             rightFront.setPower(y - x - turn);
             rightBack.setPower(y + x - turn);
 
-            // ---- Buttons ----
-            if (gamepad1.xWasPressed()) alliance = Alliance.BLUE;
-            if (gamepad1.bWasPressed()) alliance = Alliance.RED;
-            tracker.setAlliance(alliance);
-            if (gamepad1.yWasPressed()) turret.setTrackingEnabled(!turret.isTrackingEnabled());
-            if (gamepad1.dpadUpWasPressed()) tracker.forceUpCell(Cell.FAR);
-            if (gamepad1.dpadDownWasPressed()) tracker.forceUpCell(Cell.AUDIENCE);
-            if (gamepad1.leftBumperWasPressed()) tracker.forceUpCell(null);
-            if (gamepad1.aWasPressed()) turret.rezero();
-
             double manual = 0;
             if (gamepad1.dpad_left) manual = -MANUAL_TURRET_POWER;
             else if (gamepad1.dpad_right) manual = MANUAL_TURRET_POWER;
@@ -154,14 +132,14 @@ public class TurretTrackTest extends LinearOpMode {
                     : Math.max(12, distance - turret.getSpeedTowardTarget(motion) * BALL_FLIGHT_SEC);
             double targetRpm = Double.isNaN(shotDistance) ? NO_DISTANCE_RPM : table.rpmFor(shotDistance);
 
-            // ---- Shooter (gamepad 2) ----
-            if (gamepad2.rightBumperWasPressed()) shooter.setIntaking(!shooter.isIntaking());
-            if (gamepad2.leftTriggerWasPressed()) shooter.setSpinning(!shooter.isSpinning());
-            shooter.setEjecting(gamepad2.left_bumper);
-            boolean force = gamepad2.a;
+            // ---- Shooter ----
+            if (gamepad1.rightBumperWasPressed()) shooter.setIntaking(!shooter.isIntaking());
+            if (gamepad1.leftTriggerWasPressed()) shooter.setSpinning(!shooter.isSpinning());
+            shooter.setEjecting(gamepad1.left_bumper);
+            boolean force = gamepad1.y;
             if (force) shooter.setSpinning(true);
 
-            boolean triggerHeld = gamepad2.right_trigger > 0.5;
+            boolean triggerHeld = gamepad1.right_trigger > 0.5;
             boolean hiveUnsafe = tracker.isTipUnsettled()
                     || (tracker.hasTarget() && tracker.getTargetCell() != tracker.getUpCell());
             if (force) {
@@ -180,32 +158,29 @@ public class TurretTrackTest extends LinearOpMode {
 
             // ---- Learn from the shot ----
             double learnAt = Double.isNaN(lastShotDistance) ? shotDistance : lastShotDistance;
-            if (gamepad2.dpadUpWasPressed() && !Double.isNaN(learnAt)) {
+            if (gamepad1.dpadUpWasPressed() && !Double.isNaN(learnAt)) {
                 table.shotWasShort(learnAt);
                 lastLearn = String.format("SHORT at %.0f in -> +%.0f RPM", learnAt, ShotTable.STEP_RPM);
             }
-            if (gamepad2.dpadDownWasPressed() && !Double.isNaN(learnAt)) {
+            if (gamepad1.dpadDownWasPressed() && !Double.isNaN(learnAt)) {
                 table.shotWasLong(learnAt);
                 lastLearn = String.format("LONG at %.0f in -> -%.0f RPM", learnAt, ShotTable.STEP_RPM);
             }
-            if (gamepad2.xWasPressed()) { table.save(); lastLearn = "table SAVED"; gamepad2.rumble(300); }
-            if (gamepad2.backWasPressed()) { table.forgetSaved(); lastLearn = "table reset to defaults"; }
+            if (gamepad1.aWasPressed()) { table.save(); lastLearn = "table SAVED"; gamepad1.rumble(300); }
 
             if (locked && !wasLocked) gamepad1.rumble(150);
             if (!locked && wasLocked) gamepad1.rumble(600);
             wasLocked = locked;
 
-            for (Gamepad g : new Gamepad[]{gamepad1, gamepad2}) {
-                if (okToShoot && shooter.isAtSpeed()) g.setLedColor(0, 255, 0, Gamepad.LED_DURATION_CONTINUOUS);
-                else if (tracker.hasTarget()) g.setLedColor(255, 200, 0, Gamepad.LED_DURATION_CONTINUOUS);
-                else g.setLedColor(255, 0, 0, Gamepad.LED_DURATION_CONTINUOUS);
-            }
+            if (okToShoot && shooter.isAtSpeed()) gamepad1.setLedColor(0, 255, 0, Gamepad.LED_DURATION_CONTINUOUS);
+            else if (tracker.hasTarget()) gamepad1.setLedColor(255, 200, 0, Gamepad.LED_DURATION_CONTINUOUS);
+            else gamepad1.setLedColor(255, 0, 0, Gamepad.LED_DURATION_CONTINUOUS);
 
             // ---- Telemetry ----
             String block = tracker.shotBlockReason();
             if (block == null && !turret.isSteadyOnTarget()) block = "not centered/steady yet";
             if (block == null && shooter.isSpinning() && !shooter.isAtSpeed()) block = "launcher spinning up";
-            if (block == null && !shooter.isSpinning()) block = "launcher off (gamepad2 LT)";
+            if (block == null && !shooter.isSpinning()) block = "launcher off (LT)";
             telemetry.addData("ALLIANCE", alliance);
             telemetry.addData("OK TO SHOOT", (okToShoot && shooter.isAtSpeed()) ? "YES" : "no - " + block);
             telemetry.addData("Shooting", shooting ? (force ? "FORCED" : "FIRING") : "no");
@@ -214,10 +189,8 @@ public class TurretTrackTest extends LinearOpMode {
             shooter.addTelemetry(telemetry);
             telemetry.addData("Shot table", table.describe());
             if (!lastLearn.isEmpty()) telemetry.addData("Last change", lastLearn);
-            telemetry.addData("Auto-tracking (Y)", turret.isTrackingEnabled() ? "ON" : "OFF");
             telemetry.addData("Aiming at", tracker.hasTarget() ? tracker.getTargetCell() + " cell" : "nothing");
-            telemetry.addData("Up cell", tracker.getForcedUpCell() != null
-                    ? tracker.getForcedUpCell() + " (forced, LB = auto)" : String.valueOf(tracker.getUpCell()));
+            telemetry.addData("Up cell", tracker.getUpCell());
             turret.addTelemetry(telemetry);
             tracker.addTelemetry(telemetry);
             motion.addTelemetry(telemetry);
