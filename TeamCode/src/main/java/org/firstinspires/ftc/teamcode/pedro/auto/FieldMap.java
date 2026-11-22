@@ -13,7 +13,8 @@ import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell;
  * (inches, 0..144, audience wall at y = 0). Heading in DEGREES here.
  *
  * HIVE and FLOWER positions come from the BIOBUZZ field in visualizer.pedropathing.com:
- *   Red hive    x 46..48.6, y 50..91.4  (audience cell at the low-y end, far cell at the high-y end)
+ *   Red hive    block x ~46..70, y ~50..96. Tag face is the WEST side (x 46..48.6, y 50..91.4),
+ *               so red shoots from x < 46. Audience cell = low-y end, far cell = high-y end.
  *   Red flowers alliance wall (x 0..3.8, y 43.7..50.4), scoring side (x 43.4..50.1, y 137.7..141.5)
  *   Blue = red rotated 180 degrees around the field center.
  *
@@ -29,7 +30,10 @@ public class FieldMap {
     public static double ROBOT_WIDTH_IN = 18, ROBOT_LENGTH_IN = 18;
 
     // ---------- RED: from the field (visualizer) ----------
-    public static double[] HIVE_RECT = {46, 50, 48.6, 91.4};          // minX, minY, maxX, maxY
+    /** Whole hive block (keep-out), minX, minY, maxX, maxY. Read off the visualizer field image. */
+    public static double[] HIVE_RECT = {46, 50, 70, 96};
+    /** x of the tag face (where the cells are). */
+    public static double HIVE_FACE_X = 47.3;
     public static double[] AUDIENCE_CELL = {47.3, 55};                // TODO measure cell centers
     public static double[] FAR_CELL = {47.3, 86.4};
 
@@ -42,14 +46,15 @@ public class FieldMap {
     public static double[] START_AUDIENCE_WALL = {56, 9, 90};
     public static double[] START_FAR = {56, 135, 270};
 
-    // Shooting spots per up cell (robot faces the hive so the turret stays near center)
-    public static double[] SHOOT_AUDIENCE_UP = {68, 50, 180};
-    public static double[] SHOOT_AUDIENCE_UP_BACKUP = {62, 30, 180};
-    public static double[] SHOOT_FAR_UP = {68, 92, 180};
-    public static double[] SHOOT_FAR_UP_BACKUP = {62, 112, 180};
+    // Shooting spots per up cell: WEST of the hive face, robot facing the hive (east) so the
+    // turret stays near center. Backups = a different angle if a robot blocks the main spot.
+    public static double[] SHOOT_AUDIENCE_UP = {28, 56, 0};
+    public static double[] SHOOT_AUDIENCE_UP_BACKUP = {22, 38, 0};
+    public static double[] SHOOT_FAR_UP = {28, 88, 0};
+    public static double[] SHOOT_FAR_UP_BACKUP = {22, 106, 0};
 
-    public static double[] PARK_A = {20, 20, 90};
-    public static double[] PARK_B = {20, 124, 270};
+    public static double[] PARK_A = {16, 16, 90};
+    public static double[] PARK_B = {16, 128, 270};
 
     /** Red side halves for "partner works in". {minX, minY, maxX, maxY} */
     public static double[] AUDIENCE_HALF = {0, 0, 72, 72};
@@ -88,9 +93,9 @@ public class FieldMap {
 
     public Pose park(AutoSettings.ParkSpot p) { return pose(p == AutoSettings.ParkSpot.B ? PARK_B : PARK_A); }
 
-    /** Hive center (between the cells), for odometry aiming. */
+    /** Middle of the tag face (between the cells), for odometry aiming. */
     public double[] hiveCenter() {
-        Pose p = pose(new double[]{(HIVE_RECT[0] + HIVE_RECT[2]) / 2, (HIVE_RECT[1] + HIVE_RECT[3]) / 2, 0});
+        Pose p = pose(new double[]{HIVE_FACE_X, (AUDIENCE_CELL[1] + FAR_CELL[1]) / 2, 0});
         return new double[]{p.x(), p.y()};
     }
 
