@@ -40,7 +40,7 @@ public class Turret {
     /** How far the Limelight sits to the LEFT of the shooter's center line, inches (measure it;
      *  negative if it's to the right). The camera then has to see the target slightly to the
      *  right of its center for the SHOOTER to point straight at it. */
-    public static double CAMERA_LEFT_OF_SHOOTER_IN = 0.0;
+    public static double CAMERA_LEFT_OF_SHOOTER_IN = 5.5;
     /** Distance used for that correction when there's no 3D range. */
     public static double TYPICAL_SHOT_RANGE_IN = 60.0;
 
