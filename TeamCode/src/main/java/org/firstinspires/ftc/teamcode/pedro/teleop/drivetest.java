@@ -27,10 +27,14 @@ public class drivetest extends LinearOpMode {
     private boolean lastDpadRight = false;
     private final ElapsedTime turretTimer = new ElapsedTime();
 
-    // Intake: same motor/settings as old drive.java ("intakeMotor", reversed, full power)
-    private DcMotor intakeMotor;
-    private static final double INTAKE_SPEED = 0.5;        // half speed (was 1.0)
-    private static final double EJECT_POWER = 1.0; // intake + feeder reverse speed when ejecting
+    // Intake: goBILDA 1150 RPM motor ("intake"), reversed, speed-controlled (needs encoder cable)
+    private DcMotorEx intakeMotor;
+    private static final double INTAKE_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
+    private static final double INTAKE_RPM = 625;             // target 600-650 RPM
+    private static final double INTAKE_TICKS_PER_SEC = INTAKE_RPM * INTAKE_TICKS_PER_REV / 60.0;
+    private static final double INTAKE_SPEED = 1.0;           // 1.0 = run at INTAKE_RPM
+    // Eject ("poop"): intake + feeder backwards at the same speed as the intake
+    private static final double EJECT_POWER = 1.0;            // 1.0 = INTAKE_RPM in reverse
     private boolean intaking = false;
     private boolean lastRightBumper = false;
 
@@ -56,7 +60,7 @@ public class drivetest extends LinearOpMode {
     private static final double LAUNCHER_D = 0.0;
     private static final double LAUNCHER_F = 11.7;
     private static final double SPINUP_FEEDER_POWER = 1.0;
-    private static final double SPINUP_INTAKE_POWER = 0.5; // half speed (was 1.0)
+    private static final double SPINUP_INTAKE_POWER = 1.0; // 1.0 = INTAKE_RPM
     // Fast recovery: whenever the launcher is this far below target, give it full power
     // instead of waiting on the PIDF, so it gets back to speed between balls quicker.
     private static final double BOOST_BELOW_RPM = 100;
@@ -70,8 +74,10 @@ public class drivetest extends LinearOpMode {
         leftBack = hardwareMap.get(DcMotor.class, "leftBack");
         leftFront = hardwareMap.get(DcMotor.class, "leftFront");
         turretSpin = hardwareMap.get(CRServo.class, "axon");
-        intakeMotor = hardwareMap.get(DcMotor.class, "intake");
+        intakeMotor = hardwareMap.get(DcMotorEx.class, "intake");
         intakeMotor.setDirection(DcMotorSimple.Direction.REVERSE);
+        intakeMotor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        intakeMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER); // needs encoder cable plugged in
 
         feederMotor = hardwareMap.get(DcMotorEx.class, "feeder");
         feederMotor.setDirection(DcMotorSimple.Direction.REVERSE);
@@ -177,7 +183,6 @@ public class drivetest extends LinearOpMode {
             boolean ejecting = gamepad1.left_bumper;
             if (ejecting) {
                 intakePower = -EJECT_POWER;
-                feederPower = -EJECT_POWER;
                 feederSlow = false;
             }
 
@@ -189,15 +194,18 @@ public class drivetest extends LinearOpMode {
             } else {
                 launcherMotor.setVelocity(LAUNCHER_TARGET_RPM * LAUNCHER_TICKS_PER_REV / 60.0); // PIDF hold
             }
-            intakeMotor.setPower(intakePower);
-            if (feederSlow) {
-                feederMotor.setVelocity(FEEDER_INTAKE_TICKS_PER_SEC); // ~100 RPM
+            intakeMotor.setVelocity(intakePower * INTAKE_TICKS_PER_SEC); // intakePower 1.0 = INTAKE_RPM
+            if (ejecting) {
+                feederMotor.setVelocity(-EJECT_POWER * INTAKE_TICKS_PER_SEC); // same speed as intake, reversed
+            } else if (feederSlow) {
+                feederMotor.setVelocity(FEEDER_INTAKE_TICKS_PER_SEC); // slow staging speed
             } else {
                 feederMotor.setPower(feederPower);
             }
 
             telemetry.addData("Test: launcher (A) / feeder (B)", (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER" : ""));
             telemetry.addData("Ejecting (LB)", ejecting);
+            telemetry.addData("Intake RPM", "%.0f / %.0f", Math.abs(intakeMotor.getVelocity()) * 60.0 / INTAKE_TICKS_PER_REV, INTAKE_RPM);
             telemetry.addData("Intaking", intaking);
             telemetry.addData("Launcher", launching ? (launcherAtSpeed ? "AT SPEED" : "SPINNING UP") : "OFF");
             telemetry.addData("Launcher RPM", "%.0f / %.0f%s", launcherRpm, LAUNCHER_TARGET_RPM, boosting ? "  BOOST" : "");
