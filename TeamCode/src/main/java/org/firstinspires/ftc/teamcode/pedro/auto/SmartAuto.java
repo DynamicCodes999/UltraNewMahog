@@ -11,6 +11,7 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.ReadWriteFile;
 import com.skeletonarmy.marrow.prompts.Prompter;
+import com.skeletonarmy.marrow.zones.CircleZone;
 import com.skeletonarmy.marrow.zones.Point;
 import com.skeletonarmy.marrow.zones.Zone;
 
@@ -173,6 +174,17 @@ public class SmartAuto extends LinearOpMode {
     private Cell shootCell = Cell.AUDIENCE;
     /** Where the preloads were shot from (used by "same spot every time"). */
     private Pose homeSpot = null;
+    /** The shooting spot we're driving to right now (locked when chosen). */
+    private Pose shootTarget = null;
+    /** Spots where the shot was blocked: never pick near them again. */
+    private final List<Point> blockedShootSpots = new ArrayList<>();
+    private int shotBlockedCount = 0;
+
+    /** Smart spot picker: grid spacing (in) and how much a less-than-ideal distance "costs" (s per in). */
+    public static double SPOT_GRID_IN = 6;
+    public static double RANGE_PENALTY_SEC_PER_IN = 0.01;
+    /** Never pick a spot within this distance of one where the shot was blocked. */
+    public static double BLOCKED_SPOT_RADIUS_IN = 14;
     private boolean useBackupSpot = false;
     private boolean firing = false;
     private boolean forceFire = false;
@@ -340,7 +352,9 @@ public class SmartAuto extends LinearOpMode {
             case DELAY:
                 if (stepTimer.seconds() >= settings.startDelaySec) {
                     shootCell = upCell();
-                    if (!pedro || settings.preloadShot == PreloadShot.FROM_START) enter(Step.SHOOT, "shoot preloads from the start spot");
+                    if (!pedro || (settings.preloadShot == PreloadShot.FROM_START && !smartMode()))
+                        enter(Step.SHOOT, "shoot preloads from the start spot");
+                    else if (smartMode()) goShoot("preloads: picking the best spot (shoots right here if it's good)");
                     else goShoot("drive closer, then shoot preloads");
                 }
                 break;
@@ -352,6 +366,12 @@ public class SmartAuto extends LinearOpMode {
                     break;
                 }
                 if (drive.isStuck()) { handleStuck(); break; }
+                // "shoots while still driving": fire as soon as we're anywhere with a good shot
+                if (settings.shootSpot == AutoSettings.ShootSpot.SMART_MOVING
+                        && goodShotFrom(follower.pose().x(), follower.pose().y(), shootCell) && readyToFire()) {
+                    enter(Step.SHOOT, "in a good shooting area: firing on the move");
+                    break;
+                }
                 if (drive.distanceToTarget() < SHOOT_ON_ARRIVAL_IN && readyToFire()) {
                     enter(Step.SHOOT, "aimed + at speed on arrival: firing");
                 } else if (drive.arrived()) {
@@ -479,6 +499,12 @@ public class SmartAuto extends LinearOpMode {
         if (!firing && noTagTimer.seconds() > BLOCKED_SEC) {
             if (!pedro) { why = "can't see the hive tags, waiting"; return; }
             IfShotBlocked plan = settings.ifShotBlocked;
+            if (smartMode() && plan == IfShotBlocked.BACKUP_SPOT && shotBlockedCount < 2) {
+                shotBlockedCount++;
+                blockedShootSpots.add(new Point(follower.pose().x(), follower.pose().y()));
+                goShoot("shot blocked here: picking a different spot (" + shotBlockedCount + ")");
+                return;
+            }
             if (plan == IfShotBlocked.BACKUP_SPOT && !useBackupSpot) {
                 useBackupSpot = true;
                 goShoot("shot blocked: trying the backup spot");
@@ -717,6 +743,7 @@ public class SmartAuto extends LinearOpMode {
         firing = false;
         forceFire = false;
         jamRetries = 0;
+        shotBlockedCount = 0;
         useBackupSpot = false;
         if (shotIsFromTrip) tripsDone++;
         shotIsFromTrip = false;
@@ -786,8 +813,19 @@ public class SmartAuto extends LinearOpMode {
         ballFinder.lookAtHive();        // shooting needs a fresh look at the hive
         shootCell = upCell();
         if (follower == null) { enter(Step.SHOOT, reason); return; }
-        drive.goTo(shootSpotFor(shootCell, useBackupSpot, follower.pose()));
-        enter(Step.DRIVE_TO_SHOOT, reason + " (" + shootCell + " up" + (useBackupSpot ? ", backup spot" : "") + ")");
+        Pose here = follower.pose();
+        shootTarget = smartMode() && !useBackupSpot
+                ? smartSpot(shootCell, here, nextAfterShot())
+                : shootSpotFor(shootCell, useBackupSpot, here);
+        if (shootTarget.distance(here) < 1) {
+            enter(Step.SHOOT, reason + " (" + shootCell + " up): shooting right here");
+            return;
+        }
+        drive.goTo(shootTarget);
+        double[] c = map.cellPosition(shootCell);
+        enter(Step.DRIVE_TO_SHOOT, String.format(Locale.US, "%s (%s up) -> shooting spot (%.0f, %.0f), %.0f in from the cell",
+                reason, shootCell, shootTarget.x(), shootTarget.y(),
+                Math.hypot(c[0] - shootTarget.x(), c[1] - shootTarget.y())));
     }
 
     private void goPark(String reason) {
@@ -843,7 +881,7 @@ public class SmartAuto extends LinearOpMode {
 
     private Pose currentTarget() {
         switch (step) {
-            case DRIVE_TO_SHOOT: return shootSpotFor(shootCell, useBackupSpot, follower.pose());
+            case DRIVE_TO_SHOOT: return shootTarget;
             case DRIVE_TO_FLOWER: return currentFlower == null ? null : map.flowerApproach(currentFlower);
             case PARK: return parkPose();
             default: return null;
@@ -861,6 +899,9 @@ public class SmartAuto extends LinearOpMode {
     private Pose shootSpotFor(Cell cell, boolean backup, Pose from) {
         if (backup) return map.shootSpot(cell, true);
         switch (settings.shootSpot) {
+            case SMART:
+            case SMART_MOVING:
+                return smartSpot(cell, from, null);
             case SAME_SPOT:
                 return homeSpot != null ? homeSpot : map.shootSpot(cell, false);
             case NEAREST: {
@@ -870,6 +911,80 @@ public class SmartAuto extends LinearOpMode {
             default:
                 return map.shootSpot(cell, false);
         }
+    }
+
+    /**
+     * Pick a shooting spot ANYWHERE on our side (the turret aims and the launcher speed follows
+     * the distance, so no fixed spot is needed). Every candidate on a grid is checked:
+     *   - on our half, away from walls, not touching the hive / partner zone / places we got stuck
+     *   - not near a spot where a robot blocked our shot
+     *   - distance to the up cell within the shot table's range
+     *   - in front of the tag face (camera can read the tags)
+     * and scored: time to get there + time from there to where we go NEXT
+     *             + a small penalty for being far from the ideal shooting distance.
+     * "Right where we are" is a candidate too, so if the robot is already in a good spot it
+     * shoots without moving.
+     */
+    private Pose smartSpot(Cell cell, Pose from, Pose next) {
+        double[] c = map.cellPosition(cell);
+        Pose best = null;
+        double bestCost = Double.MAX_VALUE;
+        if (goodShotFrom(from.x(), from.y(), cell)) {
+            best = from;
+            bestCost = next == null ? 0 : drive.estimateSec(from, next) - AutoDrive.SETTLE_SEC;
+            bestCost += rangePenalty(from.x(), from.y(), c);
+        }
+        for (double x = FieldMap.WALL_MARGIN_IN; x <= 144 - FieldMap.WALL_MARGIN_IN; x += SPOT_GRID_IN) {
+            for (double y = FieldMap.WALL_MARGIN_IN; y <= 144 - FieldMap.WALL_MARGIN_IN; y += SPOT_GRID_IN) {
+                if (!goodShotFrom(x, y, cell)) continue;
+                double h = next != null ? Math.atan2(next.y() - y, next.x() - x) : Math.atan2(c[1] - y, c[0] - x);
+                Pose p = new Pose(x, y, h);
+                double cost = drive.estimateSec(from, p) + (next == null ? 0 : drive.estimateSec(p, next))
+                        + rangePenalty(x, y, c);
+                if (cost < bestCost) { bestCost = cost; best = p; }
+            }
+        }
+        return best != null ? best : map.shootSpot(cell, false);
+    }
+
+    private double rangePenalty(double x, double y, double[] cell) {
+        return Math.abs(Math.hypot(cell[0] - x, cell[1] - y) - FieldMap.SHOT_IDEAL_RANGE_IN) * RANGE_PENALTY_SEC_PER_IN;
+    }
+
+    /** Can the robot shoot at this cell from (x, y)? */
+    private boolean goodShotFrom(double x, double y, Cell cell) {
+        if (!map.onOurSide(x, y)) return false;
+        double[] c = map.cellPosition(cell);
+        double dx = x - c[0], dy = y - c[1];
+        double r = Math.hypot(dx, dy);
+        if (r < FieldMap.SHOT_MIN_RANGE_IN || r > FieldMap.SHOT_MAX_RANGE_IN) return false;
+        double[] n = map.faceNormal();
+        if ((dx * n[0] + dy * n[1]) / r < Math.cos(Math.toRadians(FieldMap.MAX_TAG_ANGLE_DEG))) return false;
+        Point pt = new Point(x, y);
+        for (Point b : blockedShootSpots) if (b.distanceTo(pt) < BLOCKED_SPOT_RADIUS_IN) return false;
+        if (drive != null) {
+            Zone footprint = new CircleZone(pt, FieldMap.ROBOT_WIDTH_IN / 2);
+            for (Zone z : drive.obstacles()) if (footprint.isInside(z)) return false;
+        }
+        return true;
+    }
+
+    /** Where we go right after this shot: the next pickup, or park. */
+    private Pose nextAfterShot() {
+        int afterThis = tripsDone + (shotIsFromTrip ? 1 : 0);
+        if (afterThis >= settings.trips.count) return parkPose();
+        double now = matchClock == null ? 0 : matchClock.seconds();
+        Pose here = follower.pose(), best = null;
+        for (Flower f : settings.flowers) {
+            if (!usable(f, now) || f == currentFlower) continue;
+            Pose a = map.flowerApproach(f);
+            if (best == null || here.distance(a) < here.distance(best)) best = a;
+        }
+        return best != null ? best : parkPose();
+    }
+
+    private boolean smartMode() {
+        return settings.shootSpot == AutoSettings.ShootSpot.SMART || settings.shootSpot == AutoSettings.ShootSpot.SMART_MOVING;
     }
 
     /**
@@ -887,8 +1002,12 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private boolean readyToFire() {
-        if (pretend()) return follower == null
-                || (drive.arrived() && follower.velocity().linSpeed() < PRETEND_SETTLED_SPEED);
+        if (pretend()) {
+            if (follower == null) return true;
+            if (settings.shootSpot == AutoSettings.ShootSpot.SMART_MOVING)
+                return goodShotFrom(follower.pose().x(), follower.pose().y(), upCell());
+            return drive.arrived() && follower.velocity().linSpeed() < PRETEND_SETTLED_SPEED;
+        }
         return tracker.isShotAllowed() && turret.isSteadyOnTarget() && shooter.isAtSpeed();
     }
 

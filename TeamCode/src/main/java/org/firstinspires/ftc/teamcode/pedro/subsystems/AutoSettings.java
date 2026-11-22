@@ -112,6 +112,8 @@ public class AutoSettings {
 
     /** Where to shoot from. The turret aims at whichever cell is up, so one spot can do both. */
     public enum ShootSpot {
+        SMART("Robot picks the best spot (fastest, clear view)"),
+        SMART_MOVING("Robot picks, and shoots while still driving"),
         SAME_SPOT("Always where it shot the preloads"),
         NEAREST("The closest shooting spot"),
         UP_CELL("In front of whichever cell is up");
@@ -135,7 +137,7 @@ public class AutoSettings {
     public Speed speed = Speed.SAFE;
     public PretendTip pretendTip = PretendTip.REALISTIC;
     /** Go to the garden on the first trip (it's right by the audience-wall start), then fastest. */
-    public ShootSpot shootSpot = ShootSpot.SAME_SPOT;
+    public ShootSpot shootSpot = ShootSpot.SMART;
     public boolean gardenFirst = false;   // our 3 in intake can only reach ~1-2 garden balls
 
     /** Queue every question. Call prompter.run() every INIT loop until it's done. */

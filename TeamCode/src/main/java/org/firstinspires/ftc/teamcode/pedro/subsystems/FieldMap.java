@@ -140,6 +140,35 @@ public class FieldMap {
 
     public Zone hiveZone() { return rect(HIVE_RECT); }
 
+    // ---------- for picking a shooting spot anywhere ----------
+    /** Where the shot can come from: distance to the up cell, and how sideways to the tag face. */
+    public static double SHOT_MIN_RANGE_IN = 30, SHOT_MAX_RANGE_IN = 110, SHOT_IDEAL_RANGE_IN = 60;
+    /** Tags are hard to read past this angle from straight in front of the hive face. */
+    public static double MAX_TAG_ANGLE_DEG = 55;
+    /** Keep the robot center this far from the field walls. */
+    public static double WALL_MARGIN_IN = 10;
+
+    /** Field position of a PHYSICAL cell (AUDIENCE / FAR). */
+    public double[] cellPosition(Cell physical) {
+        Cell red = swapsEnds() ? other(physical) : physical;
+        double[] c = red == Cell.FAR ? FAR_CELL : AUDIENCE_CELL;
+        Pose p = pose(new double[]{c[0], c[1], 0});
+        return new double[]{p.x(), p.y()};
+    }
+
+    /** Unit direction the tag face points (red: toward x = 0). */
+    public double[] faceNormal() {
+        Pose a = pose(new double[]{0, 0, 0}), b = pose(new double[]{-1, 0, 0});
+        return new double[]{b.x() - a.x(), b.y() - a.y()};
+    }
+
+    /** Robot center is on our half (with room for the robot) and away from the walls. */
+    public boolean onOurSide(double x, double y) {
+        if (x < WALL_MARGIN_IN || x > 144 - WALL_MARGIN_IN || y < WALL_MARGIN_IN || y > 144 - WALL_MARGIN_IN) return false;
+        double redX = alliance == Alliance.BLUE ? 144 - x : x;
+        return redX < 72 - ROBOT_WIDTH_IN / 2;
+    }
+
     /** The PHYSICAL half the partner said they use (null = none). */
     public Zone partnerZone(AutoSettings.PartnerSide side) {
         if (side == AutoSettings.PartnerSide.NONE) return null;
