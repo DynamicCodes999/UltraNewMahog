@@ -43,9 +43,9 @@ public class Turret {
     public static double kS = 0.06;            // min power to get the servo moving
     public static double DEADBAND_DEG = 0.6;
     public static double MAX_TRACK_POWER = 1.0;
-    public static double ON_TARGET_DEG = 1.5;
+    public static double ON_TARGET_DEG = 2.0;
     /** Must be on target this many loops in a row before "ready" (filters blur flicker). */
-    public static int ON_TARGET_LOOPS = 3;
+    public static int ON_TARGET_LOOPS = 2;
 
     /** Counter-rotation: turret power per deg/s of robot spin (IMU). Tune: spin the robot
      *  while locked and raise until the turret stops lagging. Roughly 1 / (turret deg/s at
@@ -59,8 +59,8 @@ public class Turret {
     public static double MAX_LEAD_DEG = 20;
 
     // ---- Lost target ----
-    public static double COAST_SEC = 0.6;      // with encoder
-    public static double HOLD_SEC = 0.75;      // without encoder
+    public static double COAST_SEC = 1.0;      // with encoder
+    public static double HOLD_SEC = 1.0;       // without encoder
     public static boolean SEARCH_ENABLED = true;
     public static double SEARCH_POWER = 0.25;
     public static double SEARCH_SWEEP_SEC = 1.5;
@@ -70,9 +70,17 @@ public class Turret {
     public static double SERVO_TURNS_PER_TURRET_TURN = 1.0;
     /** Flip so the angle goes UP when the turret turns LEFT (counter-clockwise from above). */
     public static double ENCODER_DIRECTION = 1.0;
-    /** Soft limits (deg from straight forward). +-200 lets it reach any direction with
-     *  wire slack. Use huge numbers if you add a slip ring. */
+    /** Soft limits (deg from straight forward). +-200 reaches every direction with a 40 deg
+     *  overlap, so it doesn't flip back and forth right at the limit. Set these to what your
+     *  wires can actually take. Use huge numbers only if you add a slip ring. */
     public static double MIN_ANGLE_DEG = -200, MAX_ANGLE_DEG = 200;
+
+    // ---- Wire protection WITHOUT the encoder (backup only) ----
+    /** Turret speed at full power, deg/s. Measure it (time one full turn at power 1).
+     *  Set it a bit HIGH on purpose: the estimate then hits the limits early = safer. */
+    public static double EST_DEG_PER_SEC_AT_FULL = 400;
+    /** Tighter limits for the estimate, since it drifts. */
+    public static double EST_MIN_ANGLE_DEG = -160, EST_MAX_ANGLE_DEG = 160;
 
     private final CRServo servo;
     private final AnalogInput encoder;   // null if not plugged in / not configured
@@ -89,8 +97,12 @@ public class Turret {
     private double lastSeenSide = 1, searchDir = 1, searchLegSec = 0;
     private double leadDeg = 0;
 
-    // encoder angle tracking
-    private double lastRawDeg = Double.NaN, servoTotalDeg = 0, angleDeg = 0;
+    // angle tracking: real (encoder) or estimated (power x time) if no encoder
+    private double lastRawDeg = Double.NaN, servoTotalDeg = 0, angleDeg = 0, rawVolts = 0;
+    private boolean atWireLimit = false;
+    private boolean unwinding = false;
+    /** Give up an unwind after this long without seeing the tags. */
+    public static double UNWIND_MAX_SEC = 3.0;
 
     // memory of where the hive was
     private double seenBearingRobotDeg = 0;  // hive direction relative to robot when last seen
@@ -142,20 +154,22 @@ public class Turret {
             lostTimer.reset();
             if (Math.abs(tx) > 0.5) lastSeenSide = Math.signum(tx);
 
-            if (hasEncoder()) {
-                seenBearingRobotDeg = angleDeg - tx;   // where the hive is, relative to robot
-                seenHeadingDeg = motion.getHeadingDeg();
-                rememberHiveOnField(tracker, motion);
-                error = angleErrorTo(seenBearingRobotDeg + leadDeg);
-            } else {
-                error = tx - leadDeg;
-            }
+            seenBearingRobotDeg = angleDeg - tx;   // where the hive is, relative to robot
+            seenHeadingDeg = motion.getHeadingDeg();
+            if (hasEncoder()) rememberHiveOnField(tracker, motion);
+            // Same as "tx - lead" normally; near a wire limit it picks the long way around instead
+            error = angleErrorTo(seenBearingRobotDeg + leadDeg);
+            unwinding = Math.abs(error) > 90;      // going the long way round to protect the wires
             power = pd(error, dt) + spinFF;
-        } else if (hasEncoder() && lostTimer.seconds() < COAST_SEC) {
+        } else if ((hasEncoder() && lostTimer.seconds() < COAST_SEC)
+                || (unwinding && lostTimer.seconds() < UNWIND_MAX_SEC)) {
+            // Keep turning toward where the hive should be. Also finishes an unwind, during
+            // which the camera can't see the tags (it is facing away while it goes round).
             // Robot turned by dHeading since we last saw it -> hive moved the other way
             double predicted = seenBearingRobotDeg - (motion.getHeadingDeg() - seenHeadingDeg);
             enter(State.COAST, angleErrorTo(predicted + leadDeg));
             error = angleErrorTo(predicted + leadDeg);
+            if (Math.abs(error) < 20) unwinding = false;
             power = pd(error, dt) + spinFF;
         } else if (hasEncoder() && motion.hasOdometry() && hiveFieldKnown) {
             double bearingField = Math.toDegrees(Math.atan2(hiveFieldY - motion.getY(), hiveFieldX - motion.getX()));
@@ -176,14 +190,16 @@ public class Turret {
         }
 
         power = Range.clip(power, -1, 1);
-        // Never drive past the soft limits (only possible with the encoder)
-        if (hasEncoder() && state != State.MANUAL) {
-            boolean turningLeft = TRACK_DIRECTION * power < 0;
-            if ((turningLeft && angleDeg >= MAX_ANGLE_DEG) || (!turningLeft && angleDeg <= MIN_ANGLE_DEG)) {
-                power = 0;
-            }
-        }
+        // Never drive past the wire limits (manual is allowed so you can unwind by hand)
+        boolean turningLeft = TRACK_DIRECTION * power < 0;
+        atWireLimit = (turningLeft && angleDeg >= maxAngle()) || (!turningLeft && angleDeg <= minAngle());
+        if (atWireLimit && state != State.MANUAL) power = 0;
         servo.setPower(power);
+
+        if (!hasEncoder()) {
+            // estimate: +power (x TRACK_DIRECTION) turns right = angle goes down
+            if (Math.abs(power) > 0.03) angleDeg -= TRACK_DIRECTION * power * EST_DEG_PER_SEC_AT_FULL * dt;
+        }
 
         boolean onTarget = state == State.LOCKED && Math.abs(error) < ON_TARGET_DEG;
         onTargetCount = onTarget ? onTargetCount + 1 : 0;
@@ -216,10 +232,10 @@ public class Turret {
         double best = Double.NaN;
         for (int k = -2; k <= 2; k++) {
             double cand = desiredDeg + 360 * k;
-            if (cand < MIN_ANGLE_DEG || cand > MAX_ANGLE_DEG) continue;
+            if (cand < minAngle() || cand > maxAngle()) continue;
             if (Double.isNaN(best) || Math.abs(cand - angleDeg) < Math.abs(best - angleDeg)) best = cand;
         }
-        if (Double.isNaN(best)) best = Range.clip(desiredDeg, MIN_ANGLE_DEG, MAX_ANGLE_DEG);
+        if (Double.isNaN(best)) best = Range.clip(desiredDeg, minAngle(), maxAngle());
         return angleDeg - best;
     }
 
@@ -254,7 +270,7 @@ public class Turret {
             searchLegSec = SEARCH_SWEEP_SEC;
             sweepTimer.reset();
         } else {
-            boolean atLimit = hasEncoder() && (angleDeg >= MAX_ANGLE_DEG - 5 || angleDeg <= MIN_ANGLE_DEG + 5);
+            boolean atLimit = angleDeg >= maxAngle() - 5 || angleDeg <= minAngle() + 5;
             if (sweepTimer.seconds() > searchLegSec || atLimit) {
                 searchDir = -searchDir;
                 searchLegSec = 2 * SEARCH_SWEEP_SEC;
@@ -266,9 +282,20 @@ public class Turret {
         power = TRACK_DIRECTION * searchDir * SEARCH_POWER;
     }
 
+    private double minAngle() { return hasEncoder() ? MIN_ANGLE_DEG : EST_MIN_ANGLE_DEG; }
+    private double maxAngle() { return hasEncoder() ? MAX_ANGLE_DEG : EST_MAX_ANGLE_DEG; }
+
+    /** Call with the turret pointing straight forward: sets that as angle 0. */
+    public void rezero() {
+        servoTotalDeg = 0;
+        angleDeg = 0;
+        unwinding = false;
+    }
+
     private void readAngle() {
         if (encoder == null) return;
-        double raw = encoder.getVoltage() / encoder.getMaxVoltage() * 360.0;
+        rawVolts = encoder.getVoltage();
+        double raw = rawVolts / encoder.getMaxVoltage() * 360.0;
         if (!Double.isNaN(lastRawDeg)) {
             double d = raw - lastRawDeg;
             if (d > 180) d -= 360;
@@ -295,7 +322,10 @@ public class Turret {
 
     public void addTelemetry(Telemetry telemetry) {
         telemetry.addData("Turret", "%s  power %.2f  err %.1f  lead %.1f deg", state, power, error, leadDeg);
-        telemetry.addData("Turret angle", hasEncoder() ? String.format("%.1f deg", angleDeg) : "no encoder (basic mode)");
+        telemetry.addData("Turret angle", hasEncoder()
+                ? String.format("%.1f deg  (encoder %.3f V)", angleDeg, rawVolts)
+                : String.format("~%.0f deg ESTIMATED (no encoder)", angleDeg));
+        if (atWireLimit) telemetry.addLine("!! WIRE LIMIT: turret stopped. Unwind with dpad, face forward, press A to re-zero");
         if (hiveFieldKnown) telemetry.addData("Hive remembered at", "%.1f, %.1f", hiveFieldX, hiveFieldY);
     }
 }

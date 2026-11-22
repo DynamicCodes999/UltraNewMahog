@@ -72,26 +72,26 @@ public class HiveTracker {
     public static double MIN_HEIGHT_DIFF_IN = 4.0;
     public static int FRAMES_TO_CONFIRM = 3;
     /** Up/down answer is "fresh" for this long after it was last seen; after that, no shots. */
-    public static double TIP_STALE_SEC = 2.0;
+    public static double TIP_STALE_SEC = 3.0;
     /** A cell moving this much (height) between frames means the HIVE is tipping. */
-    public static double TIP_MOTION_IN = 3.0;
+    public static double TIP_MOTION_IN = 5.0;
     /** After any sign of tipping, block shots this long. */
-    public static double TIP_SETTLE_SEC = 0.5;
+    public static double TIP_SETTLE_SEC = 0.3;
     /** Use "higher in the image" to pick the up cell when 3D isn't available. */
     public static boolean ALLOW_TY_FALLBACK = true;
 
     // ---------- Glare / blur filtering ----------
-    public static long MAX_STALENESS_MS = 150;
+    public static long MAX_STALENESS_MS = 250;
     /** Tags smaller than this (% of image) are ignored as noise. */
-    public static double MIN_TAG_AREA = 0.01;
+    public static double MIN_TAG_AREA = 0.003;
     /** Tag heights outside this range are impossible -> bad pose (glare/blur). */
-    public static double MIN_VALID_HEIGHT_IN = 20, MAX_VALID_HEIGHT_IN = 70;
+    public static double MIN_VALID_HEIGHT_IN = 15, MAX_VALID_HEIGHT_IN = 80;
     /** A tag this far from the middle of its cell's other tags is thrown out. */
-    public static double MAX_TAG_FROM_CELL_IN = 12;
+    public static double MAX_TAG_FROM_CELL_IN = 18;
     /** 0..1, higher = smoother aim but more lag. */
-    public static double AIM_SMOOTHING = 0.4;
+    public static double AIM_SMOOTHING = 0.25;
     /** One-frame aim jumps bigger than this are ignored unless they repeat. */
-    public static double JUMP_REJECT_DEG = 8;
+    public static double JUMP_REJECT_DEG = 15;
 
     private static final double M_TO_IN = 39.3701;
     private static final double[] ROW_OFFSETS_IN = {-6.5, -2.75, 2.75, 6.5};
@@ -201,7 +201,7 @@ public class HiveTracker {
                 if (f.getTargetArea() < MIN_TAG_AREA) continue;     // too small to trust
                 Tag t = makeTag(f, id - firstIdOf(cell));
                 if (t.has3d && (t.height < MIN_VALID_HEIGHT_IN || t.height > MAX_VALID_HEIGHT_IN)) {
-                    continue;                                       // impossible height: glare/blur
+                    t.has3d = false;   // bad 3D (glare/blur): still use the tag to aim, just not its height
                 }
                 (cell == Cell.AUDIENCE ? audienceTags : farTags).add(t);
             }
@@ -263,7 +263,8 @@ public class HiveTracker {
         double mr = median(rs), mf = median(fs);
         List<Tag> kept = new ArrayList<>();
         for (Tag t : tags) {
-            if (!t.has3d || Math.hypot(t.right - mr, t.fwd - mf) <= MAX_TAG_FROM_CELL_IN) kept.add(t);
+            if (t.has3d && Math.hypot(t.right - mr, t.fwd - mf) > MAX_TAG_FROM_CELL_IN) t.has3d = false;
+            kept.add(t);
         }
         return kept;
     }
@@ -343,7 +344,7 @@ public class HiveTracker {
             v.heightEma = Double.isNaN(v.heightEma) ? v.heightIn : 0.7 * v.heightEma + 0.3 * v.heightIn;
         }
         // Tags turn away from us the moment a cell starts to tip
-        if (lastTargetCell != null && lastTargetTagCount >= 2 && !view(lastTargetCell).seen()) {
+        if (lastTargetCell != null && lastTargetTagCount >= 3 && !audience.seen() && !far.seen()) {
             markTipMotion("target tags vanished");
         }
     }
@@ -378,10 +379,12 @@ public class HiveTracker {
             return;
         }
 
-        if (tipState != TipState.UNKNOWN && vote != tipState) markTipMotion("up/down answer flipping");
-
         if (vote == candidate) candidateFrames++;
         else { candidate = vote; candidateFrames = 1; }
+
+        if (tipState != TipState.UNKNOWN && candidate != tipState && candidateFrames >= 2) {
+            markTipMotion("up/down answer flipping");
+        }
 
         if (candidateFrames >= FRAMES_TO_CONFIRM) {
             tipState = candidate;

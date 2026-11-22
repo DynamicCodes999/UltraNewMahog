@@ -21,6 +21,7 @@ import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell;
  *   Y                auto-tracking on/off    Dpad L/R (hold) manual turret
  *   Dpad UP          force: FAR cell is up   Dpad DOWN       force: AUDIENCE cell is up
  *   Left bumper      back to automatic up/down detection
+ *   A                re-zero turret angle (press with the turret facing straight forward)
  *
  * Light: GREEN = OK to shoot (up cell, fresh, not tipping, centered & steady)
  *        YELLOW = sees our hive but not OK (reason on screen)
@@ -58,7 +59,9 @@ public class TurretTrackTest extends LinearOpMode {
 
             telemetry.addLine("Press X for BLUE, B for RED. Turret must face straight forward.");
             telemetry.addData("ALLIANCE", "%s (tags %s)", alliance, alliance == Alliance.RED ? "30-37" : "38-45");
-            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "not found (basic mode)");
+            telemetry.addData("Turret encoder", turret.hasEncoder()
+                    ? "found" : "not found: using ESTIMATED angle for wire protection");
+            turret.addTelemetry(telemetry);
             tracker.addTelemetry(telemetry);
             motion.addTelemetry(telemetry);
             telemetry.update();
@@ -84,6 +87,7 @@ public class TurretTrackTest extends LinearOpMode {
             if (gamepad1.dpadUpWasPressed()) tracker.forceUpCell(Cell.FAR);
             if (gamepad1.dpadDownWasPressed()) tracker.forceUpCell(Cell.AUDIENCE);
             if (gamepad1.leftBumperWasPressed()) tracker.forceUpCell(null);
+            if (gamepad1.aWasPressed()) turret.rezero();
 
             double manual = 0;
             if (gamepad1.dpad_left) manual = -MANUAL_TURRET_POWER;
