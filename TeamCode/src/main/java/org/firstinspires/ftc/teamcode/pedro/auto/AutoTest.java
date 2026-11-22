@@ -134,8 +134,8 @@ public class AutoTest extends LinearOpMode {
         drive.addObstacle(map.hiveZone());
         double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
 
-        // Your route: preloads from the start spot (tips the hive) -> GARDEN -> back to the SAME
-        // spot, shoot -> nearest flower -> same spot, shoot (2nd tip) -> park in the loading zone.
+        // Your route: preloads from the start spot (4 of 8) -> GARDEN -> back to the SAME spot,
+        // shoot (8 = TIP) -> nearest flower -> same spot, shoot -> park in the loading zone.
         // The turret aims at whichever cell is up, so every shot is from the same spot.
         AutoSettings.Flower garden = AutoSettings.Flower.GARDEN;
         Pose shootSpot = map.start(startSpot);
@@ -147,13 +147,13 @@ public class AutoTest extends LinearOpMode {
         Pose park = shootSpot.distance(parkA) <= shootSpot.distance(parkB) ? parkA : parkB;
 
         Leg[] legs = {
-                new Leg("PRETEND shoot 4 preloads (tips the hive)", null, 0, false, 1),
+                new Leg("PRETEND shoot 4 preloads (4 of the 8 needed to tip)", null, 0, false, 1),
                 new Leg("to the GARDEN (rolling)", map.flowerApproach(garden), fast, true, 0),
                 new Leg("garden pickup + PRETEND intake", map.flower(garden), slow, false, 1),
-                new Leg("back to the same spot + PRETEND shoot", shootSpot, fast, false, 1),
+                new Leg("back to the same spot + PRETEND shoot (8 = TIP)", shootSpot, fast, false, 1),
                 new Leg("to " + flower + " (rolling)", map.flowerApproach(flower), fast, true, 0),
                 new Leg("creep into " + flower + " + PRETEND intake", map.flower(flower), slow, false, 1),
-                new Leg("back to the same spot + PRETEND shoot (2nd tip)", shootSpot, fast, false, 1),
+                new Leg("back to the same spot + PRETEND shoot (4 of the next 8)", shootSpot, fast, false, 1),
                 new Leg("park in the loading zone", park, fast, false, 0),
         };
 

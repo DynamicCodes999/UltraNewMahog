@@ -68,8 +68,8 @@ public class SmartAuto extends LinearOpMode {
      */
     public static boolean PRETEND_MECHANISMS = true;
     public static int PRETEND_BALLS_PER_FLOWER = 4;   // flowers AND the garden start with 4 (manual 10.3.1)
-    /** REALISTIC pretend tip: the first up cell already holds 3 nectar, so 3 pollen tip it; after that 8. */
-    public static int PRETEND_FIRST_TIP_POLLEN = 3, PRETEND_NEXT_TIP_POLLEN = 8;
+    /** REALISTIC pretend tip: it takes 8 pollen in the up cell to tip the hive, every time. */
+    public static int PRETEND_FIRST_TIP_POLLEN = 8, PRETEND_NEXT_TIP_POLLEN = 8;
     /** "Stopped" = slower than this (in/s). */
     public static double PRETEND_SETTLED_SPEED = 2;
 

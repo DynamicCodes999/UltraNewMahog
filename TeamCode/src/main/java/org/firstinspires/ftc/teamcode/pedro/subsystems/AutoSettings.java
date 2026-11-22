@@ -20,33 +20,33 @@ import java.util.List;
 public class AutoSettings {
 
     public enum StartSpot {
-        AUDIENCE_WALL("Audience-side wall (the wall nearest the spectators, next to our garden)"),
-        FAR_WALL("Rear wall (the wall farthest from the spectators)");
+        AUDIENCE_WALL("Against the wall closest to the crowd"),
+        FAR_WALL("Against the wall farthest from the crowd");
         public final String label; StartSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum PreloadShot {
-        FROM_START("Shoot right from the start spot"), DRIVE_CLOSER("Drive to the shooting spot first");
+        FROM_START("Right where it starts"), DRIVE_CLOSER("Drive to the shooting spot first");
         public final String label; PreloadShot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     /** Places the robot can pick up pollen (BIOBUZZ field). */
     public enum Flower {
-        GARDEN("Our garden (4 pollen along the audience wall)"),
-        ALLIANCE_WALL("Alliance-wall flower"),
-        SCORING_SIDE("Scoring-side flower");
+        GARDEN("Garden (balls along the crowd wall)"),
+        ALLIANCE_WALL("Flower on our driver-station wall"),
+        SCORING_SIDE("Flower on the far wall");
         public final String label; Flower(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum Trips {
-        ZERO("0 - shoot preloads, then park", 0),
-        ONE("1 trip to a flower", 1),
-        TWO("2 trips", 2),
-        THREE("3 trips", 3),
-        FOUR("4 trips", 4),
+        ZERO("0 - just shoot the preloads, then park", 0),
+        ONE("1 pickup", 1),
+        TWO("2 pickups", 2),
+        THREE("3 pickups", 3),
+        FOUR("4 pickups", 4),
         MAX("As many as time allows", 99);
         public final String label; public final int count;
         Trips(String l, int c) { label = l; count = c; }
@@ -54,9 +54,9 @@ public class AutoSettings {
     }
 
     public enum IfFlowerEmpty {
-        NEXT_FLOWER("Go to the next flower"),
-        SEARCH_BALLS("Look for loose balls with the camera (needs camera tilt)"),
-        GO_SHOOT("Go shoot what we have"),
+        NEXT_FLOWER("Try the next pickup spot"),
+        SEARCH_BALLS("Look for loose balls (needs a camera that sees the floor)"),
+        GO_SHOOT("Shoot what we have"),
         PARK("Go park");
         public final String label; IfFlowerEmpty(String l) { label = l; }
         @Override public String toString() { return label; }
@@ -64,38 +64,38 @@ public class AutoSettings {
 
     public enum IfShotBlocked {
         BACKUP_SPOT("Move to the backup shooting spot"),
-        SHOOT_ANYWAY("Aim by odometry and shoot anyway"),
-        SKIP("Skip shooting, keep the balls");
+        SHOOT_ANYWAY("Shoot anyway (aim from memory)"),
+        SKIP("Don't shoot, keep the balls");
         public final String label; IfShotBlocked(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum IfHiveTips {
-        GO_TO_UP_SIDE("Drive to the up cell's shooting spot"),
-        SHOOT_FROM_HERE("Stay and shoot if the turret can see the up cell");
+        GO_TO_UP_SIDE("Move, if the shooting-spot choice says so"),
+        SHOOT_FROM_HERE("Stay put, just turn the turret");
         public final String label; IfHiveTips(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum PartnerSide {
-        NONE("Nowhere / we can go anywhere"),
-        AUDIENCE_HALF("Audience half of our side"),
-        FAR_HALF("Far half of our side");
+        NONE("Doesn't matter, we can go anywhere"),
+        AUDIENCE_HALF("The crowd half of our side"),
+        FAR_HALF("The far half of our side");
         public final String label; PartnerSide(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum ParkSpot {
-        NEAREST("Loading zone, whichever end is closer"),
-        A("Loading zone, end nearer the audience"),
-        B("Loading zone, end nearer the rear wall");
+        NEAREST("Loading zone, closest end"),
+        A("Loading zone, crowd end"),
+        B("Loading zone, far end");
         public final String label; ParkSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum Speed {
-        SAFE("SAFE (60% speed, use until Pedro is tuned well)", 0.6),
-        FAST("FAST (full speed)", 1.0);
+        SAFE("Slow and safe (60%)", 0.6),
+        FAST("Full speed", 1.0);
         public final String label; public final double maxPower;
         Speed(String l, double p) { label = l; maxPower = p; }
         @Override public String toString() { return label; }
@@ -103,11 +103,8 @@ public class AutoSettings {
 
     /** Pretend mode only: when the hive "tips" (an event, not a time). */
     public enum PretendTip {
-        REALISTIC("Like the real hive: 3 pollen tips it, then 8 more", -1),
-        AFTER_TRIP_1("Right after the trip-1 volley", 2),
-        AFTER_PRELOADS("Right after the preload volley", 1),
-        AFTER_TRIP_2("Right after the trip-2 volley", 3),
-        NEVER("Never (only a real tip seen by the camera)", 0);
+        REALISTIC("Yes - it tips every 8 pollen, like the real hive", -1),
+        NEVER("No - it never tips", 0);
         public final String label; public final int afterVolley;
         PretendTip(String l, int v) { label = l; afterVolley = v; }
         @Override public String toString() { return label; }
@@ -115,9 +112,9 @@ public class AutoSettings {
 
     /** Where to shoot from. The turret aims at whichever cell is up, so one spot can do both. */
     public enum ShootSpot {
-        SAME_SPOT("Same spot every time (where the preloads were shot)"),
-        NEAREST("Whichever shooting spot is closest"),
-        UP_CELL("The spot in front of the up cell");
+        SAME_SPOT("Always where it shot the preloads"),
+        NEAREST("The closest shooting spot"),
+        UP_CELL("In front of whichever cell is up");
         public final String label; ShootSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
@@ -147,36 +144,36 @@ public class AutoSettings {
     /** shortMenu = only the essentials (scrimmage): alliance, start, delay, trips, speed. */
     public static void addPrompts(Prompter p, boolean shortMenu) {
         if (shortMenu) {
-            p.prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
-             .prompt("start", new OptionPrompt<>("START SPOT - where is the robot placed?", StartSpot.class))
-             .prompt("delay", new ValuePrompt<>("START DELAY (s)", Integer.class, 0, 10, 0, 1))
-             .prompt("trips", new OptionPrompt<>("TRIPS - pickup -> grab -> shoot = 1 trip", Trips.class))
-             .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (our intake reaches only ~1-2 garden balls) (yes = garden on trip 1, then the fastest flower)", false))
-             .prompt("shootSpot", new OptionPrompt<>("SHOOTING SPOT", ShootSpot.class))
-             .prompt("pretendTip", new OptionPrompt<>("PRETEND HIVE TIP - when should it happen?", PretendTip.class))
-             .prompt("speed", new OptionPrompt<>("SPEED", Speed.class))
+            p.prompt("alliance", new OptionPrompt<>("OUR ALLIANCE COLOR?", Alliance.RED, Alliance.BLUE))
+             .prompt("start", new OptionPrompt<>("WHERE IS THE ROBOT PLACED?", StartSpot.class))
+             .prompt("delay", new ValuePrompt<>("WAIT BEFORE STARTING? (seconds)", Integer.class, 0, 10, 0, 1))
+             .prompt("trips", new OptionPrompt<>("HOW MANY PICKUPS? (go get balls, come back, shoot)", Trips.class))
+             .prompt("gardenFirst", new BooleanPrompt("USE THE GARDEN FIRST? (our intake reaches only 1-2 of its balls)", false))
+             .prompt("shootSpot", new OptionPrompt<>("WHERE TO SHOOT FROM?", ShootSpot.class))
+             .prompt("pretendTip", new OptionPrompt<>("PRETEND THE HIVE TIPS? (nothing is really shot)", PretendTip.class))
+             .prompt("speed", new OptionPrompt<>("HOW FAST?", Speed.class))
              .showSummary();
             return;
         }
-        p.prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
-         .prompt("start", new OptionPrompt<>("START SPOT - where is the robot placed?", StartSpot.class))
-         .prompt("delay", new ValuePrompt<>("START DELAY (s) - wait so the partner can go first", Integer.class, 0, 10, 0, 1))
-         .prompt("preload", new OptionPrompt<>("PRELOAD SHOT", PreloadShot.class))
-         .prompt("trips", new OptionPrompt<>("TRIPS - flower -> grab -> shoot = 1 trip", Trips.class))
-         .prompt("flowers", new MultiOptionPrompt<>("PICKUP SPOTS WE MAY USE (skip the partner's)",
+        p.prompt("alliance", new OptionPrompt<>("OUR ALLIANCE COLOR?", Alliance.RED, Alliance.BLUE))
+         .prompt("start", new OptionPrompt<>("WHERE IS THE ROBOT PLACED?", StartSpot.class))
+         .prompt("delay", new ValuePrompt<>("WAIT BEFORE STARTING? (seconds, so the partner can go first)", Integer.class, 0, 10, 0, 1))
+         .prompt("preload", new OptionPrompt<>("SHOOT THE 4 PRELOADS FROM...", PreloadShot.class))
+         .prompt("trips", new OptionPrompt<>("HOW MANY PICKUPS? (go get balls, come back, shoot)", Trips.class))
+         .prompt("flowers", new MultiOptionPrompt<>("WHERE MAY IT GET BALLS? (skip your partner's)",
                  true, false, 3, Flower.GARDEN, Flower.ALLIANCE_WALL, Flower.SCORING_SIDE))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
-         .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (our intake reaches only ~1-2 garden balls) (yes = garden on trip 1, then the fastest)", false))
+         .prompt("gardenFirst", new BooleanPrompt("USE THE GARDEN FIRST? (our intake reaches only 1-2 of its balls)", false))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
-         .prompt("flowerEmpty", new OptionPrompt<>("IF A FLOWER IS EMPTY", IfFlowerEmpty.class))
+         .prompt("flowerEmpty", new OptionPrompt<>("IF A PICKUP SPOT IS EMPTY?", IfFlowerEmpty.class))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
-         .prompt("shootSpot", new OptionPrompt<>("SHOOTING SPOT", ShootSpot.class))
-         .prompt("blocked", new OptionPrompt<>("IF A ROBOT BLOCKS OUR SHOT", IfShotBlocked.class))
-         .prompt("tips", new OptionPrompt<>("IF THE HIVE TIPS", IfHiveTips.class))
-         .prompt("partner", new OptionPrompt<>("PARTNER WORKS IN (we stay out)", PartnerSide.class))
-         .prompt("park", new OptionPrompt<>("PARK (always last)", ParkSpot.class))
-         .prompt("parkMargin", new ValuePrompt<>("EXTRA PARK TIME (s) - safety margin when leaving to park", Integer.class, 0, 6, 2, 1))
-         .prompt("speed", new OptionPrompt<>("SPEED", Speed.class))
+         .prompt("shootSpot", new OptionPrompt<>("WHERE TO SHOOT FROM?", ShootSpot.class))
+         .prompt("blocked", new OptionPrompt<>("IF A ROBOT BLOCKS OUR SHOT?", IfShotBlocked.class))
+         .prompt("tips", new OptionPrompt<>("WHEN THE HIVE TIPS?", IfHiveTips.class))
+         .prompt("partner", new OptionPrompt<>("WHERE DOES OUR PARTNER DRIVE? (we stay out)", PartnerSide.class))
+         .prompt("park", new OptionPrompt<>("WHERE TO PARK AT THE END?", ParkSpot.class))
+         .prompt("parkMargin", new ValuePrompt<>("EXTRA SECONDS TO SAVE FOR PARKING?", Integer.class, 0, 6, 2, 1))
+         .prompt("speed", new OptionPrompt<>("HOW FAST?", Speed.class))
          .showSummary();
     }
 
@@ -200,6 +197,8 @@ public class AutoSettings {
         s.pretendTip = p.getOrDefault("pretendTip", s.pretendTip);
         s.gardenFirst = p.getOrDefault("gardenFirst", s.gardenFirst);
         s.shootSpot = p.getOrDefault("shootSpot", s.shootSpot);
+        // Short menu has no "where may it get balls" question: the garden is only used if chosen.
+        if (f == null && !s.gardenFirst) s.flowers.remove(Flower.GARDEN);
         if (s.trips.count == 0) s.flowers.clear();
         return s;
     }

@@ -10,12 +10,12 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
  * (alliance, start, delay, trips, speed) and PRETEND mode always on:
  * only the drive moves; shots, grabs and a hive tip are pretend.
  *
- * What it shows off (default plan):
- *   1. shoots the 4 preloads into the up cell -> the hive TIPS (+20)
- *   2. grabs from the fastest flower (or the garden first, if chosen in the menu)
- *   3. shoots them into the new up cell
- *   4. grabs again, shoots again -> 8 pollen = the hive TIPS again (+20)
- *   5. checks the clock before every trip, parks in the loading zone
+ * What it does (it takes 8 pollen in the up cell to tip the hive):
+ *   1. shoots the 4 preloads (4 of 8)
+ *   2. gets 4 more (fastest flower, or the garden first if chosen)
+ *   3. shoots them from the same spot -> 8 = the hive TIPS (+20)
+ *   4. more pickups while there's time (each 2 pickups = another tip)
+ *   5. parks in the loading zone (+5)
  * Retries only happen if a grab actually comes back empty.
  */
 @Autonomous(name = "ScrimmageAuto", group = "auto", preselectTeleOp = "TurretTrackTest")
