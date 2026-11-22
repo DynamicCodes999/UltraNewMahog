@@ -330,6 +330,19 @@ public class Turret {
 
     public double getLeadDeg() { return leadDeg; }
 
+    /** Robot speed TOWARD the hive along the turret's aim, in/s (+ = closing in). 0 without Pedro. */
+    public double getSpeedTowardTarget(RobotMotion motion) {
+        if (!motion.hasOdometry()) return 0;
+        double a = Math.toRadians(angleDeg);
+        return motion.getRobotVxForward() * Math.cos(a) + motion.getRobotVyLeft() * Math.sin(a);
+    }
+
+    /** Distance to the remembered hive position from odometry, inches (NaN if unknown). */
+    public double getOdometryDistance(RobotMotion motion) {
+        if (!hiveFieldKnown || !motion.hasOdometry()) return Double.NaN;
+        return Math.hypot(hiveFieldX - motion.getX(), hiveFieldY - motion.getY());
+    }
+
     public void stop() {
         power = 0;
         servo.setPower(0);
