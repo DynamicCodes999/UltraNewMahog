@@ -9,7 +9,6 @@ import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
-import com.skeletonarmy.marrow.TimerEx;
 import com.skeletonarmy.marrow.prompts.OptionPrompt;
 import com.skeletonarmy.marrow.prompts.Prompter;
 import com.skeletonarmy.marrow.prompts.ValuePrompt;
@@ -192,21 +191,20 @@ public class AutoTest extends LinearOpMode {
         try { pinpoint = new PinpointLocalizer(hardwareMap, Constants.pinpoint()); }
         catch (Exception e) { pinpoint = null; }
         FieldMap map = new FieldMap(alliance);
-        AutoSettings.StartSpot start = AutoSettings.StartSpot.NEAR_HIVE;
+        AutoSettings.StartSpot start = AutoSettings.StartSpot.AUDIENCE_WALL;
         Zone audienceHalf = map.partnerZone(AutoSettings.PartnerSide.AUDIENCE_HALF);
         Zone farHalf = map.partnerZone(AutoSettings.PartnerSide.FAR_HALF);
         Zone hive = map.hiveZone();
 
         while (opModeInInit()) {
             if (pinpoint == null) telemetry.addLine("Pinpoint not found: check the config name '" + Constants.PINPOINT_NAME + "'");
-            telemetry.addLine("Place the robot on the " + alliance + " NEAR-HIVE start spot, then press START.");
+            telemetry.addLine("Place the robot on the " + alliance + " AUDIENCE-WALL start spot, then press START.");
             telemetry.addLine("Then push it around by hand.");
             telemetry.update();
         }
         if (isStopRequested() || pinpoint == null) return;
         pinpoint.setPose(map.start(start));
-        TimerEx clock = new TimerEx(SmartAuto.AUTO_LENGTH_SEC);
-        clock.start();
+        ElapsedTime clock = new ElapsedTime();
         double avgSpeed = AutoDrive.START_AVG_SPEED_IN_PER_SEC;
 
         while (opModeIsActive()) {
@@ -222,15 +220,15 @@ public class AutoTest extends LinearOpMode {
             double toParkA = p.distance(parkA) * 1.15 / avgSpeed + AutoDrive.SETTLE_SEC + 2;
 
             telemetry.addData("Pose", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("Time left", "%.1f s", clock.getRemaining());
+            telemetry.addData("Time left", "%.1f s", Math.max(0, SmartAuto.AUTO_LENGTH_SEC - clock.seconds()));
             telemetry.addData("Park A", "%.0f in away, needs %.1f s %s", p.distance(parkA), toParkA,
-                    clock.getRemaining() <= toParkA ? "-> SMARTAUTO WOULD LEAVE FOR PARK NOW" : "");
+                    Math.max(0, SmartAuto.AUTO_LENGTH_SEC - clock.seconds()) <= toParkA ? "-> SMARTAUTO WOULD LEAVE FOR PARK NOW" : "");
             telemetry.addData("Park B", "%.0f in away", p.distance(parkB));
             telemetry.addData("In audience half", robot.isInside(audienceHalf) ? "YES" : "no");
             telemetry.addData("In far half", robot.isInside(farHalf) ? "YES" : "no");
             telemetry.addData("Touching hive keep-out", robot.isInside(hive) ? "YES" : "no");
-            for (int i = 1; i <= map.flowerCount(); i++) {
-                telemetry.addData("Flower " + i, "%.0f in away", center.distanceTo(new Point(map.flower(i).x(), map.flower(i).y())));
+            for (AutoSettings.Flower f : AutoSettings.Flower.values()) {
+                telemetry.addData(f.toString(), "%.0f in away", center.distanceTo(new Point(map.flower(f).x(), map.flower(f).y())));
             }
             telemetry.update();
         }

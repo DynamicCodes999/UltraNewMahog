@@ -17,7 +17,7 @@ import java.util.List;
 public class AutoSettings {
 
     public enum StartSpot {
-        NEAR_HIVE("Near the hive"), FAR("Far from the hive");
+        AUDIENCE_WALL("Audience wall"), FAR_WALL("Far wall");
         final String label; StartSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
@@ -28,11 +28,11 @@ public class AutoSettings {
         @Override public String toString() { return label; }
     }
 
+    /** Our alliance's two flowers (BIOBUZZ field). */
     public enum Flower {
-        F1("Flower 1"), F2("Flower 2"), F3("Flower 3"), F4("Flower 4");
+        ALLIANCE_WALL("Alliance-wall flower"), SCORING_SIDE("Scoring-side flower");
         final String label; Flower(String l) { label = l; }
         @Override public String toString() { return label; }
-        public int number() { return ordinal() + 1; }
     }
 
     public enum Trips {
@@ -77,7 +77,7 @@ public class AutoSettings {
     }
 
     public enum ParkSpot {
-        A("Park spot A"), B("Park spot B");
+        NEAREST("Whichever park spot is closer at the time"), A("Park spot A"), B("Park spot B");
         final String label; ParkSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
@@ -92,7 +92,7 @@ public class AutoSettings {
 
     // ---- chosen values (defaults if the menu is skipped) ----
     public Alliance alliance = Alliance.RED;
-    public StartSpot start = StartSpot.NEAR_HIVE;
+    public StartSpot start = StartSpot.AUDIENCE_WALL;
     public int startDelaySec = 0;
     public PreloadShot preloadShot = PreloadShot.FROM_START;
     public List<Flower> flowers = new ArrayList<>();
@@ -101,7 +101,7 @@ public class AutoSettings {
     public IfShotBlocked ifShotBlocked = IfShotBlocked.BACKUP_SPOT;
     public IfHiveTips ifHiveTips = IfHiveTips.GO_TO_UP_SIDE;
     public PartnerSide partnerSide = PartnerSide.NONE;
-    public ParkSpot park = ParkSpot.A;
+    public ParkSpot park = ParkSpot.NEAREST;
     public int parkMarginSec = 2;
     public Speed speed = Speed.SAFE;
 
@@ -112,8 +112,8 @@ public class AutoSettings {
          .prompt("delay", new ValuePrompt<>("START DELAY (s) - wait so the partner can go first", Integer.class, 0, 10, 0, 1))
          .prompt("preload", new OptionPrompt<>("PRELOAD SHOT", PreloadShot.class))
          .prompt("trips", new OptionPrompt<>("TRIPS - flower -> grab -> shoot = 1 trip", Trips.class))
-         .prompt("flowers", new MultiOptionPrompt<>("FLOWERS WE MAY USE, in order (skip the partner's)",
-                 true, true, 4, Flower.F1, Flower.F2, Flower.F3, Flower.F4))
+         .prompt("flowers", new MultiOptionPrompt<>("FLOWERS WE MAY USE (robot picks the fastest live; skip the partner's)",
+                 true, false, 2, Flower.ALLIANCE_WALL, Flower.SCORING_SIDE))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
          .prompt("flowerEmpty", new OptionPrompt<>("IF A FLOWER IS EMPTY", IfFlowerEmpty.class))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
@@ -147,17 +147,17 @@ public class AutoSettings {
         return s;
     }
 
-    /** One line in plain words, e.g. "RED, near hive: shoot 3 -> F1 -> shoot -> F2 -> shoot -> park A". */
+    /** One line in plain words, e.g. "RED, audience wall start: shoot preloads -> 2 trips -> park nearest". */
     public String plan() {
         StringBuilder sb = new StringBuilder();
-        sb.append(alliance).append(", ").append(start == StartSpot.NEAR_HIVE ? "near hive" : "far start");
+        sb.append(alliance).append(", ").append(start).append(" start");
         if (startDelaySec > 0) sb.append(", wait ").append(startDelaySec).append("s");
         sb.append(": shoot preloads");
         if (trips.count > 0) {
             sb.append(" -> ").append(trips == Trips.MAX ? "max" : String.valueOf(trips.count))
-              .append(" trip(s) using ").append(flowers);
+              .append(" trip(s), flowers ").append(flowers).append(" (fastest first, follows the up cell)");
         }
-        sb.append(" -> park ").append(park.name());
+        sb.append(" -> park ").append(park == ParkSpot.NEAREST ? "nearest" : park.name());
         return sb.toString();
     }
 }

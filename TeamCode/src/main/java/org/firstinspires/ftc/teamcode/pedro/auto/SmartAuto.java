@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.ReadWriteFile;
-import com.skeletonarmy.marrow.TimerEx;
 import com.skeletonarmy.marrow.prompts.Prompter;
 import com.skeletonarmy.marrow.zones.Point;
 import com.skeletonarmy.marrow.zones.Zone;
@@ -29,10 +28,10 @@ import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * ONE auto for every match. Set it up in INIT with the menu, after talking to the partner.
@@ -62,12 +61,18 @@ public class SmartAuto extends LinearOpMode {
     /** Turn the intake on this far before reaching the flower. */
     public static double INTAKE_EARLY_IN = 14;
     /** At the flower, no new ball for this long -> flower is out. */
-    public static double FLOWER_EMPTY_SEC = 0.8;
+    public static double FLOWER_EMPTY_SEC = 0.6;
+    /** An empty flower may be refilled: try it again after this long. */
+    public static double FLOWER_RETRY_SEC = 8;
+    /** While driving to a flower, switch to another one if it's now this much faster (s). */
+    public static double SWITCH_GAIN_SEC = 1.0;
+    /** How often the robot re-checks its choices while driving, s. */
+    public static double REPLAN_EVERY_SEC = 0.2;
     /** Feeding but no shot detected for this long -> jam or already empty. */
-    public static double NO_SHOT_SEC = 1.0;
+    public static double NO_SHOT_SEC = 0.8;
     public static double JAM_EJECT_SEC = 0.3;
     /** Tags missing this long at the shooting spot -> treat the shot as blocked. */
-    public static double BLOCKED_SEC = 0.5;
+    public static double BLOCKED_SEC = 0.35;
     /** Start shooting when this close to the shooting spot (if aimed + at speed). */
     public static double SHOOT_ON_ARRIVAL_IN = 6;
     public static double BACK_OFF_IN = 5;
@@ -89,7 +94,9 @@ public class SmartAuto extends LinearOpMode {
     private AutoSettings settings = new AutoSettings();
     private FieldMap map;
     private Zone partnerZone;
-    private TimerEx matchTimer;
+    /** Match clock (plain ElapsedTime: no library needed to know the time left). */
+    private ElapsedTime matchClock = null;
+    private Pose lockedPark = null;
 
     // state
     private Step step = Step.DELAY;
@@ -98,7 +105,9 @@ public class SmartAuto extends LinearOpMode {
     private int tripsDone = 0;
     private boolean shotIsFromTrip = false;
     private Flower currentFlower = null;
-    private final Set<Flower> emptyFlowers = new HashSet<>();
+    /** Flower -> match time it was found empty. */
+    private final Map<Flower, Double> emptyAt = new EnumMap<>(Flower.class);
+    private final ElapsedTime replanTimer = new ElapsedTime();
     private Cell shootCell = Cell.AUDIENCE;
     private boolean useBackupSpot = false;
     private boolean firing = false;
@@ -137,16 +146,21 @@ public class SmartAuto extends LinearOpMode {
         Prompter prompter = new Prompter(this);
         AutoSettings.addPrompts(prompter);
         boolean applied = false;
+        boolean menuFailed = false;
 
         // ================= INIT =================
         while (opModeInInit()) {
             for (LynxModule hub : hubs) hub.clearBulkCache();
-            if (!prompter.isCompleted()) {
-                prompter.run();
+            if (!menuFailed && !prompter.isCompleted()) {
+                try {
+                    prompter.run();
+                } catch (Exception e) {
+                    menuFailed = true;   // menu broke: run on the defaults, the robot still works
+                }
                 continue;
             }
             if (!applied) {
-                settings = AutoSettings.from(prompter);
+                try { settings = AutoSettings.from(prompter); } catch (Exception e) { settings = new AutoSettings(); }
                 applyPlan(pedro);
                 applied = true;
             }
@@ -154,6 +168,7 @@ public class SmartAuto extends LinearOpMode {
             if (pedro) follower.update();
 
             telemetry.addLine("=== SMART AUTO READY ===");
+            if (menuFailed) telemetry.addLine("!! Menu failed: using DEFAULT settings !!");
             telemetry.addData("PLAN", settings.plan());
             telemetry.addData("Pedro", pedro ? "tuned, start pose set" : "NOT TUNED: will only shoot preloads from here");
             telemetry.addData("Camera", tracker.hasTarget()
@@ -165,14 +180,13 @@ public class SmartAuto extends LinearOpMode {
             telemetry.update();
         }
         if (!applied) {               // START pressed before finishing the menu: use what we have
-            settings = AutoSettings.from(prompter);
+            try { settings = AutoSettings.from(prompter); } catch (Exception e) { settings = new AutoSettings(); }
             applyPlan(pedro);
         }
         if (isStopRequested()) return;
 
         // ================= RUN =================
-        matchTimer = new TimerEx(AUTO_LENGTH_SEC);
-        matchTimer.start();
+        matchClock = new ElapsedTime();
         shooter.setSpinning(true);    // launcher spins the whole time, so shots are instant
         enter(Step.DELAY, settings.startDelaySec > 0 ? "start delay " + settings.startDelaySec + " s" : "go");
 
@@ -189,7 +203,7 @@ public class SmartAuto extends LinearOpMode {
             // ---- decide ----
             if (pedro && mustParkNow()) {
                 enter(Step.PARK, String.format(Locale.US, "TIME: %.1f s left, park needs %.1f s",
-                        matchTimer.getRemaining(), parkCost()));
+                        timeLeft(), parkCost()));
             }
             runStep(pedro);
 
@@ -272,9 +286,21 @@ public class SmartAuto extends LinearOpMode {
 
             case DRIVE_TO_FLOWER:
                 if (drive.isStuck()) { handleStuck(); break; }
+                // Keep re-checking: hive tipped / time changed -> is another flower faster now?
+                if (replanTimer.seconds() > REPLAN_EVERY_SEC && drive.distanceToTarget() > 18) {
+                    replanTimer.reset();
+                    Flower best = bestFlower();
+                    if (best != null && best != currentFlower
+                            && tripCost(currentFlower) - tripCost(best) > SWITCH_GAIN_SEC) {
+                        String from = String.valueOf(currentFlower);
+                        currentFlower = best;
+                        drive.goTo(map.flowerApproach(best));
+                        note("switched " + from + " -> " + best + " (faster now, " + upCell() + " up)");
+                    }
+                }
                 if (drive.distanceToTarget() < INTAKE_EARLY_IN) shooter.setIntaking(true);
                 if (drive.arrived()) {
-                    drive.goTo(map.flower(currentFlower.number()), INTAKE_POWER);
+                    drive.goTo(map.flower(currentFlower), INTAKE_POWER);
                     enter(Step.INTAKE, "creeping into " + currentFlower);
                 }
                 break;
@@ -371,20 +397,30 @@ public class SmartAuto extends LinearOpMode {
         if (balls.grabsTotal() != lastGrabs) { lastGrabs = balls.grabsTotal(); noGrabTimer.reset(); }
         if (!creepDone && drive.arrived()) { creepDone = true; noGrabTimer.reset(); }
 
+        // Running out of time: shoot what we have instead of waiting for a full load
+        if (balls.balls() > 0) {
+            Pose spot = map.shootSpot(upCell(), false);
+            double finish = drive.estimateFromHere(spot) + SHOOT_EST_SEC
+                    + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
+            if (timeLeft() < finish + 0.5) {
+                shotIsFromTrip = true;
+                goShoot(String.format(Locale.US, "time is short (%.1f s): shooting the %d we have", timeLeft(), balls.balls()));
+                return;
+            }
+        }
         if (balls.isFull()) {
-            emptyFlowers.add(currentFlower);   // we took 3; assume it's spent
+            markEmpty(currentFlower);   // we took a full load; assume it's spent for now
             shotIsFromTrip = true;
             goShoot("full (" + balls.balls() + "): going to shoot");
             return;
         }
         if (creepDone && noGrabTimer.seconds() > FLOWER_EMPTY_SEC) {
-            emptyFlowers.add(currentFlower);
+            markEmpty(currentFlower);
             if (balls.balls() > 0) {
                 shotIsFromTrip = true;
                 goShoot(currentFlower + " ran out, have " + balls.balls() + ": going to shoot");
             } else if (settings.ifFlowerEmpty == IfFlowerEmpty.PARK) {
-                enter(Step.PARK, currentFlower + " empty: parking (menu choice)");
-                drive.goTo(parkPose());
+                goPark(currentFlower + " empty: parking (menu choice)");
             } else {
                 nextTripOrPark(currentFlower + " empty");
             }
@@ -404,41 +440,52 @@ public class SmartAuto extends LinearOpMode {
         nextTripOrPark(reason);
     }
 
-    /** Pick the next flower if there's a trip left AND time for it; otherwise park. */
+    /** Pick the fastest flower if there's a trip left AND time for it; otherwise park. */
     private void nextTripOrPark(String reason) {
         if (tripsDone >= settings.trips.count) { goPark(reason + ". All " + tripsDone + " trips done"); return; }
-        Flower f = nextFlower();
-        if (f == null) { goPark(reason + ". No usable flowers left"); return; }
+        Flower f = bestFlower();
+        if (f == null) { goPark(reason + ". No usable flowers right now"); return; }
 
-        Pose here = drive.pose();
-        Pose approach = map.flowerApproach(f.number());
         Pose spot = map.shootSpot(upCell(), false);
-        double need = drive.estimateSec(here, approach) + INTAKE_EST_SEC
-                + drive.estimateSec(map.flower(f.number()), spot) + SHOOT_EST_SEC
-                + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
-        if (matchTimer.getRemaining() < need) {
+        double need = tripCost(f) + SHOOT_EST_SEC + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
+        if (timeLeft() < need) {
             goPark(String.format(Locale.US, "%s. Trip to %s needs %.1f s, only %.1f s left",
-                    reason, f, need, matchTimer.getRemaining()));
+                    reason, f, need, timeLeft()));
             return;
         }
         currentFlower = f;
         creepDone = false;
         lastGrabs = balls.grabsTotal();
-        drive.goTo(approach);
-        enter(Step.DRIVE_TO_FLOWER, String.format(Locale.US, "%s. Trip %d: going to %s (%.1f s needed, %.1f s left)",
-                reason, tripsDone + 1, f, need, matchTimer.getRemaining()));
+        replanTimer.reset();
+        drive.goTo(map.flowerApproach(f));
+        enter(Step.DRIVE_TO_FLOWER, String.format(Locale.US, "%s. Trip %d: %s is fastest (%.1f s needed, %.1f s left)",
+                reason, tripsDone + 1, f, need, timeLeft()));
     }
 
-    /** First flower in the menu order that isn't empty and isn't in the partner's zone. */
-    private Flower nextFlower() {
+    /** Seconds: here -> flower -> grab -> the shooting spot for the cell that's up RIGHT NOW. */
+    private double tripCost(Flower f) {
+        return drive.estimateFromHere(map.flowerApproach(f)) + INTAKE_EST_SEC
+                + drive.estimateSec(map.flower(f), map.shootSpot(upCell(), false));
+    }
+
+    /** Fastest usable flower: allowed in the menu, not the partner's, not recently empty. */
+    private Flower bestFlower() {
+        Flower best = null;
+        double bestCost = Double.MAX_VALUE;
+        double now = matchClock == null ? 0 : matchClock.seconds();
         for (Flower f : settings.flowers) {
-            if (emptyFlowers.contains(f)) continue;
-            if (f.number() > map.flowerCount()) continue;
-            Pose p = map.flower(f.number());
+            Double empty = emptyAt.get(f);
+            if (empty != null && now - empty < FLOWER_RETRY_SEC) continue;
+            Pose p = map.flower(f);
             if (partnerZone != null && partnerZone.contains(new Point(p.x(), p.y()))) continue;
-            return f;
+            double c = tripCost(f);
+            if (c < bestCost) { bestCost = c; best = f; }
         }
-        return null;
+        return best;
+    }
+
+    private void markEmpty(Flower f) {
+        if (f != null) emptyAt.put(f, matchClock == null ? 0 : matchClock.seconds());
     }
 
     private void goShoot(String reason) {
@@ -449,20 +496,32 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private void goPark(String reason) {
-        drive.goTo(parkPose());
-        enter(Step.PARK, reason + " -> park " + settings.park.name());
+        lockedPark = parkPose();     // decide once, then commit (no flip-flopping)
+        drive.goTo(lockedPark);
+        enter(Step.PARK, reason + String.format(Locale.US, " -> park at (%.0f, %.0f)", lockedPark.x(), lockedPark.y()));
     }
 
     private boolean mustParkNow() {
         if (step == Step.PARK || step == Step.PARKED || step == Step.DONE || step == Step.BACK_OFF) return false;
-        boolean due = matchTimer.getRemaining() <= parkCost();
-        if (due) drive.goTo(parkPose());
+        boolean due = timeLeft() <= parkCost();
+        if (due) { lockedPark = parkPose(); drive.goTo(lockedPark); }
         return due;
     }
 
     private double parkCost() { return drive.estimateFromHere(parkPose()) + settings.parkMarginSec; }
 
-    private Pose parkPose() { return map.park(settings.park); }
+    /** NEAREST = whichever park spot is closer from where the robot is right now. */
+    private Pose parkPose() {
+        if (lockedPark != null) return lockedPark;
+        if (settings.park != AutoSettings.ParkSpot.NEAREST || follower == null) return map.park(settings.park);
+        Pose a = map.park(AutoSettings.ParkSpot.A), b = map.park(AutoSettings.ParkSpot.B);
+        Pose here = follower.pose();
+        return here.distance(a) <= here.distance(b) ? a : b;
+    }
+
+    private double timeLeft() {
+        return matchClock == null ? AUTO_LENGTH_SEC : Math.max(0, AUTO_LENGTH_SEC - matchClock.seconds());
+    }
 
     private void handleStuck() {
         drive.markBlockedAhead();
@@ -473,7 +532,7 @@ public class SmartAuto extends LinearOpMode {
         if (stuckOnTarget > MAX_STUCK_PER_TARGET && step != Step.PARK) {
             // Give up on this target
             if (step == Step.DRIVE_TO_FLOWER && currentFlower != null) {
-                emptyFlowers.add(currentFlower);
+                markEmpty(currentFlower);
                 nextTripOrPark("blocked from " + currentFlower + " twice");
             } else if (step == Step.DRIVE_TO_SHOOT) {
                 enter(Step.SHOOT, "blocked from the shooting spot twice: shooting from here");
@@ -489,7 +548,7 @@ public class SmartAuto extends LinearOpMode {
     private Pose currentTarget() {
         switch (step) {
             case DRIVE_TO_SHOOT: return map.shootSpot(shootCell, useBackupSpot);
-            case DRIVE_TO_FLOWER: return currentFlower == null ? null : map.flowerApproach(currentFlower.number());
+            case DRIVE_TO_FLOWER: return currentFlower == null ? null : map.flowerApproach(currentFlower);
             case PARK: return parkPose();
             default: return null;
         }
@@ -514,7 +573,7 @@ public class SmartAuto extends LinearOpMode {
 
     private void note(String reason) {
         why = reason;
-        double t = matchTimer == null ? 0 : matchTimer.getElapsed();
+        double t = matchClock == null ? 0 : matchClock.seconds();
         log.add(String.format(Locale.US, "%5.1fs %-15s %s", t, step, reason));
     }
 
@@ -524,12 +583,12 @@ public class SmartAuto extends LinearOpMode {
         telemetry.addData("STEP", "%s  (%.1f s)", step, stepTimer.seconds());
         telemetry.addData("WHY", why);
         telemetry.addData("TIME LEFT", pedro
-                ? String.format(Locale.US, "%.1f s   (park needs %.1f s)", matchTimer.getRemaining(), parkCost())
-                : String.format(Locale.US, "%.1f s", matchTimer.getRemaining()));
+                ? String.format(Locale.US, "%.1f s   (park needs %.1f s)", timeLeft(), parkCost())
+                : String.format(Locale.US, "%.1f s", timeLeft()));
         telemetry.addData("BALLS", balls.describe());
         telemetry.addData("TRIPS", "%d / %s   flower %s   empty %s", tripsDone,
                 settings.trips.count == 99 ? "max" : String.valueOf(settings.trips.count),
-                currentFlower == null ? "-" : currentFlower, emptyFlowers);
+                currentFlower == null ? "-" : currentFlower, emptyAt.keySet());
         telemetry.addData("SHOT", (readyToFire() ? "READY  " : "not ready  ") + solver.describe()
                 + (firing ? "  FIRING" : ""));
         telemetry.addData("HIVE", "%s up%s, aiming at %s", upCell(), tracker.isTipUnsettled() ? " (TIPPING)" : "",

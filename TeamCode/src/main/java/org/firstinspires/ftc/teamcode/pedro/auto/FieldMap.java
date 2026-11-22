@@ -1,7 +1,6 @@
 package org.firstinspires.ftc.teamcode.pedro.auto;
 
 import com.pedropathing.math.Pose;
-import com.skeletonarmy.marrow.zones.CircleZone;
 import com.skeletonarmy.marrow.zones.Point;
 import com.skeletonarmy.marrow.zones.PolygonZone;
 import com.skeletonarmy.marrow.zones.Zone;
@@ -10,111 +9,107 @@ import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
 import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell;
 
 /**
- * Every spot the auto can drive to, in Pedro Pathing field coordinates:
- * inches, 0..144 on each axis, heading in DEGREES here (converted to radians for Pedro).
+ * Every spot the auto can drive to, in Pedro Pathing field coordinates
+ * (inches, 0..144, audience wall at y = 0). Heading in DEGREES here.
  *
- *  !!!  ALL NUMBERS ARE PLACEHOLDERS  !!!
- *  Measure them from the BIOBUZZ field drawings (plan them at visualizer.pedropathing.com)
- *  and type them in. Write the RED side only: BLUE is mirrored automatically.
+ * HIVE and FLOWER positions come from the BIOBUZZ field in visualizer.pedropathing.com:
+ *   Red hive    x 46..48.6, y 50..91.4  (audience cell at the low-y end, far cell at the high-y end)
+ *   Red flowers alliance wall (x 0..3.8, y 43.7..50.4), scoring side (x 43.4..50.1, y 137.7..141.5)
+ *   Blue = red rotated 180 degrees around the field center.
  *
- * Heading = which way the ROBOT faces. The turret aims by itself, so headings mostly matter for
- * the intake (face the flower) and for fitting in the park zone.
+ * Start, shooting and park spots are OUR CHOICES and still PLACEHOLDERS: plan them in the
+ * visualizer and type them in. Write the RED side only; blue is generated.
  */
 public class FieldMap {
 
-    /** How to turn a RED spot into the BLUE spot. Check against the field drawing. */
-    public enum Mirror { ACROSS_X_CENTER, ACROSS_Y_CENTER }
-    public static Mirror MIRROR = Mirror.ACROSS_X_CENTER;
+    /** How red turns into blue. The BIOBUZZ field is a 180 degree rotation. */
+    public enum Mirror { ROTATE_180, ACROSS_X_CENTER }
+    public static Mirror MIRROR = Mirror.ROTATE_180;
 
     public static double ROBOT_WIDTH_IN = 18, ROBOT_LENGTH_IN = 18;
 
-    // ---------------- RED side, PLACEHOLDERS ----------------
-    // Start spots (must match where the robot is placed)
-    public static double[] START_NEAR_HIVE = {96, 20, 90};
-    public static double[] START_FAR      = {96, 124, 270};
+    // ---------- RED: from the field (visualizer) ----------
+    public static double[] HIVE_RECT = {46, 50, 48.6, 91.4};          // minX, minY, maxX, maxY
+    public static double[] AUDIENCE_CELL = {47.3, 55};                // TODO measure cell centers
+    public static double[] FAR_CELL = {47.3, 86.4};
 
-    /** Hive center (for odometry aiming before the camera sees it) and its no-drive circle. */
-    public static double[] HIVE_CENTER = {120, 72};
-    public static double HIVE_KEEP_OUT_RADIUS_IN = 16;
-
-    // Where to shoot from, per up cell. Backup = a second angle if the main spot is blocked.
-    public static double[] SHOOT_AUDIENCE_UP        = {96, 48, 90};
-    public static double[] SHOOT_AUDIENCE_UP_BACKUP = {84, 60, 90};
-    public static double[] SHOOT_FAR_UP             = {96, 96, 270};
-    public static double[] SHOOT_FAR_UP_BACKUP      = {84, 84, 270};
-
-    /**
-     * Flowers: {x, y, heading} = where the robot sits to intake (facing the flower).
-     * The robot first goes to a point FLOWER_APPROACH_IN behind that, then creeps in.
-     */
-    public static double[][] FLOWERS = {
-            {84, 24, 180},   // flower 1
-            {84, 48, 180},   // flower 2
-            {84, 96, 180},   // flower 3
-            {84, 120, 180},  // flower 4
-    };
+    /** Robot pose to intake each flower (front of robot at the flower). */
+    public static double[] FLOWER_ALLIANCE_WALL = {13, 47, 180};
+    public static double[] FLOWER_SCORING_SIDE = {46.75, 128, 90};
     public static double FLOWER_APPROACH_IN = 10;
 
-    public static double[] PARK_A = {108, 24, 90};
-    public static double[] PARK_B = {108, 120, 270};
+    // ---------- RED: our choices, PLACEHOLDERS ----------
+    public static double[] START_AUDIENCE_WALL = {56, 9, 90};
+    public static double[] START_FAR = {56, 135, 270};
 
-    /** Partner zones for "stay out of". Rectangles {minX, minY, maxX, maxY}. */
-    public static double[] AUDIENCE_HALF = {72, 0, 144, 72};
-    public static double[] FAR_HALF      = {72, 72, 144, 144};
-    // --------------------------------------------------------
+    // Shooting spots per up cell (robot faces the hive so the turret stays near center)
+    public static double[] SHOOT_AUDIENCE_UP = {68, 50, 180};
+    public static double[] SHOOT_AUDIENCE_UP_BACKUP = {62, 30, 180};
+    public static double[] SHOOT_FAR_UP = {68, 92, 180};
+    public static double[] SHOOT_FAR_UP_BACKUP = {62, 112, 180};
+
+    public static double[] PARK_A = {20, 20, 90};
+    public static double[] PARK_B = {20, 124, 270};
+
+    /** Red side halves for "partner works in". {minX, minY, maxX, maxY} */
+    public static double[] AUDIENCE_HALF = {0, 0, 72, 72};
+    public static double[] FAR_HALF = {0, 72, 72, 144};
+    // ------------------------------------------------------
 
     private final Alliance alliance;
 
     public FieldMap(Alliance alliance) { this.alliance = alliance; }
 
+    /** Rotating 180 swaps which physical end is "audience" vs "far" relative to the red layout. */
+    private boolean swapsEnds() { return alliance == Alliance.BLUE && MIRROR == Mirror.ROTATE_180; }
+
     public Pose start(AutoSettings.StartSpot s) {
-        return pose(s == AutoSettings.StartSpot.NEAR_HIVE ? START_NEAR_HIVE : START_FAR);
+        boolean near = s == AutoSettings.StartSpot.AUDIENCE_WALL;
+        return pose(near ? START_AUDIENCE_WALL : START_FAR);
     }
 
+    /** Shooting spot for a PHYSICAL up cell (AUDIENCE = the cell nearest the audience wall). */
     public Pose shootSpot(Cell upCell, boolean backup) {
-        if (upCell == Cell.FAR) return pose(backup ? SHOOT_FAR_UP_BACKUP : SHOOT_FAR_UP);
+        Cell red = swapsEnds() ? other(upCell) : upCell;
+        if (red == Cell.FAR) return pose(backup ? SHOOT_FAR_UP_BACKUP : SHOOT_FAR_UP);
         return pose(backup ? SHOOT_AUDIENCE_UP_BACKUP : SHOOT_AUDIENCE_UP);
     }
 
-    public int flowerCount() { return FLOWERS.length; }
-
-    /** Where the robot sits to intake flower n (1-based). */
-    public Pose flower(int n) { return pose(FLOWERS[n - 1]); }
+    public Pose flower(AutoSettings.Flower f) {
+        return pose(f == AutoSettings.Flower.SCORING_SIDE ? FLOWER_SCORING_SIDE : FLOWER_ALLIANCE_WALL);
+    }
 
     /** A point FLOWER_APPROACH_IN behind the flower spot, same heading. */
-    public Pose flowerApproach(int n) {
-        Pose f = flower(n);
-        return new Pose(f.x() - FLOWER_APPROACH_IN * Math.cos(f.heading()),
-                f.y() - FLOWER_APPROACH_IN * Math.sin(f.heading()), f.heading());
+    public Pose flowerApproach(AutoSettings.Flower f) {
+        Pose p = flower(f);
+        return new Pose(p.x() - FLOWER_APPROACH_IN * Math.cos(p.heading()),
+                p.y() - FLOWER_APPROACH_IN * Math.sin(p.heading()), p.heading());
     }
 
     public Pose park(AutoSettings.ParkSpot p) { return pose(p == AutoSettings.ParkSpot.B ? PARK_B : PARK_A); }
 
+    /** Hive center (between the cells), for odometry aiming. */
     public double[] hiveCenter() {
-        Pose p = pose(new double[]{HIVE_CENTER[0], HIVE_CENTER[1], 0});
+        Pose p = pose(new double[]{(HIVE_RECT[0] + HIVE_RECT[2]) / 2, (HIVE_RECT[1] + HIVE_RECT[3]) / 2, 0});
         return new double[]{p.x(), p.y()};
     }
 
-    public Zone hiveZone() {
-        double[] c = hiveCenter();
-        return new CircleZone(new Point(c[0], c[1]), HIVE_KEEP_OUT_RADIUS_IN);
-    }
+    public Zone hiveZone() { return rect(HIVE_RECT); }
 
-    /** The zone the partner said they're using (null = none). */
+    /** The PHYSICAL half the partner said they use (null = none). */
     public Zone partnerZone(AutoSettings.PartnerSide side) {
-        if (side == AutoSettings.PartnerSide.AUDIENCE_HALF) return rect(AUDIENCE_HALF);
-        if (side == AutoSettings.PartnerSide.FAR_HALF) return rect(FAR_HALF);
-        return null;
+        if (side == AutoSettings.PartnerSide.NONE) return null;
+        boolean audience = side == AutoSettings.PartnerSide.AUDIENCE_HALF;
+        if (swapsEnds()) audience = !audience;
+        return rect(audience ? AUDIENCE_HALF : FAR_HALF);
     }
-
-    // ---- mirroring ----
 
     /** RED spot {x, y, headingDeg} -> Pedro pose for our alliance. */
     public Pose pose(double[] red) {
         double x = red[0], y = red[1], h = Math.toRadians(red[2]);
         if (alliance == Alliance.BLUE) {
-            if (MIRROR == Mirror.ACROSS_X_CENTER) { x = 144 - x; h = Math.PI - h; }
-            else { y = 144 - y; h = -h; }
+            if (MIRROR == Mirror.ROTATE_180) { x = 144 - x; y = 144 - y; h = h + Math.PI; }
+            else { x = 144 - x; h = Math.PI - h; }
         }
         return new Pose(x, y, h);
     }
@@ -127,4 +122,6 @@ public class FieldMap {
         return new PolygonZone(new Point(minX, minY), new Point(maxX, minY),
                 new Point(maxX, maxY), new Point(minX, maxY));
     }
+
+    private static Cell other(Cell c) { return c == Cell.FAR ? Cell.AUDIENCE : Cell.FAR; }
 }
