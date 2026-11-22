@@ -1,20 +1,30 @@
-package org.firstinspires.ftc.teamcode.pedro.auto;
+package org.firstinspires.ftc.teamcode.pedro.subsystems;
 
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
+
+import com.qualcomm.robotcore.hardware.DistanceSensor;
+import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
 
 /**
- * Counts balls with NO extra sensor, using motors we already have.
+ * How the robot knows if it SHOT a ball or GRABBED a ball.
  *
- *  SHOT:    every ball that goes through the launcher pulls its speed down for a moment.
- *           Launcher drops more than SHOT_DIP_RPM below target -> 1 shot. It must recover to
- *           within REARM_RPM of target before the next dip counts.
- *  GRABBED: the intake works harder for a moment when it grabs a ball. Intake current jumps
- *           more than GRAB_AMPS_ABOVE_BASE over its normal running current -> 1 ball in.
+ *  SHOT:    every ball through the launcher pulls its speed down for a moment.
+ *           Launcher drops more than SHOT_DIP_RPM below target -> 1 shot.
  *
- * Both thresholds are GUESSES until tested: run AutoTest -> BALL_COUNTER and watch the
- * numbers while feeding real balls, then set them here.
+ *  GRABBED, best way: a distance sensor named "ballSensor" (REV 2m Distance or REV Color
+ *           Sensor V3) where balls pass inside the intake. Something closer than
+ *           BALL_SENSOR_IN = a ball. Each new ball = 1 grab. Very reliable.
+ *  GRABBED, no sensor: the intake motor "feels" the ball. Either signal counts (forgiving):
+ *           - current jumps GRAB_AMPS_ABOVE_BASE over normal, OR
+ *           - intake speed drops more than GRAB_RPM_DROP_FRACTION below normal.
+ *           Works, but less reliable (balls that slide in easily can be missed).
+ *
+ * Thresholds are GUESSES until tested: run AutoTest -> "6 BALL COUNTING".
  */
 public class BallCounter {
     public static int CAPACITY = 3;
@@ -27,6 +37,31 @@ public class BallCounter {
     public static double GRAB_IGNORE_AFTER_START_SEC = 0.4;
     /** Min time between two counted grabs (one ball = one bump). */
     public static double GRAB_MIN_GAP_SEC = 0.25;
+    /** No sensor: intake slowing this much (fraction of normal speed) also means a ball. */
+    public static double GRAB_RPM_DROP_FRACTION = 0.2;
+    /** With "ballSensor": closer than this = a ball is in front of the sensor. */
+    public static double BALL_SENSOR_IN = 2.5;
+
+    private final DistanceSensor ballSensor;
+    private boolean sensorSawBall = false;
+    private double rpmBase = Double.NaN;
+
+    /** No sensor: counts from the motors only. */
+    public BallCounter() { ballSensor = null; }
+
+    /** Uses the "ballSensor" distance sensor if it's in the config, motors otherwise. */
+    public BallCounter(HardwareMap hardwareMap) {
+        DistanceSensor d;
+        try { d = hardwareMap.get(DistanceSensor.class, "ballSensor"); } catch (Exception e) { d = null; }
+        ballSensor = d;
+    }
+
+    public boolean hasSensor() { return ballSensor != null; }
+
+    /** True if the sensor sees a ball right now (false without a sensor). */
+    public boolean sensorSeesBall() { return sensorSawBall; }
+
+    public String grabMethod() { return hasSensor() ? "ball sensor" : "intake motor (current or slow-down)"; }
 
     private int balls = PRELOADS;
     private int shotsTotal = 0, grabsTotal = 0;
@@ -61,12 +96,26 @@ public class BallCounter {
 
         // ---- grabs ----
         boolean intaking = shooter.isIntaking() && !shooter.isFeeding();
-        if (intaking && !wasIntaking) { sinceIntakeOn.reset(); ampsBase = Double.NaN; }
+        if (ballSensor != null) {
+            boolean see = ballSensor.getDistance(DistanceUnit.INCH) < BALL_SENSOR_IN;
+            if (see && !sensorSawBall && intaking) {   // a NEW ball arrived
+                grabsTotal++;
+                balls = Math.min(CAPACITY, balls + 1);
+                sinceGrab.reset();
+            }
+            sensorSawBall = see;
+            return;
+        }
+        if (intaking && !wasIntaking) { sinceIntakeOn.reset(); ampsBase = Double.NaN; rpmBase = Double.NaN; }
         wasIntaking = intaking;
         if (intaking && sinceIntakeOn.seconds() > GRAB_IGNORE_AFTER_START_SEC) {
             double amps = shooter.getIntakeAmps();
+            double rpm = shooter.getIntakeRpm();
             if (Double.isNaN(ampsBase)) ampsBase = amps;
-            if (amps > ampsBase + GRAB_AMPS_ABOVE_BASE) {
+            if (Double.isNaN(rpmBase)) rpmBase = rpm;
+            boolean currentBump = amps > ampsBase + GRAB_AMPS_ABOVE_BASE;
+            boolean slowDown = rpmBase > 50 && rpm < rpmBase * (1 - GRAB_RPM_DROP_FRACTION);
+            if (currentBump || slowDown) {
                 if (sinceGrab.seconds() > GRAB_MIN_GAP_SEC) {
                     grabsTotal++;
                     balls = Math.min(CAPACITY, balls + 1);
@@ -74,6 +123,7 @@ public class BallCounter {
                 sinceGrab.reset();   // stay "in the bump" until the current settles
             } else {
                 ampsBase = 0.98 * ampsBase + 0.02 * amps;   // slowly follow normal running current
+                rpmBase = 0.98 * rpmBase + 0.02 * rpm;
             }
         }
     }

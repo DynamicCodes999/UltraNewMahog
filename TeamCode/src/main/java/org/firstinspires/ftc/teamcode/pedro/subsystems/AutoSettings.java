@@ -1,11 +1,13 @@
-package org.firstinspires.ftc.teamcode.pedro.auto;
+package org.firstinspires.ftc.teamcode.pedro.subsystems;
+
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
 import com.skeletonarmy.marrow.prompts.MultiOptionPrompt;
 import com.skeletonarmy.marrow.prompts.OptionPrompt;
 import com.skeletonarmy.marrow.prompts.Prompter;
 import com.skeletonarmy.marrow.prompts.ValuePrompt;
 
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,20 +20,20 @@ public class AutoSettings {
 
     public enum StartSpot {
         AUDIENCE_WALL("Audience wall"), FAR_WALL("Far wall");
-        final String label; StartSpot(String l) { label = l; }
+        public final String label; StartSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum PreloadShot {
         FROM_START("Shoot right from the start spot"), DRIVE_CLOSER("Drive to the shooting spot first");
-        final String label; PreloadShot(String l) { label = l; }
+        public final String label; PreloadShot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     /** Our alliance's two flowers (BIOBUZZ field). */
     public enum Flower {
         ALLIANCE_WALL("Alliance-wall flower"), SCORING_SIDE("Scoring-side flower");
-        final String label; Flower(String l) { label = l; }
+        public final String label; Flower(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
@@ -42,7 +44,7 @@ public class AutoSettings {
         THREE("3 trips", 3),
         FOUR("4 trips", 4),
         MAX("As many as time allows", 99);
-        final String label; final int count;
+        public final String label; public final int count;
         Trips(String l, int c) { label = l; count = c; }
         @Override public String toString() { return label; }
     }
@@ -52,7 +54,7 @@ public class AutoSettings {
         SEARCH_BALLS("Look for loose balls with the camera (needs camera tilt)"),
         GO_SHOOT("Go shoot what we have"),
         PARK("Go park");
-        final String label; IfFlowerEmpty(String l) { label = l; }
+        public final String label; IfFlowerEmpty(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
@@ -60,14 +62,14 @@ public class AutoSettings {
         BACKUP_SPOT("Move to the backup shooting spot"),
         SHOOT_ANYWAY("Aim by odometry and shoot anyway"),
         SKIP("Skip shooting, keep the balls");
-        final String label; IfShotBlocked(String l) { label = l; }
+        public final String label; IfShotBlocked(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum IfHiveTips {
         GO_TO_UP_SIDE("Drive to the up cell's shooting spot"),
         SHOOT_FROM_HERE("Stay and shoot if the turret can see the up cell");
-        final String label; IfHiveTips(String l) { label = l; }
+        public final String label; IfHiveTips(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
@@ -75,20 +77,20 @@ public class AutoSettings {
         NONE("Nowhere / we can go anywhere"),
         AUDIENCE_HALF("Audience half of our side"),
         FAR_HALF("Far half of our side");
-        final String label; PartnerSide(String l) { label = l; }
+        public final String label; PartnerSide(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum ParkSpot {
         NEAREST("Whichever park spot is closer at the time"), A("Park spot A"), B("Park spot B");
-        final String label; ParkSpot(String l) { label = l; }
+        public final String label; ParkSpot(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     public enum Speed {
         SAFE("SAFE (60% speed, use until Pedro is tuned well)", 0.6),
         FAST("FAST (full speed)", 1.0);
-        final String label; final double maxPower;
+        public final String label; public final double maxPower;
         Speed(String l, double p) { label = l; maxPower = p; }
         @Override public String toString() { return label; }
     }
@@ -99,7 +101,7 @@ public class AutoSettings {
         AFTER_PRELOADS("Right after the preload volley", 1),
         AFTER_TRIP_2("Right after the trip-2 volley", 3),
         NEVER("Never (only a real tip seen by the camera)", 0);
-        final String label; final int afterVolley;
+        public final String label; public final int afterVolley;
         PretendTip(String l, int v) { label = l; afterVolley = v; }
         @Override public String toString() { return label; }
     }

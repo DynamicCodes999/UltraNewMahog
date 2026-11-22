@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.mechanisms;
 
+import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
+
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;

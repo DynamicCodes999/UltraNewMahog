@@ -1,12 +1,14 @@
-package org.firstinspires.ftc.teamcode.pedro.auto;
+package org.firstinspires.ftc.teamcode.pedro.subsystems;
+
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
 import com.pedropathing.math.Pose;
 import com.skeletonarmy.marrow.zones.Point;
 import com.skeletonarmy.marrow.zones.PolygonZone;
 import com.skeletonarmy.marrow.zones.Zone;
 
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell;
 
 /**
  * Every spot the auto can drive to, in Pedro Pathing field coordinates

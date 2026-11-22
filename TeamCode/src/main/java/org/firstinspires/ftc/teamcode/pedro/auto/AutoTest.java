@@ -1,5 +1,8 @@
 package org.firstinspires.ftc.teamcode.pedro.auto;
 
+import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
+
 import static com.pedropathing.api.Paths.line;
 
 import com.pedropathing.follower.Follower;
@@ -20,38 +23,48 @@ import com.skeletonarmy.marrow.zones.Zone;
 
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
 
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Tests the pieces of SmartAuto one at a time. Pick a test in INIT (dpad + A).
+ * AutoTest: test the auto ONE PIECE AT A TIME. Pick a test in INIT (dpad up/down, A).
+ * Listed in the order to run them. Only "6 BALL COUNTING" turns on intake/feeder/launcher;
+ * every other test only drives (or doesn't move at all).
  *
- *  PATH_RUN      DRIVE ONLY, everything else off. Drives the whole scrimmage route on the real
- *                field: preloads -> flower -> shoot -> other flower -> shoot -> park, with
- *                pretend pauses for intake / shooting. Rolls through approach points.
- *                (needs Pedro tuned; place the robot on the chosen start spot)
- *  BALL_FINDER   Camera only, no motors. Shows the balls the Limelight color pipeline finds
- *                and where it thinks they are. Dpad UP = look at floor, DOWN = look at hive.
- *  LINE          Pedro drives forward X inches and back, over and over. Shows the end error.
- *                (needs Pedro tuned)
- *  WEAVER        Same, but with a pretend obstacle in the middle: Marrow Weaver must go around it.
- *                (needs Pedro tuned)
- *  STUCK         Drives forward slowly. Block it with your foot/a box: it should say STUCK,
- *                back off, and plan around the spot. (needs Pedro tuned)
- *  BALL_COUNTER  No driving. RB intake, LT launcher, hold RT to feed. Watch shots / grabs count
- *                and the numbers used to set BallCounter's thresholds.
- *  ZONES_TIME    No driving: PUSH the robot by hand. Works with only the Pinpoint set up.
- *                Shows the pose, which zones the robot is in, and a 30 s countdown that tells
- *                you when SmartAuto would leave for park from where the robot is.
- *
- * Plan spots at visualizer.pedropathing.com, type them into FieldMap, then check them here.
+ *  1 FIELD POSITION    No motors. PUSH the robot by hand. Checks the Pinpoint position, which
+ *                      field zone it's in, distance to flowers/park, and when the auto would leave
+ *                      to park. Needs only the Pinpoint (no Pedro tuning).
+ *  2 DRIVE STRAIGHT    Drives forward X in and back, over and over, shows the stopping error.
+ *                      Checks that Pedro is tuned.
+ *  3 FULL ROUTE        Drives the whole scrimmage route on the real field: preloads -> flower ->
+ *                      shoot spot -> other flower -> shoot spot -> park. Pretend shoot/grab = it
+ *                      just stops. Checks the FieldMap spots (does it reach the flowers?).
+ *  4 AVOID OBSTACLE    Drive straight with a pretend obstacle in the middle; it must go around.
+ *                      Checks the path planner (Marrow Weaver).
+ *  5 BLOCKED RECOVERY  Drives forward slowly; block it with your foot or a box. It should say
+ *                      STUCK, back off and re-plan. Checks stuck detection.
+ *  6 BALL COUNTING     MECHANISMS ON, no driving. RB intake, LT launcher, hold RT feed. Checks the
+ *                      robot can tell when it shot a ball / grabbed a ball.
+ *  7 CAMERA BALLS      Camera only. Finds pollen on the floor (needs color pipeline 1 + a camera
+ *                      that can see the floor).
  */
 @Autonomous(name = "AutoTest", group = "auto")
 public class AutoTest extends LinearOpMode {
 
-    enum Test { PATH_RUN, LINE, WEAVER, STUCK, BALL_COUNTER, ZONES_TIME, BALL_FINDER }
+    enum Test {
+        FIELD_POSITION("1 FIELD POSITION - push by hand, checks position + zones"),
+        DRIVE_STRAIGHT("2 DRIVE STRAIGHT - forward/back, checks Pedro tuning"),
+        FULL_ROUTE("3 FULL ROUTE - drives the scrimmage route, checks field spots"),
+        AVOID_OBSTACLE("4 AVOID OBSTACLE - must drive around a pretend obstacle"),
+        BLOCKED_RECOVERY("5 BLOCKED RECOVERY - block it, it should back off + re-plan"),
+        BALL_COUNTING("6 BALL COUNTING - MECHANISMS ON, counts shots + grabs"),
+        CAMERA_BALLS("7 CAMERA BALLS - camera finds pollen on the floor");
+        final String label;
+        Test(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
 
     @Override
     public void runOpMode() {
@@ -59,43 +72,43 @@ public class AutoTest extends LinearOpMode {
         for (LynxModule hub : hubs) hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
 
         Prompter prompter = new Prompter(this);
-        prompter.prompt("test", new OptionPrompt<>("TEST", Test.class))
-                .prompt("distance", new ValuePrompt<>("DISTANCE (in)", Integer.class, 12, 72, 24, 6))
+        prompter.prompt("test", new OptionPrompt<>("WHICH TEST? (numbers = order to run them)", Test.class))
+                .prompt("distance", new ValuePrompt<>("HOW FAR TO DRIVE (in) - clear this much space in front", Integer.class, 12, 72, 24, 6))
                 .showIf(() -> {
-                    Test t = prompter.getOrDefault("test", Test.LINE);
-                    return t == Test.LINE || t == Test.WEAVER || t == Test.STUCK;
+                    Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
+                    return t == Test.DRIVE_STRAIGHT || t == Test.AVOID_OBSTACLE || t == Test.BLOCKED_RECOVERY;
                 })
                 .prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
                 .showIf(() -> {
-                    Test t = prompter.getOrDefault("test", Test.LINE);
-                    return t == Test.ZONES_TIME || t == Test.PATH_RUN;
+                    Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
+                    return t == Test.FIELD_POSITION || t == Test.FULL_ROUTE;
                 })
-                .prompt("start", new OptionPrompt<>("START SPOT", AutoSettings.StartSpot.class))
-                .showIf(() -> prompter.getOrDefault("test", Test.LINE) == Test.PATH_RUN)
+                .prompt("start", new OptionPrompt<>("START SPOT - place the robot here", AutoSettings.StartSpot.class))
+                .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
                 .showSummary();
 
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
-        Test test = prompter.getOrDefault("test", Test.LINE);
+        Test test = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
         int distance = prompter.getOrDefault("distance", 24);
         Alliance alliance = prompter.getOrDefault("alliance", Alliance.RED);
         AutoSettings.StartSpot start = prompter.getOrDefault("start", AutoSettings.StartSpot.AUDIENCE_WALL);
 
         switch (test) {
-            case PATH_RUN:
+            case FULL_ROUTE:
                 runPathRun(alliance, start, hubs);
                 break;
-            case BALL_FINDER:
+            case CAMERA_BALLS:
                 runBallFinder(hubs);
                 break;
-            case LINE:
-            case WEAVER:
-            case STUCK:
+            case DRIVE_STRAIGHT:
+            case AVOID_OBSTACLE:
+            case BLOCKED_RECOVERY:
                 runDriveTest(test, distance, hubs);
                 break;
-            case BALL_COUNTER:
+            case BALL_COUNTING:
                 runBallCounter(hubs);
                 break;
-            case ZONES_TIME:
+            case FIELD_POSITION:
                 runZones(alliance, hubs);
                 break;
         }
@@ -103,8 +116,8 @@ public class AutoTest extends LinearOpMode {
 
     // ---------------- PATH RUN (drive only) ----------------
     private static class Leg {
-        final String name; final Pose pose; final double power; final boolean rollThrough; final double pauseSec;
-        Leg(String n, Pose p, double pw, boolean r, double pause) { name = n; pose = p; power = pw; rollThrough = r; pauseSec = pause; }
+        final String name; final Pose pose; final double power; final boolean rollThrough; final boolean stopHere;
+        Leg(String n, Pose p, double pw, boolean r, double stop) { name = n; pose = p; power = pw; rollThrough = r; stopHere = stop > 0; }
     }
 
     private void runPathRun(Alliance alliance, AutoSettings.StartSpot startSpot, List<LynxModule> hubs) {
@@ -165,7 +178,9 @@ public class AutoTest extends LinearOpMode {
                 legTimer.reset();
                 if (!leg.rollThrough) drive.holdHere();
             }
-            if (pausing && legTimer.seconds() >= leg.pauseSec) {
+            // Pretend shoot/grab = "come to a full stop" (an event, not a timer)
+            boolean done = !leg.stopHere || follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED;
+            if (pausing && done) {
                 i++;
                 pausing = false;
                 if (i < legs.length) {
@@ -190,8 +205,8 @@ public class AutoTest extends LinearOpMode {
     }
 
     private static Pose nearestShootSpot(FieldMap map, Pose from) {
-        Pose a = map.shootSpot(org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell.AUDIENCE, false);
-        Pose f = map.shootSpot(org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell.FAR, false);
+        Pose a = map.shootSpot(org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell.AUDIENCE, false);
+        Pose f = map.shootSpot(org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell.FAR, false);
         return from.distance(a) <= from.distance(f) ? a : f;
     }
 
@@ -229,7 +244,7 @@ public class AutoTest extends LinearOpMode {
         if (follower == null) {
             while (opModeInInit()) {
                 telemetry.addLine("PEDRO NOT TUNED: Constants.create() returned null.");
-                telemetry.addLine("Run the Pinpoint + Foresight tuners first, or pick BALL_COUNTER / ZONES_TIME.");
+                telemetry.addLine("Run the Pinpoint + Foresight tuners first, or pick FIELD POSITION, BALL COUNTING or CAMERA BALLS.");
                 telemetry.update();
             }
             return;
@@ -238,14 +253,14 @@ public class AutoTest extends LinearOpMode {
         Pose a = new Pose(72, 72, 0);                  // pretend we're in the middle of the field
         Pose b = new Pose(72 + distance, 72, 0);
         follower.setPose(a);
-        if (test == Test.WEAVER) drive.addObstacle(new CircleZone(new Point(72 + distance / 2.0, 72), 5));
-        drive.setMaxPower(test == Test.STUCK ? 0.4 : 0.7);
+        if (test == Test.AVOID_OBSTACLE) drive.addObstacle(new CircleZone(new Point(72 + distance / 2.0, 72), 5));
+        drive.setMaxPower(test == Test.BLOCKED_RECOVERY ? 0.4 : 0.7);
 
         while (opModeInInit()) {
             telemetry.addData("Test", test);
-            telemetry.addLine(test == Test.WEAVER
+            telemetry.addLine(test == Test.AVOID_OBSTACLE
                     ? "Drives " + distance + " in forward and back, going AROUND a pretend 10 in circle in the middle."
-                    : test == Test.STUCK
+                    : test == Test.BLOCKED_RECOVERY
                     ? "Drives forward slowly. Block it: watch for STUCK -> back off -> re-plan."
                     : "Drives " + distance + " in forward, then back. Repeats. Check the end error.");
             telemetry.addLine("Clear space " + (distance + 12) + " in in front of the robot.");
@@ -262,7 +277,7 @@ public class AutoTest extends LinearOpMode {
             follower.update();
             drive.update();
 
-            if (test == Test.STUCK && drive.isStuck()) {
+            if (test == Test.BLOCKED_RECOVERY && drive.isStuck()) {
                 stucks++;
                 drive.markBlockedAhead();
                 drive.backOff(AutoDrive.STUCK_OBSTACLE_RADIUS_IN / 2);
@@ -293,7 +308,7 @@ public class AutoTest extends LinearOpMode {
     // ---------------- BALL COUNTER ----------------
     private void runBallCounter(List<LynxModule> hubs) {
         Shooter shooter = new Shooter(hardwareMap);
-        BallCounter counter = new BallCounter();
+        BallCounter counter = new BallCounter(hardwareMap);
         while (opModeInInit()) {
             telemetry.addLine("RB intake on/off, LT launcher on/off, hold RT = feed (shoot).");
             telemetry.addLine("Dpad UP = reset count to 3.  Watch 'shots' go up once per ball.");
@@ -313,6 +328,8 @@ public class AutoTest extends LinearOpMode {
             double rpm = shooter.getLauncherRpm();
             if (!shooter.isFeeding()) minRpm = rpm; else minRpm = Math.min(minRpm, rpm);
             telemetry.addData("Count", counter.describe());
+            telemetry.addData("Grab detection", counter.grabMethod()
+                    + (counter.hasSensor() ? (counter.sensorSeesBall() ? "  (BALL NOW)" : "  (clear)") : ""));
             telemetry.addData("Launcher", "%.0f / %.0f RPM   lowest while feeding %.0f (dip %.0f)",
                     rpm, shooter.getTargetRpm(), minRpm, shooter.getTargetRpm() - minRpm);
             telemetry.addData("Shot = dip bigger than", "%.0f RPM (BallCounter.SHOT_DIP_RPM)", BallCounter.SHOT_DIP_RPM);

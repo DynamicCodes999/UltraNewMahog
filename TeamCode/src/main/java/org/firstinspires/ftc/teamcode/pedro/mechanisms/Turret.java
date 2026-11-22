@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.mechanisms;
 
+import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
+
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -7,7 +9,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
 
 /**
  * Turret on an Axon servo in continuous mode, aimed by the Limelight that rides ON the turret.

@@ -1,4 +1,6 @@
-package org.firstinspires.ftc.teamcode.pedro.auto;
+package org.firstinspires.ftc.teamcode.pedro.subsystems;
+
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
 import com.pedropathing.math.Pose;
 

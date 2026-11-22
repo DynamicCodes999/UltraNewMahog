@@ -1,5 +1,8 @@
 package org.firstinspires.ftc.teamcode.pedro.auto;
 
+import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
+
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.lynx.LynxModule;
@@ -13,18 +16,18 @@ import com.skeletonarmy.marrow.zones.Zone;
 
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
-import org.firstinspires.ftc.teamcode.pedro.auto.AutoSettings.Flower;
-import org.firstinspires.ftc.teamcode.pedro.auto.AutoSettings.IfFlowerEmpty;
-import org.firstinspires.ftc.teamcode.pedro.auto.AutoSettings.IfHiveTips;
-import org.firstinspires.ftc.teamcode.pedro.auto.AutoSettings.IfShotBlocked;
-import org.firstinspires.ftc.teamcode.pedro.auto.AutoSettings.PreloadShot;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.Flower;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.IfFlowerEmpty;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.IfHiveTips;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.IfShotBlocked;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.PreloadShot;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.RobotMotion;
-import org.firstinspires.ftc.teamcode.pedro.mechanisms.ShotSolver;
-import org.firstinspires.ftc.teamcode.pedro.mechanisms.ShotTable;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.ShotSolver;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.ShotTable;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Turret;
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker;
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Cell;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -75,10 +78,18 @@ public class SmartAuto extends LinearOpMode {
     public static int MAX_INTAKE_RETRIES = 2;
     /** Back out this far before re-trying a grab. */
     public static double RETRY_BACK_IN = 6;
-    /** Each retry shifts sideways this much (alternating left/right) to realign... */
-    public static double RETRY_SIDE_IN = 3;
-    /** ...and pushes this much deeper into the flower than the last try. */
-    public static double RETRY_EXTRA_REACH_IN = 1.5;
+    /**
+     * How each retry realigns, gently: {sideways inches (+ = left), turn degrees (+ = left),
+     * extra reach inches}. Retry 1 comes in a little left and angled, retry 2 a little right
+     * and angled the other way, so the intake sweeps a wider area. No extra depth by default
+     * (pushing deeper can jam the intake on the flower); raise the 3rd number to try it.
+     */
+    public static double[][] RETRY_PATTERN = {
+            {2, 10, 0},
+            {-2, -10, 0},
+    };
+    /** Retries creep in a bit slower than the first try (fraction of INTAKE_POWER). */
+    public static double RETRY_CREEP_SCALE = 0.8;
     /** Missed a loose ball: re-detect and chase again this many times. */
     public static int MAX_CHASE_RETRIES = 2;
     /** Jam while shooting: eject and re-try feeding this many times. */
@@ -128,7 +139,7 @@ public class SmartAuto extends LinearOpMode {
     private Turret turret;
     private Shooter shooter;
     private ShotSolver solver;
-    private final BallCounter balls = new BallCounter();
+    private BallCounter balls = new BallCounter();
     private BallFinder ballFinder;
     private final Map<Flower, Integer> pretendFlowerBalls = new EnumMap<>(Flower.class);
     private boolean pretendTipped = false;
@@ -191,6 +202,7 @@ public class SmartAuto extends LinearOpMode {
         turret = new Turret(hardwareMap, "axon");
         shooter = new Shooter(hardwareMap);
         shooter.setOutputsEnabled(!pretend());
+        balls = new BallCounter(hardwareMap);   // uses "ballSensor" if it's configured
         ballFinder = new BallFinder(hardwareMap, tracker.getLimelight());
         ShotTable table = new ShotTable();
         solver = new ShotSolver(table);
@@ -369,11 +381,17 @@ public class SmartAuto extends LinearOpMode {
                 break;
 
             case RETRY_INTAKE:
-                // backed out: now realign (shift sideways, reach deeper) and creep in again
+                // backed out: now realign (shift + angle) and creep in again
                 shooter.setIntaking(true);
+                // A ball can come in while backing out: that counts as success
+                if (balls.balls() > attemptStartBalls) {
+                    shotIsFromTrip = true;
+                    goShoot("got a ball while backing out (" + balls.balls() + "): going to shoot");
+                    break;
+                }
                 if (drive.isStuck()) { handleStuck(); break; }
                 if (drive.arrived()) {
-                    drive.goTo(retryPose(currentFlower, intakeTry), INTAKE_POWER);
+                    drive.goTo(retryPose(currentFlower, intakeTry), INTAKE_POWER * RETRY_CREEP_SCALE);
                     creepDone = false;
                     lastGrabs = balls.grabsTotal();
                     attemptStartBalls = balls.balls();
@@ -647,14 +665,14 @@ public class SmartAuto extends LinearOpMode {
         return new Pose(p.x() - RETRY_BACK_IN * Math.cos(p.heading()), p.y() - RETRY_BACK_IN * Math.sin(p.heading()), p.heading());
     }
 
-    /** Try k: shifted sideways (right, then left, ...) and k * RETRY_EXTRA_REACH_IN deeper. */
+    /** Retry k (1-based): the flower spot shifted / angled by RETRY_PATTERN[k-1]. */
     private Pose retryPose(Flower f, int k) {
         Pose p = map.flower(f);
+        double[] r = RETRY_PATTERN[Math.min(k, RETRY_PATTERN.length) - 1];
         double h = p.heading();
-        double side = (k % 2 == 1 ? 1 : -1) * RETRY_SIDE_IN;
-        double reach = k * RETRY_EXTRA_REACH_IN;
+        double side = r[0], reach = r[2];
         return new Pose(p.x() + reach * Math.cos(h) - side * Math.sin(h),
-                p.y() + reach * Math.sin(h) + side * Math.cos(h), h);
+                p.y() + reach * Math.sin(h) + side * Math.cos(h), h + Math.toRadians(r[1]));
     }
 
     // ================= DECISIONS =================
@@ -821,7 +839,7 @@ public class SmartAuto extends LinearOpMode {
         telemetry.addData("TIME LEFT", pedro
                 ? String.format(Locale.US, "%.1f s   (park needs %.1f s)", timeLeft(), parkCost())
                 : String.format(Locale.US, "%.1f s", timeLeft()));
-        telemetry.addData("BALLS", balls.describe());
+        telemetry.addData("BALLS", balls.describe() + (pretend() ? "  (pretend)" : "  via " + balls.grabMethod()));
         if (intakeTry > 0 || chaseTries > 0 || jamRetries > 0) {
             telemetry.addData("RETRIES", "grab %d/%d  chase %d/%d  jam %d/%d", intakeTry, MAX_INTAKE_RETRIES,
                     chaseTries, MAX_CHASE_RETRIES, jamRetries, MAX_JAM_RETRIES);

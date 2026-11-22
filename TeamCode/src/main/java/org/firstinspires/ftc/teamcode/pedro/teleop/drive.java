@@ -1,5 +1,8 @@
 package org.firstinspires.ftc.teamcode.pedro.teleop;
 
+import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
+
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
@@ -14,8 +17,8 @@ import com.arcrobotics.ftclib.gamepad.GamepadEx;
 import com.arcrobotics.ftclib.gamepad.GamepadKeys;
 
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Limelight;
-import org.firstinspires.ftc.teamcode.pedro.vision.GoalTargeter;
-import org.firstinspires.ftc.teamcode.pedro.vision.VisionData;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.GoalTargeter;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.VisionData;
 
 @TeleOp(name = "drive")
 public class drive extends LinearOpMode {

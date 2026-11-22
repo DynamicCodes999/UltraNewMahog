@@ -1,5 +1,8 @@
 package org.firstinspires.ftc.teamcode.pedro.teleop;
 
+import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
+
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -7,11 +10,11 @@ import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.RobotMotion;
-import org.firstinspires.ftc.teamcode.pedro.mechanisms.ShotTable;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.ShotTable;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Turret;
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker;
-import org.firstinspires.ftc.teamcode.pedro.vision.HiveTracker.Alliance;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
 
 /**
  * Test: drive around, the turret locks onto our alliance's HIVE, and shoot.
