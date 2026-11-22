@@ -129,7 +129,7 @@ public class AutoSettings {
     public Speed speed = Speed.SAFE;
     public PretendTip pretendTip = PretendTip.REALISTIC;
     /** Go to the garden on the first trip (it's right by the audience-wall start), then fastest. */
-    public boolean gardenFirst = true;
+    public boolean gardenFirst = false;   // our 3 in intake can only reach ~1-2 garden balls
 
     /** Queue every question. Call prompter.run() every INIT loop until it's done. */
     public static void addPrompts(Prompter p) { addPrompts(p, false); }
@@ -141,7 +141,7 @@ public class AutoSettings {
              .prompt("start", new OptionPrompt<>("START SPOT - where is the robot placed?", StartSpot.class))
              .prompt("delay", new ValuePrompt<>("START DELAY (s)", Integer.class, 0, 10, 0, 1))
              .prompt("trips", new OptionPrompt<>("TRIPS - pickup -> grab -> shoot = 1 trip", Trips.class))
-             .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (yes = garden on trip 1, then the fastest flower)", true))
+             .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (our intake reaches only ~1-2 garden balls) (yes = garden on trip 1, then the fastest flower)", false))
              .prompt("pretendTip", new OptionPrompt<>("PRETEND HIVE TIP - when should it happen?", PretendTip.class))
              .prompt("speed", new OptionPrompt<>("SPEED", Speed.class))
              .showSummary();
@@ -155,7 +155,7 @@ public class AutoSettings {
          .prompt("flowers", new MultiOptionPrompt<>("PICKUP SPOTS WE MAY USE (skip the partner's)",
                  true, false, 3, Flower.GARDEN, Flower.ALLIANCE_WALL, Flower.SCORING_SIDE))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
-         .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (yes = garden on trip 1, then the fastest)", true))
+         .prompt("gardenFirst", new BooleanPrompt("GARDEN FIRST? (our intake reaches only ~1-2 garden balls) (yes = garden on trip 1, then the fastest)", false))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
          .prompt("flowerEmpty", new OptionPrompt<>("IF A FLOWER IS EMPTY", IfFlowerEmpty.class))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)

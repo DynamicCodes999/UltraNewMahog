@@ -55,18 +55,20 @@ public class FieldMap {
 
     /**
      * GARDEN (game manual 9.3 / 10.3.1): a 23 in x 2 in strip along the AUDIENCE wall, starting in
-     * our corner (red: x 0..23, y 0..2). 4 pollen sit in a line against the wall from the corner.
+     * our corner (red: x 0..23, y 0..2). 4 pollen (2.8 in balls) sit in a line against the wall,
+     * starting in the corner: centers about x 1.4, 4.2, 7.0, 9.8.
      *
-     * Our intake is narrow and in the front middle of an 18 in robot, so driving ALONG the wall
-     * can't reach balls touching it. Instead the robot FACES the wall (heading 270) with the
-     * intake just off the balls and STRAFES along the line from the open end toward the corner:
-     *   GARDEN_SWEEP_START -> GARDEN_SWEEP_END, {x, y, heading}.
-     * y = robot center to the wall = intake front distance + ~1 in.
-     * The robot can't get its center closer than half its width (9 in) to the side wall, so the
-     * CORNER ball may be out of reach with a narrow intake. CHECK with AutoTest "3 FULL ROUTE".
+     * OUR INTAKE (from the Onshape model, front view): the opening is about INTAKE_OPENING_IN =
+     * 3.0 in, only ~0.2 in wider than a pollen, in the middle of a ~16.5 in wide robot. So:
+     *   - the intake must line up with each ball almost exactly, and
+     *   - the robot's center can't get closer than ~8.3 in to the side wall, so only the OUTER
+     *     ball (x ~9.8) is easy to reach; the corner balls are probably out of reach.
+     * The sweep faces the wall (heading 270), lines up on the outer ball and pushes toward the
+     * corner. Expect 1-2 balls, not 4, unless the intake gets a wider funnel.
      */
-    public static double[] GARDEN_SWEEP_START = {27, 10, 270};
-    public static double[] GARDEN_SWEEP_END = {9.5, 10, 270};
+    public static double INTAKE_OPENING_IN = 3.0;
+    public static double[] GARDEN_SWEEP_START = {14, 9.5, 270};
+    public static double[] GARDEN_SWEEP_END = {9.0, 9.5, 270};
 
     // ---------- RED: our choices, PLACEHOLDERS ----------
     public static double[] START_AUDIENCE_WALL = {56, 9, 90};
