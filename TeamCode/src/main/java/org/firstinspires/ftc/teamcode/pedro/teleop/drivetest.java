@@ -2,12 +2,14 @@ package org.firstinspires.ftc.teamcode.pedro.teleop;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
 
 /**
  * Drive-only version of drive.java: just the four mecanum wheels.
@@ -26,6 +28,19 @@ public class drivetest extends LinearOpMode {
     private boolean lastDpadLeft = false;
     private boolean lastDpadRight = false;
     private final ElapsedTime turretTimer = new ElapsedTime();
+
+    // Turret lock: keep the turret still while driving (only the dpad moves it).
+    // With the Axon encoder ("turretEncoder" analog input) it actively holds its angle.
+    // Without it, it sends "stop" + TURRET_STOP_TRIM (tune trim if the turret creeps).
+    private AnalogInput turretEncoder;                   // null if not plugged in/configured
+    private static final double TURRET_STOP_TRIM = 0.0;  // tiny +/- power to cancel creep (no encoder)
+    private static final double TURRET_HOLD_KP = 0.01;   // hold strength, power per degree
+    private static final double TURRET_HOLD_KS = 0.04;   // min power to move
+    private static final double TURRET_HOLD_DEADBAND = 1.0; // degrees
+    private static final double TURRET_HOLD_MAX = 0.4;
+    private static final double TURRET_HOLD_DIRECTION = 1.0; // flip to -1 if the hold pushes the wrong way
+    private double turretAngle = 0, turretLastRaw = Double.NaN, turretHoldAngle = 0;
+    private boolean turretHoldBroken = false;
 
     // Intake: goBILDA 1150 RPM motor ("intake"), reversed, speed-controlled (needs encoder cable)
     private DcMotorEx intakeMotor;
@@ -74,6 +89,11 @@ public class drivetest extends LinearOpMode {
         leftBack = hardwareMap.get(DcMotor.class, "leftBack");
         leftFront = hardwareMap.get(DcMotor.class, "leftFront");
         turretSpin = hardwareMap.get(CRServo.class, "axon");
+        try {
+            turretEncoder = hardwareMap.get(AnalogInput.class, "turretEncoder");
+        } catch (Exception e) {
+            turretEncoder = null;
+        }
         intakeMotor = hardwareMap.get(DcMotorEx.class, "intake");
         intakeMotor.setDirection(DcMotorSimple.Direction.REVERSE);
         intakeMotor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
@@ -110,10 +130,12 @@ public class drivetest extends LinearOpMode {
             double y = -Math.pow(gamepad1.left_stick_y, 3);  // forward / back
             double rz = Math.pow(gamepad1.right_stick_x, 3); // turn
 
+            // Strafe (x) is flipped on the two FRONT wheels: strafing was wrong on the robot
+            // while forward/back and turning were right.
             leftBack.setPower((y - x) + rz);
-            leftFront.setPower(y + x + rz);
+            leftFront.setPower((y - x) + rz);
             rightBack.setPower((y + x) - rz);
-            rightFront.setPower((y - x) - rz);
+            rightFront.setPower((y + x) - rz);
 
             // Turret: each tap of dpad left/right spins it a small step, then stops
             boolean dpadLeft = gamepad1.dpad_left || gamepad2.dpad_left;
@@ -131,7 +153,40 @@ public class drivetest extends LinearOpMode {
             if (turretTimer.seconds() > TURRET_NUDGE_SEC) {
                 turretDirection = 0; // step finished
             }
-            double turretPower = turretDirection * TURRET_POWER;
+
+            // Read encoder angle (servo degrees, unwrapped) if we have one
+            if (turretEncoder != null) {
+                double raw = turretEncoder.getVoltage() / turretEncoder.getMaxVoltage() * 360.0;
+                if (!Double.isNaN(turretLastRaw)) {
+                    double d = raw - turretLastRaw;
+                    if (d > 180) d -= 360;
+                    if (d < -180) d += 360;
+                    turretAngle += d;
+                }
+                turretLastRaw = raw;
+            }
+
+            double turretPower;
+            if (turretDirection != 0) {
+                turretPower = turretDirection * TURRET_POWER;   // dpad step
+                turretHoldAngle = turretAngle;                  // hold wherever the step ends
+                turretHoldBroken = false;
+            } else if (turretEncoder != null && !turretHoldBroken) {
+                // Locked: push back toward the hold angle if driving knocks it
+                double err = turretHoldAngle - turretAngle;
+                if (Math.abs(err) > 30) {
+                    turretHoldBroken = true;                    // wrong direction: stop, don't spin away
+                    turretPower = 0;
+                } else if (Math.abs(err) <= TURRET_HOLD_DEADBAND) {
+                    turretPower = 0;
+                } else {
+                    turretPower = TURRET_HOLD_DIRECTION * Range.clip(
+                            TURRET_HOLD_KP * err + TURRET_HOLD_KS * Math.signum(err),
+                            -TURRET_HOLD_MAX, TURRET_HOLD_MAX);
+                }
+            } else {
+                turretPower = TURRET_STOP_TRIM;                 // no encoder: just stop
+            }
             turretSpin.setPower(turretPower);
 
             // Intake: press right bumper to toggle
@@ -211,6 +266,9 @@ public class drivetest extends LinearOpMode {
             telemetry.addData("Launcher RPM", "%.0f / %.0f%s", launcherRpm, LAUNCHER_TARGET_RPM, boosting ? "  BOOST" : "");
             telemetry.addData("Feeder RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
             telemetry.addData("Turret power", turretPower);
+            telemetry.addData("Turret lock", turretEncoder == null ? "stop only (no encoder)"
+                    : turretHoldBroken ? "HOLD OFF: flip TURRET_HOLD_DIRECTION"
+                    : String.format("holding %.1f deg (now %.1f)", turretHoldAngle, turretAngle));
             telemetry.addData("Drive (y)", y);
             telemetry.addData("Strafe (x)", x);
             telemetry.addData("Turn (rz)", rz);
