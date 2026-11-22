@@ -20,8 +20,8 @@ public class drivetest extends LinearOpMode {
 
     // Turret: Axon servo in continuous mode ("turretspin" in the hub config)
     private CRServo turretSpin;
-    private static final double TURRET_POWER = 0.7;      // nudge speed (was 0.3)
-    private static final double TURRET_NUDGE_SEC = 0.3;  // how long each tap spins (was 0.1; bigger = bigger step)
+    private static final double TURRET_POWER = 0.3;      // nudge speed
+    private static final double TURRET_NUDGE_SEC = 0.1;  // how long each tap spins (bigger = bigger step)
     private double turretDirection = 0;                  // -1 left, +1 right, 0 stopped
     private boolean lastDpadLeft = false;
     private boolean lastDpadRight = false;
