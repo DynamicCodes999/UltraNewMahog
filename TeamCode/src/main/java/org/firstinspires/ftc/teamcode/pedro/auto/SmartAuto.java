@@ -183,6 +183,10 @@ public class SmartAuto extends LinearOpMode {
     /** Smart spot picker: grid spacing (in) and how much a less-than-ideal distance "costs" (s per in). */
     public static double SPOT_GRID_IN = 6;
     public static double RANGE_PENALTY_SEC_PER_IN = 0.01;
+    /** Shots from the side of the hive are riskier: each degree off straight-on costs this much. */
+    public static double ANGLE_PENALTY_SEC_PER_DEG = 0.01;
+    /** No shooting from within this distance of a flower / the garden (the robot would be against the wall). */
+    public static double NO_SHOOT_NEAR_PICKUP_IN = 18;
     /** Never pick a spot within this distance of one where the shot was blocked. */
     public static double BLOCKED_SPOT_RADIUS_IN = 14;
     private boolean useBackupSpot = false;
@@ -352,9 +356,10 @@ public class SmartAuto extends LinearOpMode {
             case DELAY:
                 if (stepTimer.seconds() >= settings.startDelaySec) {
                     shootCell = upCell();
-                    if (!pedro || (settings.preloadShot == PreloadShot.FROM_START && !smartMode()))
-                        enter(Step.SHOOT, "shoot preloads from the start spot");
-                    else if (smartMode()) goShoot("preloads: picking the best spot (shoots right here if it's good)");
+                    // The start spot is chosen to be a good shot: stay still and shoot the preloads.
+                    if (!pedro || settings.preloadShot == PreloadShot.FROM_START)
+                        enter(Step.SHOOT, "shoot preloads from the start spot (no driving)");
+                    else if (smartMode()) goShoot("preloads: picking the best spot");
                     else goShoot("drive closer, then shoot preloads");
                 }
                 break;
@@ -932,7 +937,7 @@ public class SmartAuto extends LinearOpMode {
         if (goodShotFrom(from.x(), from.y(), cell)) {
             best = from;
             bestCost = next == null ? 0 : drive.estimateSec(from, next) - AutoDrive.SETTLE_SEC;
-            bestCost += rangePenalty(from.x(), from.y(), c);
+            bestCost += shotPenalty(from.x(), from.y(), c);
         }
         for (double x = FieldMap.WALL_MARGIN_IN; x <= 144 - FieldMap.WALL_MARGIN_IN; x += SPOT_GRID_IN) {
             for (double y = FieldMap.WALL_MARGIN_IN; y <= 144 - FieldMap.WALL_MARGIN_IN; y += SPOT_GRID_IN) {
@@ -940,15 +945,21 @@ public class SmartAuto extends LinearOpMode {
                 double h = next != null ? Math.atan2(next.y() - y, next.x() - x) : Math.atan2(c[1] - y, c[0] - x);
                 Pose p = new Pose(x, y, h);
                 double cost = drive.estimateSec(from, p) + (next == null ? 0 : drive.estimateSec(p, next))
-                        + rangePenalty(x, y, c);
+                        + shotPenalty(x, y, c);
                 if (cost < bestCost) { bestCost = cost; best = p; }
             }
         }
         return best != null ? best : map.shootSpot(cell, false);
     }
 
-    private double rangePenalty(double x, double y, double[] cell) {
-        return Math.abs(Math.hypot(cell[0] - x, cell[1] - y) - FieldMap.SHOT_IDEAL_RANGE_IN) * RANGE_PENALTY_SEC_PER_IN;
+    /** Worse shots cost "pretend seconds": far from the ideal distance, or from the side of the hive. */
+    private double shotPenalty(double x, double y, double[] cell) {
+        double r = Math.hypot(cell[0] - x, cell[1] - y);
+        double[] n = map.faceNormal();
+        double cos = ((x - cell[0]) * n[0] + (y - cell[1]) * n[1]) / Math.max(1e-6, r);
+        double angleDeg = Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, cos))));
+        return Math.abs(r - FieldMap.SHOT_IDEAL_RANGE_IN) * RANGE_PENALTY_SEC_PER_IN
+                + angleDeg * ANGLE_PENALTY_SEC_PER_DEG;
     }
 
     /** Can the robot shoot at this cell from (x, y)? */
@@ -961,6 +972,11 @@ public class SmartAuto extends LinearOpMode {
         double[] n = map.faceNormal();
         if ((dx * n[0] + dy * n[1]) / r < Math.cos(Math.toRadians(FieldMap.MAX_TAG_ANGLE_DEG))) return false;
         Point pt = new Point(x, y);
+        // Never shoot while sitting at a pickup spot (against the wall, turret aiming backwards).
+        for (Flower f : Flower.values()) {
+            Pose fp = map.flower(f);
+            if (Math.hypot(fp.x() - x, fp.y() - y) < NO_SHOOT_NEAR_PICKUP_IN) return false;
+        }
         for (Point b : blockedShootSpots) if (b.distanceTo(pt) < BLOCKED_SPOT_RADIUS_IN) return false;
         if (drive != null) {
             Zone footprint = new CircleZone(pt, FieldMap.ROBOT_WIDTH_IN / 2);
