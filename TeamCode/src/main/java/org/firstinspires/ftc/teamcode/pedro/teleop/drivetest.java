@@ -102,8 +102,11 @@ public class drivetest extends LinearOpMode {
     // GATE_STEP. Telemetry shows both numbers: copy them into GATE_HOLD_POS / GATE_OPEN_POS.
     private Servo gate;                                        // null if not in the config
     private static final double GATE_HOLD_POS = 0.50;          // stick up: balls can't pass
-    private static final double GATE_OPEN_POS = 0.53;          // was 0.62: went way too far
-    private static final double GATE_STEP = 0.005;             // one dpad tap (~1 deg on a 270 deg servo)
+    private static final double GATE_OPEN_POS = 0.515;         // was 0.62, then 0.53: both went too far
+    private static final double GATE_STEP = 0.01;              // one dpad tap (~2-3 deg); hold dpad to keep going
+    private static final double GATE_REPEAT_SEC = 0.2;         // while dpad is held, one more step this often
+    private final ElapsedTime gateRepeatTimer = new ElapsedTime();
+    private int gateTaps = 0;                                  // shows in telemetry: proves the dpad is read
     private double gateHoldPos = GATE_HOLD_POS, gateOpenPos = GATE_OPEN_POS;   // live-tuned copies
     private boolean lastDpadUp = false, lastDpadDown = false;
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
@@ -258,11 +261,19 @@ public class drivetest extends LinearOpMode {
                 gamepad1.rumble(100);
             }
             // Gate tuning: dpad up/down nudges the position the gate is at right now
+            // (tap = one step, hold = keeps stepping; works on either gamepad)
+            boolean dpadUp = gamepad1.dpad_up || gamepad2.dpad_up;
+            boolean dpadDown = gamepad1.dpad_down || gamepad2.dpad_down;
             double nudge = 0;
-            if (gamepad1.dpad_up && !lastDpadUp) nudge = GATE_STEP;
-            if (gamepad1.dpad_down && !lastDpadDown) nudge = -GATE_STEP;
-            lastDpadUp = gamepad1.dpad_up;
-            lastDpadDown = gamepad1.dpad_down;
+            boolean newPress = (dpadUp && !lastDpadUp) || (dpadDown && !lastDpadDown);
+            if (newPress || ((dpadUp || dpadDown) && gateRepeatTimer.seconds() > GATE_REPEAT_SEC)) {
+                nudge = dpadUp ? GATE_STEP : -GATE_STEP;
+                gateRepeatTimer.reset();
+                gateTaps++;
+                gamepad1.rumble(50);
+            }
+            lastDpadUp = dpadUp;
+            lastDpadDown = dpadDown;
             if (gateOpen) gateOpenPos = Range.clip(gateOpenPos + nudge, 0, 1);
             else gateHoldPos = Range.clip(gateHoldPos + nudge, 0, 1);
             if (gate != null) gate.setPosition(gateOpen ? gateOpenPos : gateHoldPos);
@@ -333,8 +344,8 @@ public class drivetest extends LinearOpMode {
             telemetry.addData("Gate (Y)", gate == null ? "not configured"
                     : String.format("%s  (pos %.3f)", gateOpen ? "OPEN - balls go up" : "HOLDING",
                     gateOpen ? gateOpenPos : gateHoldPos));
-            telemetry.addData("Gate tune (dpad up/down)", "HOLD %.3f   OPEN %.3f  <- copy into the code",
-                    gateHoldPos, gateOpenPos);
+            telemetry.addData("Gate tune (dpad up/down)", "HOLD %.3f   OPEN %.3f  <- copy into the code  (steps: %d)",
+                    gateHoldPos, gateOpenPos, gateTaps);
             telemetry.addData("Launcher RPM", "%.0f / %.0f%s", launcherRpm, LAUNCHER_TARGET_RPM, boosting ? "  BOOST" : "");
             telemetry.addData("Feeder RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
             telemetry.addData("Turret power", turretPower);
