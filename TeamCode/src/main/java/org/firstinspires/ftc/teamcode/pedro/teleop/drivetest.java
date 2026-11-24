@@ -23,7 +23,7 @@ import com.qualcomm.robotcore.util.Range;
  *   Left trigger       launch sequence toggle: gate closes, launcher spins up,
  *                      gate opens by itself once the launcher is at speed
  *   Y (tap)            gate open / closed (manual test)
- *   Dpad up/down (tap) gate tuning: nudge the CURRENT gate position (hold or open) by a tiny step
+ *   Dpad up/down (tap) gate tuning: nudge the CURRENT gate position (closed or open) by a tiny step
  *   Hold X             intake only
  *   Hold B             feeder only
  *   Hold A             launcher only
@@ -76,7 +76,7 @@ public class drivetest extends LinearOpMode {
 
     // Launcher ("launcher"): goBILDA 6000 RPM motor (5203 1:1, 28 ticks/rev), velocity control.
     // Left trigger toggles the launch sequence: launcher, feeder and intake all start
-    // together while the gate holds the balls; the gate opens once the launcher is at speed.
+    // together while the gate is closed; the gate opens once the launcher is at speed.
     private DcMotorEx launcherMotor;
     private static final double LAUNCHER_TICKS_PER_REV = 28;  // goBILDA 6000 RPM
     private static final double LAUNCHER_TARGET_RPM = 2450;
@@ -98,16 +98,16 @@ public class drivetest extends LinearOpMode {
 
     // Gate ("gate" in the hub config): regular position servo, a small stick that blocks
     // the balls from going up into the launcher/turret.
-    // TUNE on the robot: Y flips hold/open, dpad up/down nudges whichever one it's at by
-    // GATE_STEP. Telemetry shows both numbers: copy them into GATE_HOLD_POS / GATE_OPEN_POS.
+    // TUNE on the robot: Y flips closed/open, dpad up/down nudges whichever one it's at by
+    // GATE_STEP. Telemetry shows both numbers: copy them into GATE_CLOSED_POS / GATE_OPEN_POS.
     private Servo gate;                                        // null if not in the config
-    private static final double GATE_HOLD_POS = 0.50;          // stick up: balls can't pass
-    private static final double GATE_OPEN_POS = 0.515;         // was 0.62, then 0.53: both went too far
+    private static final double GATE_CLOSED_POS = 0.05;      //  1
+    private static final double GATE_OPEN_POS = 0.05;         // was 0.62, then 0.53
     private static final double GATE_STEP = 0.01;              // one dpad tap (~2-3 deg); hold dpad to keep going
     private static final double GATE_REPEAT_SEC = 0.2;         // while dpad is held, one more step this often
     private final ElapsedTime gateRepeatTimer = new ElapsedTime();
     private int gateTaps = 0;                                  // shows in telemetry: proves the dpad is read
-    private double gateHoldPos = GATE_HOLD_POS, gateOpenPos = GATE_OPEN_POS;   // live-tuned copies
+    private double gateClosedPos = GATE_CLOSED_POS, gateOpenPos = GATE_OPEN_POS;   // live-tuned copies
     private boolean lastDpadUp = false, lastDpadDown = false;
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
     private boolean gateOpen = false;
@@ -129,7 +129,7 @@ public class drivetest extends LinearOpMode {
         }
         try {
             gate = hardwareMap.get(Servo.class, "gate");
-            gate.setPosition(GATE_HOLD_POS);                    // start closed
+            gate.setPosition(GATE_CLOSED_POS);                    // start closed
         } catch (Exception e) {
             gate = null;
         }
@@ -238,7 +238,7 @@ public class drivetest extends LinearOpMode {
             if (leftTrigger && !lastLeftTrigger) {
                 launching = !launching;
                 gamepad1.rumble(200);
-                gateOpen = false;                // start AND stop of a launch: gate holds the balls
+                gateOpen = false;                // start AND stop of a launch: gate is closed
                 gateOpenedThisLaunch = false;
                 atSpeedLoops = 0;
             }
@@ -275,8 +275,8 @@ public class drivetest extends LinearOpMode {
             lastDpadUp = dpadUp;
             lastDpadDown = dpadDown;
             if (gateOpen) gateOpenPos = Range.clip(gateOpenPos + nudge, 0, 1);
-            else gateHoldPos = Range.clip(gateHoldPos + nudge, 0, 1);
-            if (gate != null) gate.setPosition(gateOpen ? gateOpenPos : gateHoldPos);
+            else gateClosedPos = Range.clip(gateClosedPos + nudge, 0, 1);
+            if (gate != null) gate.setPosition(gateOpen ? gateOpenPos : gateClosedPos);
 
             // Work out what each motor should do, then set each one only once per loop
             // (setting a motor twice in one loop makes it stutter)
@@ -342,10 +342,10 @@ public class drivetest extends LinearOpMode {
             telemetry.addData("Intaking", intaking);
             telemetry.addData("Launcher", launching ? (launcherAtSpeed ? "AT SPEED" : "SPINNING UP") : "OFF");
             telemetry.addData("Gate (Y)", gate == null ? "not configured"
-                    : String.format("%s  (pos %.3f)", gateOpen ? "OPEN - balls go up" : "HOLDING",
-                    gateOpen ? gateOpenPos : gateHoldPos));
-            telemetry.addData("Gate tune (dpad up/down)", "HOLD %.3f   OPEN %.3f  <- copy into the code  (steps: %d)",
-                    gateHoldPos, gateOpenPos, gateTaps);
+                    : String.format("%s  (pos %.3f)", gateOpen ? "OPEN - balls go up" : "CLOSED",
+                    gateOpen ? gateOpenPos : gateClosedPos));
+            telemetry.addData("Gate tune (dpad up/down)", "CLOSED %.3f   OPEN %.3f  <- copy into the code  (steps: %d)",
+                    gateClosedPos, gateOpenPos, gateTaps);
             telemetry.addData("Launcher RPM", "%.0f / %.0f%s", launcherRpm, LAUNCHER_TARGET_RPM, boosting ? "  BOOST" : "");
             telemetry.addData("Feeder RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
             telemetry.addData("Turret power", turretPower);
