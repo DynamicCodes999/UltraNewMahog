@@ -23,6 +23,13 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  *     - ODOMETRY: aims at the remembered hive position anywhere on the field when no tags,
  *     - LEAD: shoot while moving, aims ahead to cancel the robot's sideways speed.
  *
+ * HOW IT AIMS (no back-and-forth hunting):
+ *   The camera only sends ~20-90 pictures a second, and each one is already 20-60 ms old.
+ *   So the turret does NOT chase the camera's tx every loop. Instead, on each NEW picture:
+ *       hive direction = turret angle WHEN THE PICTURE WAS TAKEN - tx
+ *   and between pictures it steers to that direction using its own angle (encoder, or the
+ *   power x time estimate), which updates every loop. Robot turning is subtracted with the IMU.
+ *
  * States:
  *   OFF       tracking turned off
  *   MANUAL    driver override
@@ -50,7 +57,10 @@ public class Turret {
     public static double kP = 0.025;
     public static double kD = 0.0015;
     public static double kS = 0.06;            // min power to get the servo moving
-    public static double DEADBAND_DEG = 0.6;
+    /** Stop pushing once within this many degrees... */
+    public static double DEADBAND_DEG = 1.0;   // was 0.6: smaller than camera noise -> constant twitching
+    /** ...and stay stopped until the error grows past this (stops the kS kick from hunting). */
+    public static double RELOCK_DEG = 2.0;
     public static double MAX_TRACK_POWER = 1.0;
     public static double ON_TARGET_DEG = 2.0;
     /** Must be on target this many loops in a row before "ready" (filters blur flicker). */
@@ -68,8 +78,10 @@ public class Turret {
     public static double MAX_LEAD_DEG = 20;
 
     // ---- Lost target ----
-    public static double COAST_SEC = 1.0;      // with encoder
-    public static double HOLD_SEC = 1.0;       // without encoder
+    /** Tags lost for less than this: keep aiming where the hive was (one blurry frame changes nothing). */
+    public static double COAST_SEC = 0.5;
+    /** Without encoder: after COAST, just stop for this long before searching. */
+    public static double HOLD_SEC = 1.0;
     public static boolean SEARCH_ENABLED = true;
     public static double SEARCH_POWER = 0.25;
     public static double SEARCH_SWEEP_SEC = 1.5;
@@ -103,6 +115,17 @@ public class Turret {
     private double error = 0;
     private double power = 0;
     private int onTargetCount = 0;
+    private boolean settled = false;        // inside the deadband: stay still until RELOCK_DEG
+    private boolean skipDerivative = true;  // aim point just jumped (new picture): no D kick
+    private boolean haveBearing = false;
+    private double aimTargetDeg = 0;        // turret angle we're steering to (for telemetry)
+
+    // Short history of turret angle + robot heading, to look up "where were we when the
+    // picture was taken" (the picture is 20-60 ms old when it arrives).
+    private static final int HIST = 64;
+    private final long[] histT = new long[HIST];
+    private final double[] histAngle = new double[HIST], histHeading = new double[HIST];
+    private int histN = 0, histI = 0;
     private double lastSeenSide = 1, searchDir = 1, searchLegSec = 0;
     private double leadDeg = 0;
 
@@ -157,28 +180,31 @@ public class Turret {
             state = State.OFF;
             power = 0;
             resetPd();
-        } else if (tracker.hasTarget()) {
-            // tx as seen from the SHOOTER, not the camera (camera is mounted off to the side)
-            double tx = tracker.getAimTx() - cameraOffsetDeg(tracker.getTargetRangeIn());
-            enter(State.LOCKED, tx - leadDeg);
-            lostTimer.reset();
-            if (Math.abs(tx) > 0.5) lastSeenSide = Math.signum(tx);
-
-            seenBearingRobotDeg = angleDeg - tx;   // where the hive is, relative to robot
-            seenHeadingDeg = motion.getHeadingDeg();
-            if (hasEncoder()) rememberHiveOnField(tracker, motion);
-            // Same as "tx - lead" normally; near a wire limit it picks the long way around instead
-            error = angleErrorTo(seenBearingRobotDeg + leadDeg);
-            unwinding = Math.abs(error) > 90;      // going the long way round to protect the wires
-            power = pd(error, dt) + spinFF;
-        } else if ((hasEncoder() && lostTimer.seconds() < COAST_SEC)
+        } else if (tracker.hasTarget() || (haveBearing && lostTimer.seconds() < COAST_SEC)
                 || (unwinding && lostTimer.seconds() < UNWIND_MAX_SEC)) {
-            // Keep turning toward where the hive should be. Also finishes an unwind, during
-            // which the camera can't see the tags (it is facing away while it goes round).
-            // Robot turned by dHeading since we last saw it -> hive moved the other way
+            if (tracker.hasTarget() && tracker.isNewFrame()) {
+                // NEW picture: work out where the hive is, using where the turret and robot were
+                // pointing WHEN THE PICTURE WAS TAKEN (not now: we've moved since).
+                double tx = tracker.getAimTx() - cameraOffsetDeg(tracker.getTargetRangeIn());
+                double ageMs = tracker.getFrameAgeMs();
+                seenBearingRobotDeg = historyAngle(ageMs) - tx;   // hive direction, robot frame
+                seenHeadingDeg = historyHeading(ageMs, motion.getHeadingDeg());
+                haveBearing = true;
+                skipDerivative = true;
+                if (Math.abs(tx) > 0.5) lastSeenSide = Math.signum(tx);
+                if (hasEncoder()) rememberHiveOnField(tracker, motion);
+            }
+            if (tracker.hasTarget()) lostTimer.reset();
+            // Steer to that direction every loop with our OWN angle (fresh every loop).
+            // Robot turned since the picture -> the hive moved the other way in the robot frame.
             double predicted = seenBearingRobotDeg - (motion.getHeadingDeg() - seenHeadingDeg);
-            enter(State.COAST, angleErrorTo(predicted + leadDeg));
-            error = angleErrorTo(predicted + leadDeg);
+            State s = tracker.hasTarget() ? State.LOCKED : State.COAST;
+            // near a wire limit angleErrorTo picks the long way around instead
+            double e = angleErrorTo(predicted + leadDeg);
+            enter(s, e);
+            error = e;
+            aimTargetDeg = angleDeg - e;
+            if (s == State.LOCKED && Math.abs(error) > 90) unwinding = true;  // long way round
             if (Math.abs(error) < 20) unwinding = false;
             power = pd(error, dt) + spinFF;
         } else if (hasEncoder() && motion.hasOdometry() && hiveFieldKnown) {
@@ -187,7 +213,7 @@ public class Turret {
             enter(State.ODOMETRY, angleErrorTo(bearingRobot + leadDeg));
             error = angleErrorTo(bearingRobot + leadDeg);
             power = pd(error, dt) + spinFF;
-        } else if (!hasEncoder() && (lostTimer.seconds() < HOLD_SEC || !SEARCH_ENABLED)) {
+        } else if (!hasEncoder() && (lostTimer.seconds() < COAST_SEC + HOLD_SEC || !SEARCH_ENABLED)) {
             state = State.HOLD;
             power = spinFF;
             resetPd();
@@ -213,22 +239,48 @@ public class Turret {
 
         boolean onTarget = state == State.LOCKED && Math.abs(error) < ON_TARGET_DEG;
         onTargetCount = onTarget ? onTargetCount + 1 : 0;
+
+        // remember where we pointed this loop (for the next picture's "where were we")
+        histT[histI] = System.nanoTime();
+        histAngle[histI] = angleDeg;
+        histHeading[histI] = motion.getHeadingDeg();
+        histI = (histI + 1) % HIST;
+        histN = Math.min(histN + 1, HIST);
+    }
+
+    /** Turret angle ageMs ago (newest sample at or before that time). */
+    private double historyAngle(double ageMs) { return history(histAngle, ageMs, angleDeg); }
+    private double historyHeading(double ageMs, double now) { return history(histHeading, ageMs, now); }
+
+    private double history(double[] vals, double ageMs, double fallback) {
+        if (histN == 0) return fallback;
+        long when = System.nanoTime() - (long) (ageMs * 1e6);
+        for (int k = 1; k <= histN; k++) {
+            int i = (histI - k + HIST) % HIST;
+            if (histT[i] <= when || k == histN) return vals[i];
+        }
+        return fallback;
     }
 
     // ---------------------------------------------------------------
 
     private void enter(State s, double err) {
-        if (state != s) lastError = err; // no derivative kick when switching modes
+        if (state != s) skipDerivative = true; // no derivative kick when switching modes
         state = s;
     }
 
-    private void resetPd() { lastError = 0; error = 0; }
+    private void resetPd() { lastError = 0; error = 0; skipDerivative = true; settled = false; }
 
     /** Positive error = target is to the RIGHT of where we point. */
     private double pd(double err, double dt) {
-        double derivative = (err - lastError) / dt;
+        double derivative = skipDerivative ? 0 : (err - lastError) / dt;
+        skipDerivative = false;
         lastError = err;
-        if (Math.abs(err) <= DEADBAND_DEG) return 0;
+        // Deadband with hysteresis: once inside DEADBAND_DEG, stay still until RELOCK_DEG.
+        double a = Math.abs(err);
+        if (a <= DEADBAND_DEG) settled = true;
+        else if (a > RELOCK_DEG) settled = false;
+        if (settled) return 0;
         double out = kP * err + kD * derivative + kS * Math.signum(err);
         return TRACK_DIRECTION * Range.clip(out, -MAX_TRACK_POWER, MAX_TRACK_POWER);
     }
@@ -364,7 +416,9 @@ public class Turret {
     }
 
     public void addTelemetry(Telemetry telemetry) {
-        telemetry.addData("Turret", "%s  power %.2f  err %.1f  lead %.1f deg", state, power, error, leadDeg);
+        telemetry.addData("Turret", "%s  power %.2f  err %.1f  lead %.1f deg%s", state, power, error, leadDeg,
+                settled ? "  (settled)" : "");
+        telemetry.addData("Turret aim", "steering to %.1f deg, now %.1f deg", aimTargetDeg, angleDeg);
         telemetry.addData("Turret angle", hasEncoder()
                 ? String.format("%.1f deg  (encoder %.3f V)", angleDeg, rawVolts)
                 : String.format("~%.0f deg ESTIMATED (no encoder)", angleDeg));

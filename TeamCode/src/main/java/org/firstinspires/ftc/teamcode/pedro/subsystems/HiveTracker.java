@@ -148,6 +148,14 @@ public class HiveTracker {
     private int jumpFrames = 0;
     private long resultAgeMs = -1;
 
+    // Camera frames: the loop runs faster than the camera, so the same frame comes back many
+    // loops in a row. Each frame is used ONCE (re-using a stale tx is what made the turret hunt).
+    private double lastFrameTs = Double.NaN;
+    private boolean newFrame = false;
+    private double frameAgeMs = 0;            // how old the picture is: staleness + capture + processing
+    private int framesThisSec = 0, fps = 0;
+    private final com.qualcomm.robotcore.util.ElapsedTime fpsTimer = new com.qualcomm.robotcore.util.ElapsedTime();
+
     public HiveTracker(HardwareMap hardwareMap, Alliance alliance) {
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
         limelight.setPollRateHz(100);
@@ -186,15 +194,29 @@ public class HiveTracker {
 
     // =====================================================================
     public void update() {
+        if (fpsTimer.seconds() >= 1.0) { fps = framesThisSec; framesThisSec = 0; fpsTimer.reset(); }
+        LLResult result = limelight.getLatestResult();
+        newFrame = false;
+        if (result != null) {
+            resultAgeMs = result.getStaleness();
+            boolean sameFrame = result.getTimestamp() == lastFrameTs;
+            // Same picture as last loop and still fresh: keep everything as it is.
+            if (sameFrame && result.getStaleness() <= MAX_STALENESS_MS) return;
+            if (!sameFrame) {
+                newFrame = true;
+                framesThisSec++;
+                lastFrameTs = result.getTimestamp();
+                frameAgeMs = result.getStaleness() + result.getCaptureLatency() + result.getTargetingLatency();
+            }
+        } else {
+            resultAgeMs = -1;
+        }
         resetView(audience);
         resetView(far);
-        resultAgeMs = -1;
 
         List<Tag> audienceTags = new ArrayList<>();
         List<Tag> farTags = new ArrayList<>();
 
-        LLResult result = limelight.getLatestResult();
-        if (result != null) resultAgeMs = result.getStaleness();
         if (result != null && result.isValid() && result.getStaleness() <= MAX_STALENESS_MS) {
             for (LLResultTypes.FiducialResult f : result.getFiducialResults()) {
                 int id = f.getFiducialId();
@@ -499,8 +521,18 @@ public class HiveTracker {
     /** For BallFinder: it borrows the camera (switches to the ball pipeline, then back to 0). */
     public Limelight3A getLimelight() { return limelight; }
 
+    /** True on the loop a NEW camera picture arrived (the turret only updates its aim then). */
+    public boolean isNewFrame() { return newFrame; }
+    /** How old the newest picture was when it arrived, ms (staleness + capture + processing). */
+    public double getFrameAgeMs() { return frameAgeMs; }
+    /** Camera pictures per second actually received. */
+    public int getFps() { return fps; }
+
     public void addTelemetry(Telemetry telemetry) {
-        telemetry.addData("Limelight", (isConnected() ? "connected" : "NOT CONNECTED") + "  age " + resultAgeMs + " ms");
+        telemetry.addData("Limelight", "%s  %d fps  picture %.0f ms old", isConnected() ? "connected" : "NOT CONNECTED",
+                fps, frameAgeMs);
+        telemetry.addData("Aim tx", hasTarget() ? String.format("%.1f deg (%s cell, %d tags)", aimTx, targetCell,
+                view(targetCell).tagCount) : "no target");
         telemetry.addData("Tip state", "%s %s%s", tipState,
                 forcedUp != null ? "(FORCED)" : isTipConfirmed() ? "(fresh)" : "(stale/unconfirmed)",
                 isTipUnsettled() ? "  TIPPING" : "");
