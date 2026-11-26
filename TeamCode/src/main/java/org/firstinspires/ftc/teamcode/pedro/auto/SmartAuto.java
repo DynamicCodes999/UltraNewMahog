@@ -118,6 +118,8 @@ public class SmartAuto extends LinearOpMode {
     public static double FLOWER_RETRY_SEC = 999;   // nothing refills during auto
     /** While driving to a flower, switch to another one if it's now this much faster (s). */
     public static double SWITCH_GAIN_SEC = 1.0;
+    /** No driving under the hive for this long after it tips (pollen raining down, G409). */
+    public static double UNDER_HIVE_AFTER_TIP_SEC = 2.0;
     /** How often the robot re-checks its choices while driving, s. */
     public static double REPLAN_EVERY_SEC = 0.2;
     /** Feeding but no shot detected for this long -> jam or already empty. */
@@ -171,6 +173,10 @@ public class SmartAuto extends LinearOpMode {
     /** Flower -> match time it was found empty. */
     private final Map<Flower, Double> emptyAt = new EnumMap<>(Flower.class);
     private final ElapsedTime replanTimer = new ElapsedTime();
+    private final ElapsedTime sinceTipTimer = new ElapsedTime();
+    private boolean tippedOnce = false;
+    private boolean shortcutBanned = false;   // got blocked under the hive once: never again this match
+    private int loggedPlan = 0;
     private Cell shootCell = Cell.AUDIENCE;
     /** Where the preloads were shot from (used by "same spot every time"). */
     private Pose homeSpot = null;
@@ -295,7 +301,12 @@ public class SmartAuto extends LinearOpMode {
                 enter(Step.PARK, String.format(Locale.US, "TIME: %.1f s left, park needs %.1f s",
                         timeLeft(), parkCost()));
             }
+            if (pedro) drive.setShortcutAllowed(shortcutOk());
             runStep(pedro);
+            if (pedro && drive.planCount() != loggedPlan) {   // log each new route once
+                loggedPlan = drive.planCount();
+                if (drive.lastUsedShortcut()) note("route: " + drive.note());
+            }
 
             // ---- act ----
             shooter.setFeeding(firing);
@@ -344,7 +355,8 @@ public class SmartAuto extends LinearOpMode {
         if (pedro) {
             follower.setPose(map.start(settings.start));
             drive.setMaxPower(settings.speed.maxPower);
-            drive.addObstacle(map.hiveZone());
+            drive.addObstacle(map.frameZone());          // frame side: solid
+            drive.setShortcutZone(map.underHiveZone());  // under our hive: shortcut, only if faster
             drive.addObstacle(partnerZone);
         }
     }
@@ -613,6 +625,8 @@ public class SmartAuto extends LinearOpMode {
         }
         if (tipNow) {
             pretendTipped = true;
+            tippedOnce = true;
+            sinceTipTimer.reset();
             Cell now = upCell() == Cell.FAR ? Cell.AUDIENCE : Cell.FAR;
             tracker.forceUpCell(now);
             tip = String.format(Locale.US, ". PRETEND: %d pollen in the cell TIPPED the hive (+20), %s cell is up now",
@@ -863,6 +877,10 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private void handleStuck() {
+        if (drive.underHive() && !shortcutBanned) {
+            shortcutBanned = true;   // robots park/wait under there: don't risk it again
+            note("blocked UNDER THE HIVE: going around it for the rest of auto");
+        }
         drive.markBlockedAhead();
         Pose goingTo = currentTarget();
         if (stuckTarget != null && goingTo != null && stuckTarget.distance(goingTo) < 1) stuckOnTarget++;
@@ -972,6 +990,9 @@ public class SmartAuto extends LinearOpMode {
         double[] n = map.faceNormal();
         if ((dx * n[0] + dy * n[1]) / r < Math.cos(Math.toRadians(FieldMap.MAX_TAG_ANGLE_DEG))) return false;
         Point pt = new Point(x, y);
+        // Never stop under the hive (robots, falling pollen; G409 says don't wait there).
+        if (drive != null && drive.shortcutZone() != null
+                && new CircleZone(pt, FieldMap.ROBOT_WIDTH_IN / 2).isInside(drive.shortcutZone())) return false;
         // Never shoot while sitting at a pickup spot (against the wall, turret aiming backwards).
         for (Flower f : Flower.values()) {
             Pose fp = map.flower(f);
@@ -997,6 +1018,14 @@ public class SmartAuto extends LinearOpMode {
             if (best == null || here.distance(a) < here.distance(best)) best = a;
         }
         return best != null ? best : parkPose();
+    }
+
+    /** May the next drive go under the hive? Menu says yes, not blocked there before, not tipping. */
+    private boolean shortcutOk() {
+        if (!settings.underHive || shortcutBanned) return false;
+        if (tracker.isTipUnsettled()) return false;                              // tipping right now
+        if (tippedOnce && sinceTipTimer.seconds() < UNDER_HIVE_AFTER_TIP_SEC) return false;
+        return true;
     }
 
     private boolean smartMode() {
@@ -1071,9 +1100,10 @@ public class SmartAuto extends LinearOpMode {
         if (pedro) {
             Pose p = follower.pose();
             telemetry.addData("POSE", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("DRIVE", "%s, learned speed %.0f in/s, %d obstacles%s",
-                    drive.lastUsedWeaver() ? "Weaver path" : "straight line", drive.learnedAvgSpeed(),
-                    drive.obstacles().size(), drive.note().isEmpty() ? "" : "  " + drive.note());
+            telemetry.addData("DRIVE", "%s, planned in %.0f ms, learned speed %.0f in/s",
+                    drive.note(), drive.lastPlanMs(), drive.learnedAvgSpeed());
+            telemetry.addData("UNDER HIVE", "%s%s", shortcutOk() ? "allowed if faster" : "not now",
+                    drive.underHive() ? "  (UNDER IT NOW)" : "");
             if (partnerZone != null && drive.robotZone().isInside(partnerZone)) {
                 telemetry.addLine("!! INSIDE THE PARTNER'S ZONE !!");
             }

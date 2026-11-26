@@ -29,6 +29,10 @@ import java.util.List;
  *    no matter where a bump or a detour left us.
  *  - Marrow Weaver plans around obstacles: the hive, the partner's zone, and any spot where we
  *    got stuck this match. If Weaver can't, it falls back to a straight Pedro line.
+ *  - SMOOTH: if the straight line is clear it's used as-is (no planning pause, no wiggles).
+ *    Weaver only runs when something is in the way, and its paths are smooth curves.
+ *  - SHORTCUT under the hive: the open floor under our hive is allowed only when that route
+ *    saves at least SHORTCUT_MIN_GAIN_SEC and the auto says it's safe right now.
  *  - Stuck detection: the path is running but the robot isn't moving -> isStuck().
  *  - Time estimates (for "is there time to do this and still park?") learn the robot's real
  *    average speed from every finished drive.
@@ -43,6 +47,13 @@ public class AutoDrive {
     public static double ARRIVED_IN = 1.5;
     /** For pass-through points: "arrived" this far out, so the next path starts while still rolling. */
     public static double PASS_THROUGH_IN = 6;
+    /** Pass-through points: false = slow down into the point and hand over early (smooth into a
+     *  slow creep). true = arrive at full speed (only good if the next leg is just as fast). */
+    public static boolean PASS_THROUGH_NO_BRAKE = false;
+    /** Only drive under the hive if it saves at least this many seconds (it's riskier: robots). */
+    public static double SHORTCUT_MIN_GAIN_SEC = 0.75;
+    /** Straight-line check: robot "radius" + margin, inches. */
+    public static double STRAIGHT_CHECK_RADIUS_IN = 11;
     public static double ARRIVED_DEG = 5;
 
     // Stuck = trying to move but speed stays below STUCK_SPEED for STUCK_SEC
@@ -63,6 +74,11 @@ public class AutoDrive {
     private final ElapsedTime driveTimer = new ElapsedTime();
     private final ElapsedTime slowTimer = new ElapsedTime();
     private boolean usedWeaver = false;
+    private Zone shortcutZone = null;
+    private boolean shortcutAllowed = false;
+    private boolean usedShortcut = false;
+    private double lastPlanMs = 0;
+    private int planCount = 0;
     private boolean passThrough = false;
     private String lastNote = "";
 
@@ -75,6 +91,11 @@ public class AutoDrive {
     }
 
     public void setMaxPower(double p) { maxPower = p; }
+    /** The open floor under our hive (a shortcut, not an obstacle, when allowed). */
+    public void setShortcutZone(Zone z) { shortcutZone = z; }
+    /** Call before each goTo: may this drive use the shortcut right now? */
+    public void setShortcutAllowed(boolean allowed) { shortcutAllowed = allowed; }
+    public Zone shortcutZone() { return shortcutZone; }
     public void addObstacle(Zone z) { if (z != null) fixedObstacles.add(z); }
     public List<Zone> obstacles() {
         List<Zone> all = new ArrayList<>(fixedObstacles);
@@ -98,31 +119,103 @@ public class AutoDrive {
         this.passThrough = passThrough;
         Pose from = follower.pose();
         driveStartDist = from.distance(target);
-        Path path = null;
-        usedWeaver = false;
-        List<Zone> obs = obstacles();
-        if (!obs.isEmpty()) {
-            try {
-                PathResult r = Weaver.builder()
-                        .start(new Point(from.x(), from.y(), from.heading()))
-                        .end(new Point(target.x(), target.y(), target.heading()), HeadingPolicy.LOCKED)
-                        .obstacles(obs)
-                        .build();
-                path = PedroPathingConverter.toPath(r);
-                usedWeaver = true;
-            } catch (Exception e) {
-                lastNote = "Weaver failed (" + e.getClass().getSimpleName() + "), straight line";
-                path = null;
+        long t0 = System.nanoTime();
+        List<Zone> hard = obstacles();
+        List<Zone> safeObs = new ArrayList<>(hard);
+        if (shortcutZone != null) safeObs.add(shortcutZone);
+
+        // The safe route never goes under the hive; the fast one may.
+        Route safe = plan(from, target, safeObs);
+        Route fast = (shortcutAllowed && shortcutZone != null) ? plan(from, target, hard) : null;
+        Route pick = safe;
+        usedShortcut = false;
+        if (fast != null && touches(fast, shortcutZone)) {
+            double gainSec = safe == null ? Double.MAX_VALUE : (safe.length - fast.length) * 1.15 / avgSpeed;
+            if (gainSec >= SHORTCUT_MIN_GAIN_SEC) {
+                pick = fast;
+                usedShortcut = true;
+                lastNote = safe == null ? "only way: under the hive"
+                        : String.format(java.util.Locale.US, "under the hive saves %.1f s", gainSec);
             }
+        } else if (pick == null && fast != null) {
+            pick = fast;
         }
-        if (path == null) path = line(from, target).linear(from.heading(), target.heading());
+        Path path;
+        if (pick != null) {
+            path = pick.path;
+            usedWeaver = !pick.straight;
+            if (!usedShortcut) lastNote = pick.straight ? "straight line (clear)" : "curving around obstacles";
+        } else {
+            usedWeaver = false;
+            lastNote = "no clear route found: straight line";
+            path = line(from, target).linear(from.heading(), target.heading());
+        }
+        lastPlanMs = (System.nanoTime() - t0) / 1e6;
+        planCount++;
         path = withSpeed(path, power);
-        if (passThrough && follower.algorithm() instanceof Foresight) {
+        if (passThrough && PASS_THROUGH_NO_BRAKE && follower.algorithm() instanceof Foresight) {
             path = path.with(((Foresight) follower.algorithm()).config.brakeAtEnd.at(false));
         }
         follower.follow(path);
         driveTimer.reset();
         slowTimer.reset();
+    }
+
+    /** A planned route: the Pedro path, its length, and its sample points (for zone checks). */
+    private static class Route {
+        Path path; double length; boolean straight; List<Point> samples = new ArrayList<>();
+    }
+
+    /** Straight line if it's clear (no planning pause), otherwise Weaver. null = no route. */
+    private Route plan(Pose from, Pose to, List<Zone> obs) {
+        Route r = new Route();
+        if (lineClear(from, to, obs)) {
+            r.path = line(from, to).linear(from.heading(), to.heading());
+            r.length = from.distance(to);
+            r.straight = true;
+            int n = Math.max(2, (int) (r.length / 2));
+            for (int i = 0; i <= n; i++) {
+                double t = (double) i / n;
+                r.samples.add(new Point(from.x() + t * (to.x() - from.x()), from.y() + t * (to.y() - from.y())));
+            }
+            return r;
+        }
+        try {
+            PathResult w = Weaver.builder()
+                    .start(new Point(from.x(), from.y(), from.heading()))
+                    .end(new Point(to.x(), to.y(), to.heading()), HeadingPolicy.LOCKED)
+                    .obstacles(obs)
+                    .build();
+            r.path = PedroPathingConverter.toPath(w);
+            r.length = w.getPath().approxLength(40);
+            r.samples = w.getPath().sample(40);
+            r.straight = false;
+            return r;
+        } catch (Exception e) {
+            return null;   // no way around with these obstacles
+        }
+    }
+
+    /** Does the robot (as a circle) stay clear of every zone along the straight line? */
+    private boolean lineClear(Pose a, Pose b, List<Zone> obs) {
+        if (obs.isEmpty()) return true;
+        double len = a.distance(b);
+        int n = Math.max(1, (int) Math.ceil(len / 2));
+        for (int i = 0; i <= n; i++) {
+            double t = (double) i / n;
+            CircleZone c = new CircleZone(new Point(a.x() + t * (b.x() - a.x()), a.y() + t * (b.y() - a.y())),
+                    STRAIGHT_CHECK_RADIUS_IN);
+            for (Zone z : obs) if (z != null && c.isInside(z)) return false;
+        }
+        return true;
+    }
+
+    private boolean touches(Route r, Zone z) {
+        if (r == null || z == null) return false;
+        for (Point p : r.samples) {
+            if (new CircleZone(p, FieldMap.ROBOT_WIDTH_IN / 2).isInside(z)) return true;
+        }
+        return false;
     }
 
     private Path withSpeed(Path path, double power) {
@@ -211,6 +304,17 @@ public class AutoDrive {
 
     public double learnedAvgSpeed() { return avgSpeed; }
     public boolean lastUsedWeaver() { return usedWeaver; }
+    public boolean lastUsedShortcut() { return usedShortcut; }
+    /** How long the last route took to plan, ms (big numbers = a pause before driving). */
+    public double lastPlanMs() { return lastPlanMs; }
+    /** Goes up by one every goTo (so the auto can log each new route once). */
+    public int planCount() { return planCount; }
+    /** Is the robot (any part of it) under the hive right now? */
+    public boolean underHive() {
+        if (shortcutZone == null) return false;
+        Pose p = follower.pose();
+        return new CircleZone(new Point(p.x(), p.y()), FieldMap.ROBOT_WIDTH_IN / 2).isInside(shortcutZone);
+    }
     public String note() { return lastNote; }
 
     /** Robot footprint at its current pose, for zone checks. */

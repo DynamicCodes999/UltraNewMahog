@@ -34,6 +34,14 @@ public class FieldMap {
     // ---------- RED: from the field (visualizer) ----------
     /** Whole hive block (keep-out), minX, minY, maxX, maxY. Read off the visualizer field image. */
     public static double[] HIVE_RECT = {46, 50, 70, 96};
+    /**
+     * The hive FRAME (manual 9.6.1): two A-frame sides, 49.46 in apart and 38.95 in deep at the
+     * floor, centered on the field. The side's foot bar + legs are SOLID (can't drive over them).
+     * Between the two sides the floor is OPEN: robots can drive under the hives.
+     */
+    public static double[] FRAME_SIDE_RECT = {46.3, 52, 48.3, 92};
+    /** Open floor under OUR hive (inside the frame, our half). OK to drive through, never stop here. */
+    public static double[] UNDER_HIVE_RECT = {48.3, 52, 72, 92};
     /** x of the tag face (where the cells are). */
     public static double HIVE_FACE_X = 47.3;
     public static double[] AUDIENCE_CELL = {47.3, 55};                // TODO measure cell centers
@@ -139,6 +147,10 @@ public class FieldMap {
     }
 
     public Zone hiveZone() { return rect(HIVE_RECT); }
+    /** Our side of the hive frame (foot bar + legs): always a no-go. */
+    public Zone frameZone() { return rect(FRAME_SIDE_RECT); }
+    /** Open floor under our hive: a shortcut, used only when it's clearly faster. */
+    public Zone underHiveZone() { return rect(UNDER_HIVE_RECT); }
 
     // ---------- for picking a shooting spot anywhere ----------
     /** Where the shot can come from: distance to the up cell, and how sideways to the tag face. */

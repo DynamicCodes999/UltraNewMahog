@@ -139,6 +139,8 @@ public class AutoSettings {
     /** Go to the garden on the first trip (it's right by the audience-wall start), then fastest. */
     public ShootSpot shootSpot = ShootSpot.SMART;
     public boolean gardenFirst = false;   // our 3 in intake can only reach ~1-2 garden balls
+    /** May drive under our hive when that's clearly faster (never stops there). */
+    public boolean underHive = true;
 
     /** Queue every question. Call prompter.run() every INIT loop until it's done. */
     public static void addPrompts(Prompter p) { addPrompts(p, false); }
@@ -152,6 +154,7 @@ public class AutoSettings {
              .prompt("trips", new OptionPrompt<>("HOW MANY PICKUPS? (go get balls, come back, shoot)", Trips.class))
              .prompt("gardenFirst", new BooleanPrompt("USE THE GARDEN FIRST? (our intake reaches only 1-2 of its balls)", false))
              .prompt("shootSpot", new OptionPrompt<>("WHERE TO SHOOT FROM?", ShootSpot.class))
+             .prompt("underHive", new BooleanPrompt("DRIVE UNDER OUR HIVE WHEN IT'S FASTER? (never stops there)", true))
              .prompt("pretendTip", new OptionPrompt<>("PRETEND THE HIVE TIPS? (nothing is really shot)", PretendTip.class))
              .prompt("speed", new OptionPrompt<>("HOW FAST?", Speed.class))
              .showSummary();
@@ -170,6 +173,7 @@ public class AutoSettings {
          .prompt("flowerEmpty", new OptionPrompt<>("IF A PICKUP SPOT IS EMPTY?", IfFlowerEmpty.class))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
          .prompt("shootSpot", new OptionPrompt<>("WHERE TO SHOOT FROM?", ShootSpot.class))
+         .prompt("underHive", new BooleanPrompt("DRIVE UNDER OUR HIVE WHEN IT'S FASTER? (never stops there)", true))
          .prompt("blocked", new OptionPrompt<>("IF A ROBOT BLOCKS OUR SHOT?", IfShotBlocked.class))
          .prompt("tips", new OptionPrompt<>("WHEN THE HIVE TIPS?", IfHiveTips.class))
          .prompt("partner", new OptionPrompt<>("WHERE DOES OUR PARTNER DRIVE? (we stay out)", PartnerSide.class))
@@ -199,6 +203,7 @@ public class AutoSettings {
         s.pretendTip = p.getOrDefault("pretendTip", s.pretendTip);
         s.gardenFirst = p.getOrDefault("gardenFirst", s.gardenFirst);
         s.shootSpot = p.getOrDefault("shootSpot", s.shootSpot);
+        s.underHive = p.getOrDefault("underHive", s.underHive);
         // Short menu has no "where may it get balls" question: the garden is only used if chosen.
         if (f == null && !s.gardenFirst) s.flowers.remove(Flower.GARDEN);
         if (s.trips.count == 0) s.flowers.clear();

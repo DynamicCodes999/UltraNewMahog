@@ -131,7 +131,9 @@ public class AutoTest extends LinearOpMode {
         }
         FieldMap map = new FieldMap(alliance);
         AutoDrive drive = new AutoDrive(follower);
-        drive.addObstacle(map.hiveZone());
+        drive.addObstacle(map.frameZone());
+        drive.setShortcutZone(map.underHiveZone());
+        drive.setShortcutAllowed(true);   // same rule as the autos: under the hive only if clearly faster
         double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
 
         // Your route: preloads from the start spot (4 of 8) -> GARDEN -> back to the SAME spot,
@@ -196,7 +198,7 @@ public class AutoTest extends LinearOpMode {
             telemetry.addData("Leg", "%d/%d  %s%s", Math.min(i + 1, legs.length), legs.length,
                     i < legs.length ? legs[i].name : "done", pausing ? "  (pausing)" : "");
             telemetry.addData("Pose", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("Path", drive.lastUsedWeaver() ? "Weaver (around hive)" : "straight line");
+            telemetry.addData("Path", "%s (planned in %.0f ms)", drive.note(), drive.lastPlanMs());
             telemetry.update();
         }
         while (opModeIsActive()) {   // hold at park
