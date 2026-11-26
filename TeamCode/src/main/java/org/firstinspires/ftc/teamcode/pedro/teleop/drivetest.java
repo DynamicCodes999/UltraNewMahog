@@ -101,8 +101,8 @@ public class drivetest extends LinearOpMode {
     // TUNE on the robot: Y flips closed/open, dpad up/down nudges whichever one it's at by
     // GATE_STEP. Telemetry shows both numbers: copy them into GATE_CLOSED_POS / GATE_OPEN_POS.
     private Servo gate;                                        // null if not in the config
-    private static final double GATE_CLOSED_POS = 0.05;      //  1
-    private static final double GATE_OPEN_POS = 0.05;         // was 0.62, then 0.53
+    private static final double GATE_CLOSED_POS = 0.01;      //  HOLD POSOTION
+    private static final double GATE_OPEN_POS = 0.1;         // was 0.62, then 0.53
     private static final double GATE_STEP = 0.01;              // one dpad tap (~2-3 deg); hold dpad to keep going
     private static final double GATE_REPEAT_SEC = 0.2;         // while dpad is held, one more step this often
     private final ElapsedTime gateRepeatTimer = new ElapsedTime();
