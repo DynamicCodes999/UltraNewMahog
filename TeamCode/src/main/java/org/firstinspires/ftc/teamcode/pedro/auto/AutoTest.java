@@ -48,10 +48,6 @@ import java.util.Locale;
  *                      robot can tell when it shot a ball / grabbed a ball.
  *  7 CAMERA BALLS      Camera only. Finds pollen on the floor (needs color pipeline 1 + a camera
  *                      that can see the floor).
- *  8 TAG POSITION FIX  Only the TURRET moves (it tracks the hive). Robot on a start spot: shows
- *                      where the camera puts each cell's tag sticker on the field (type those
- *                      into FieldMap *_TAGS_UP / _DOWN), and how far off odometry is. Push it to
- *                      other spots: the "odometry off by" number should stay under ~1 in.
  */
 @Autonomous(name = "AutoTest", group = "auto")
 public class AutoTest extends LinearOpMode {
@@ -63,8 +59,7 @@ public class AutoTest extends LinearOpMode {
         AVOID_OBSTACLE("4 AVOID OBSTACLE - must drive around a pretend obstacle"),
         BLOCKED_RECOVERY("5 BLOCKED RECOVERY - block it, it should back off + re-plan"),
         BALL_COUNTING("6 BALL COUNTING - MECHANISMS ON, counts shots + grabs"),
-        CAMERA_BALLS("7 CAMERA BALLS - camera finds pollen on the floor"),
-        TAG_FIX("8 TAG POSITION FIX - measure the tag spots, check the fix");
+        CAMERA_BALLS("7 CAMERA BALLS - camera finds pollen on the floor");
         final String label;
         Test(String l) { label = l; }
         @Override public String toString() { return label; }
@@ -85,13 +80,10 @@ public class AutoTest extends LinearOpMode {
                 .prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
                 .showIf(() -> {
                     Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
-                    return t == Test.FIELD_POSITION || t == Test.FULL_ROUTE || t == Test.TAG_FIX;
+                    return t == Test.FIELD_POSITION || t == Test.FULL_ROUTE;
                 })
                 .prompt("start", new OptionPrompt<>("START SPOT - place the robot here", AutoSettings.StartSpot.class))
-                .showIf(() -> {
-                    Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
-                    return t == Test.FULL_ROUTE || t == Test.TAG_FIX;
-                })
+                .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
                 .showSummary();
 
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
@@ -118,71 +110,7 @@ public class AutoTest extends LinearOpMode {
             case FIELD_POSITION:
                 runZones(alliance, hubs);
                 break;
-            case TAG_FIX:
-                runTagFix(alliance, start, hubs);
-                break;
         }
-    }
-
-    // ---------------- TAG POSITION FIX (only the turret moves) ----------------
-    private void runTagFix(Alliance alliance, AutoSettings.StartSpot start, List<LynxModule> hubs) {
-        Follower follower;
-        try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
-        com.pedropathing.localization.Localizer odo = follower == null ? null : follower.localizer;
-        FieldMap map = new FieldMap(alliance);
-        HiveTracker tracker = new HiveTracker(hardwareMap, alliance);
-        RobotMotion motion = new RobotMotion(hardwareMap, follower);
-        Turret turret = new Turret(hardwareMap, "axon");
-        TagPoseFix fix = new TagPoseFix(map);
-
-        while (opModeInInit()) {
-            if (odo == null) telemetry.addLine("PEDRO NOT SET UP: Constants.create() returned null.");
-            telemetry.addLine("Put the robot EXACTLY on the " + alliance + " " + start + " start spot,");
-            telemetry.addLine("turret facing straight forward. Press START: only the turret moves.");
-            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "MISSING: the fix needs it");
-            telemetry.update();
-        }
-        if (isStopRequested() || odo == null) return;
-        Pose startPose = map.start(start);
-        odo.setPose(startPose);
-        double[] hive = map.hiveCenter();
-        turret.setHiveFieldPosition(hive[0], hive[1]);
-
-        while (opModeIsActive()) {
-            for (LynxModule hub : hubs) hub.clearBulkCache();
-            odo.update();
-            motion.update();
-            tracker.update();
-            turret.update(tracker, motion, 0);
-            Pose p = odo.pose();
-            double speed = Math.hypot(odo.velocity().vx, odo.velocity().vy);
-            fix.update(tracker, turret, p, speed, motion.getYawRateDegPerSec());
-
-            telemetry.addLine("MEASURE: robot still on the start spot. Write down the RED numbers for");
-            telemetry.addLine("the cell that's UP, tip the hive by hand, wait 2 s, write down the other.");
-            telemetry.addData("Pose (odometry)", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("Up cell", "%s %s", tracker.getUpCell(), tracker.isTipConfirmed() ? "(confirmed)" : "(NOT confirmed)");
-            for (HiveTracker.Cell c : HiveTracker.Cell.values()) {
-                boolean up = c == tracker.getUpCell();
-                double[] m = fix.measureCell(tracker, turret, startPose, c);
-                double[] cur = map.toRed(map.tagSpot(c, up)[0], map.tagSpot(c, up)[1]);
-                if (m == null) {
-                    telemetry.addData(c + " cell", "%d tags, not good enough to measure", tracker.view(c).tagCount);
-                } else {
-                    double[] red = map.toRed(m[0], m[1]);
-                    telemetry.addData(c + (up ? " UP" : " DOWN"), "RED {%.1f, %.1f}  (FieldMap has {%.1f, %.1f}, %d tags, %.0f in away)",
-                            red[0], red[1], cur[0], cur[1], tracker.view(c).tagCount, tracker.view(c).rangeIn);
-                }
-            }
-            telemetry.addData("Spots measured", FieldMap.TAG_SPOTS_MEASURED ? "YES (fix is ON in autos)"
-                    : "no: set FieldMap.TAG_SPOTS_MEASURED = true after typing them in");
-            telemetry.addLine("CHECK: push the robot somewhere else and let it sit. 'odometry agrees'");
-            telemetry.addLine("or a fix under ~1 in = good. Bigger = re-measure or check the camera offsets.");
-            fix.addTelemetry(telemetry);
-            turret.addTelemetry(telemetry);
-            telemetry.update();
-        }
-        turret.stop();
     }
 
     // ---------------- PATH RUN (drive only) ----------------

@@ -94,8 +94,8 @@ public class RobotMotion {
     }
 
     /**
-     * Move Pedro's idea of where the robot is (teleop start from the auto's end spot, or an
-     * AprilTag position fix). Only when this RobotMotion owns the localizer (teleop).
+     * Move Pedro's idea of where the robot is (teleop start from the auto's end spot).
+     * Only when this RobotMotion owns the localizer (teleop).
      */
     public void setPose(Pose pose) {
         if (localizer == null || pose == null) return;
@@ -104,14 +104,6 @@ public class RobotMotion {
         y = pose.y();
         headingRad = pose.heading();
     }
-
-    /** Pedro field pose right now (null without odometry). */
-    public Pose getPose() {
-        return localizer == null ? null : new Pose(x, y, headingRad);
-    }
-
-    /** Robot speed, in/s (0 without odometry). */
-    public double getSpeedInPerSec() { return Math.hypot(fieldVx, fieldVy); }
 
     /** True once Pedro is tuned and giving a field position. */
     public boolean hasOdometry() { return localizer != null; }

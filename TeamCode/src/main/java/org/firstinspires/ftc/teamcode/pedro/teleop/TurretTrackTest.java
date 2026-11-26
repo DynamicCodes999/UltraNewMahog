@@ -99,7 +99,6 @@ public class TurretTrackTest extends LinearOpMode {
         }
 
         FieldMap map = new FieldMap(alliance);
-        TagPoseFix tagFix = new TagPoseFix(map);
         // Field-correct pose from the auto: the turret can aim at our hive by odometry right away
         if (fromAuto && motion.hasOdometry()) {
             double[] hive = map.hiveCenter();
@@ -132,12 +131,6 @@ public class TurretTrackTest extends LinearOpMode {
             motion.update();
             tracker.update();
             turret.update(tracker, motion, manual);
-            // AprilTag position fix: only with a field-correct start (auto), while standing still
-            if (fromAuto) {
-                tagFix.update(tracker, turret, motion.getPose(), motion.getSpeedInPerSec(), motion.getYawRateDegPerSec());
-                com.pedropathing.math.Pose fixed = tagFix.takeFix(motion.getPose());
-                if (fixed != null) motion.setPose(fixed);
-            }
 
             boolean locked = turret.getState() == Turret.State.LOCKED;
             boolean okToShoot = tracker.isShotAllowed() && turret.isSteadyOnTarget();
@@ -226,7 +219,6 @@ public class TurretTrackTest extends LinearOpMode {
             turret.addTelemetry(telemetry);
             tracker.addTelemetry(telemetry);
             motion.addTelemetry(telemetry);
-            if (fromAuto) tagFix.addTelemetry(telemetry);
             telemetry.update();
         }
 

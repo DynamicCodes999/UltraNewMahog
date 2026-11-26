@@ -48,18 +48,6 @@ public class FieldMap {
     public static double[] FAR_CELL = {47.3, 86.4};
 
     /**
-     * WHERE EACH CELL'S TAG STICKER IS, for the AprilTag position fix (TagPoseFix). RED, {x, y}.
-     * BIOBUZZ has NO fixed tags: all 16 are under the hive cells, and a cell sits in a different
-     * spot when it's UP vs DOWN (the hive rotates on its pivot). So each cell has two spots.
-     * MEASURE them with AutoTest -> "TAG POSITION FIX": put the robot on its start spot, write
-     * down what it shows for the up cell, tip the hive by hand, write down the other one.
-     * Until TAG_SPOTS_MEASURED is true the fix only SHOWS what it would do (never moves the pose).
-     */
-    public static boolean TAG_SPOTS_MEASURED = false;
-    public static double[] AUDIENCE_TAGS_UP = {47.3, 55}, AUDIENCE_TAGS_DOWN = {47.3, 55};
-    public static double[] FAR_TAGS_UP = {47.3, 86.4}, FAR_TAGS_DOWN = {47.3, 86.4};
-
-    /**
      * Flower TIPS (the point of the flower that sticks out the farthest) and the direction the
      * robot faces to intake it. The robot's intake spot is calculated from these.
      */
@@ -178,24 +166,6 @@ public class FieldMap {
         double[] c = red == Cell.FAR ? FAR_CELL : AUDIENCE_CELL;
         Pose p = pose(new double[]{c[0], c[1], 0});
         return new double[]{p.x(), p.y()};
-    }
-
-    /** Field spot of a PHYSICAL cell's tag sticker when that cell is up (or down). */
-    public double[] tagSpot(Cell physical, boolean up) {
-        Cell red = swapsEnds() ? other(physical) : physical;
-        double[] c = red == Cell.FAR ? (up ? FAR_TAGS_UP : FAR_TAGS_DOWN)
-                : (up ? AUDIENCE_TAGS_UP : AUDIENCE_TAGS_DOWN);
-        Pose p = pose(new double[]{c[0], c[1], 0});
-        return new double[]{p.x(), p.y()};
-    }
-
-    /** Measured field spot (our alliance's frame) -> the RED numbers to type into this file. */
-    public double[] toRed(double x, double y) {
-        if (alliance == Alliance.BLUE) {
-            if (MIRROR == Mirror.ROTATE_180) return new double[]{144 - x, 144 - y};
-            return new double[]{144 - x, y};
-        }
-        return new double[]{x, y};
     }
 
     /** Unit direction the tag face points (red: toward x = 0). */

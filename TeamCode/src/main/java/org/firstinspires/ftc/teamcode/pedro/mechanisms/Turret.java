@@ -248,9 +248,6 @@ public class Turret {
         histN = Math.min(histN + 1, HIST);
     }
 
-    /** Turret angle when a picture that is ageMs old was taken (for the AprilTag position fix). */
-    public double getAngleDegAt(double ageMs) { return historyAngle(ageMs); }
-
     /** Turret angle ageMs ago (newest sample at or before that time). */
     private double historyAngle(double ageMs) { return history(histAngle, ageMs, angleDeg); }
     private double historyHeading(double ageMs, double now) { return history(histHeading, ageMs, now); }

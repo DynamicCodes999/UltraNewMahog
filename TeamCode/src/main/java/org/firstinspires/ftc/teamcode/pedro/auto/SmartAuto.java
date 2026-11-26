@@ -206,8 +206,7 @@ public class SmartAuto extends LinearOpMode {
     private boolean forceFire = false;
     private int jamRetries = 0;
 
-    // AprilTag position fix + camera-lost (blind) shots
-    private TagPoseFix tagFix;
+    // Camera-lost (blind) shots
     private final ElapsedTime frameTimer = new ElapsedTime();
     private boolean blind = false;          // camera lost: known spot + odometry aim
     private boolean blindForcedTip = false; // we told the tracker which cell is up (a guess)
@@ -313,8 +312,6 @@ public class SmartAuto extends LinearOpMode {
             shooter.setTargetRpm(solver.update(tracker, turret, motion));
             if (tracker.isNewFrame()) frameTimer.reset();
             if (pedro && !pretend()) updateBlind();
-            if (pedro && !blind) tagFix.update(tracker, turret, follower.pose(),
-                    follower.velocity().linSpeed(), Math.toDegrees(follower.velocity().omega));
             if (tracker.getUpCell() != lastUpCell) { lastUpCell = tracker.getUpCell(); pollenSinceTip = 0; }
 
             // ---- decide ----
@@ -370,9 +367,7 @@ public class SmartAuto extends LinearOpMode {
         double[] hive = map.hiveCenter();
         turret.setHiveFieldPosition(hive[0], hive[1]);
         partnerZone = map.partnerZone(settings.partnerSide);
-        tagFix = new TagPoseFix(map);
         if (pedro) {
-            drive.setBeforeDrive(this::applyTagFix);     // pose fixes only land right before a drive
             follower.setPose(map.start(settings.start));
             drive.setMaxPower(settings.speed.maxPower);
             drive.addObstacle(map.frameZone());          // frame side: solid
@@ -778,7 +773,7 @@ public class SmartAuto extends LinearOpMode {
                 p.y() + reach * Math.sin(h) + side * Math.cos(h), h + Math.toRadians(r[1]));
     }
 
-    // ================= CAMERA LOST / POSITION FIX =================
+    // ================= CAMERA LOST =================
 
     /** Watch the camera: no pictures for CAMERA_DEAD_SEC (or unplugged) = blind. */
     private void updateBlind() {
@@ -827,15 +822,6 @@ public class SmartAuto extends LinearOpMode {
             forceFire = true;
             note("CAMERA LOST: aimed by odometry, firing");
         }
-    }
-
-    /** Runs right before every drive: use a waiting AprilTag position fix (never mid-shot). */
-    private void applyTagFix() {
-        if (follower == null || tagFix == null) return;
-        Pose fixed = tagFix.takeFix(follower.pose());
-        if (fixed == null) return;
-        follower.setPose(fixed);
-        note(String.format(Locale.US, "AprilTag fix: odometry was %.1f in off, corrected", tagFix.lastFixIn()));
     }
 
     // ================= DECISIONS =================
@@ -1206,7 +1192,6 @@ public class SmartAuto extends LinearOpMode {
                     drive.note(), drive.lastPlanMs(), drive.learnedAvgSpeed());
             telemetry.addData("UNDER HIVE", "%s%s", shortcutOk() ? "allowed if faster" : "not now",
                     drive.underHive() ? "  (UNDER IT NOW)" : "");
-            tagFix.addTelemetry(telemetry);
             if (blind) telemetry.addLine("!! CAMERA LOST: shooting from known spots, aiming by odometry !!");
             if (partnerZone != null && drive.robotZone().isInside(partnerZone)) {
                 telemetry.addLine("!! INSIDE THE PARTNER'S ZONE !!");
