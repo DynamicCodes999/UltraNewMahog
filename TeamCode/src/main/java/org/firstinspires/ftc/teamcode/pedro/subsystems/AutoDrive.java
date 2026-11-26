@@ -105,6 +105,11 @@ public class AutoDrive {
 
     public Pose pose() { return follower.pose(); }
 
+    private Runnable beforeDrive = null;
+
+    /** Runs at the start of every goTo, before the route is planned (a calm moment to fix the pose). */
+    public void setBeforeDrive(Runnable r) { beforeDrive = r; }
+
     /** Start driving to target from wherever we are now (stops there). */
     public void goTo(Pose target) { goTo(target, maxPower, false); }
 
@@ -115,6 +120,7 @@ public class AutoDrive {
      * next path starts while the robot is still moving (no stop-and-go).
      */
     public void goTo(Pose target, double power, boolean passThrough) {
+        if (beforeDrive != null) beforeDrive.run();   // e.g. apply an AprilTag position fix first
         this.target = target;
         this.passThrough = passThrough;
         Pose from = follower.pose();

@@ -65,6 +65,15 @@ public class TurretTrackTest extends LinearOpMode {
         Shooter shooter = new Shooter(hardwareMap);
         ShotTable table = new ShotTable();
 
+        // Start where the auto ended (not 0,0,0) if an auto just ran. Used once, then forgotten.
+        boolean fromAuto = PoseStorage.isFresh();
+        double autoAgeSec = PoseStorage.ageSec();
+        if (fromAuto) {
+            turret.startFrom(PoseStorage.turretAngleDeg);   // turret is NOT forward after an auto
+            motion.setPose(PoseStorage.lastPose);
+            PoseStorage.consume();
+        }
+
         while (opModeInInit()) {
             if (gamepad1.x) alliance = Alliance.BLUE;
             if (gamepad1.b) alliance = Alliance.RED;
@@ -72,7 +81,13 @@ public class TurretTrackTest extends LinearOpMode {
             tracker.update();
             motion.update();
 
-            telemetry.addLine("Press X for BLUE, B for RED. Turret must face straight forward.");
+            telemetry.addLine(fromAuto
+                    ? "Press X for BLUE, B for RED. Picked up from the auto: don't move the turret by hand."
+                    : "Press X for BLUE, B for RED. Turret must face straight forward.");
+            telemetry.addData("Start position", fromAuto
+                    ? String.format("from the AUTO (%.0f s ago): x %.1f y %.1f h %.0f", autoAgeSec,
+                        PoseStorage.lastPose.x(), PoseStorage.lastPose.y(), Math.toDegrees(PoseStorage.lastPose.heading()))
+                    : "no auto just ran: starting at 0,0 (odometry aiming waits for the camera)");
             telemetry.addData("ALLIANCE", "%s (tags %s)", alliance, alliance == Alliance.RED ? "30-37" : "38-45");
             telemetry.addData("Turret encoder", turret.hasEncoder()
                     ? "found" : "not found: using ESTIMATED angle for wire protection");
@@ -81,6 +96,14 @@ public class TurretTrackTest extends LinearOpMode {
             motion.addTelemetry(telemetry);
             telemetry.addData("Shot table", (table.isLoadedFromFile() ? "(saved) " : "(defaults) ") + table.describe());
             telemetry.update();
+        }
+
+        FieldMap map = new FieldMap(alliance);
+        TagPoseFix tagFix = new TagPoseFix(map);
+        // Field-correct pose from the auto: the turret can aim at our hive by odometry right away
+        if (fromAuto && motion.hasOdometry()) {
+            double[] hive = map.hiveCenter();
+            turret.setHiveFieldPosition(hive[0], hive[1]);
         }
 
         boolean wasLocked = false;
@@ -109,6 +132,12 @@ public class TurretTrackTest extends LinearOpMode {
             motion.update();
             tracker.update();
             turret.update(tracker, motion, manual);
+            // AprilTag position fix: only with a field-correct start (auto), while standing still
+            if (fromAuto) {
+                tagFix.update(tracker, turret, motion.getPose(), motion.getSpeedInPerSec(), motion.getYawRateDegPerSec());
+                com.pedropathing.math.Pose fixed = tagFix.takeFix(motion.getPose());
+                if (fixed != null) motion.setPose(fixed);
+            }
 
             boolean locked = turret.getState() == Turret.State.LOCKED;
             boolean okToShoot = tracker.isShotAllowed() && turret.isSteadyOnTarget();
@@ -197,6 +226,7 @@ public class TurretTrackTest extends LinearOpMode {
             turret.addTelemetry(telemetry);
             tracker.addTelemetry(telemetry);
             motion.addTelemetry(telemetry);
+            if (fromAuto) tagFix.addTelemetry(telemetry);
             telemetry.update();
         }
 

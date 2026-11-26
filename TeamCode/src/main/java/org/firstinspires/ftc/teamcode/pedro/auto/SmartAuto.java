@@ -127,6 +127,12 @@ public class SmartAuto extends LinearOpMode {
     public static double JAM_EJECT_SEC = 0.3;
     /** Tags missing this long at the shooting spot -> treat the shot as blocked. */
     public static double BLOCKED_SEC = 0.35;
+    /** No new camera picture for this long (or unplugged) = camera LOST: blind shots. */
+    public static double CAMERA_DEAD_SEC = 1.0;
+    /** Blind shot fires once the turret (or the robot) points within this of the cell. */
+    public static double BLIND_AIM_TOL_DEG = 2.0;
+    /** Pollen into the up cell that tips it (manual: 8 every time). Used only when blind. */
+    public static int POLLEN_TO_TIP = 8;
     /** Start shooting when this close to the shooting spot (if aimed + at speed). */
     public static double SHOOT_ON_ARRIVAL_IN = 6;
     public static double BACK_OFF_IN = 5;
@@ -199,6 +205,16 @@ public class SmartAuto extends LinearOpMode {
     private boolean firing = false;
     private boolean forceFire = false;
     private int jamRetries = 0;
+
+    // AprilTag position fix + camera-lost (blind) shots
+    private TagPoseFix tagFix;
+    private final ElapsedTime frameTimer = new ElapsedTime();
+    private boolean blind = false;          // camera lost: known spot + odometry aim
+    private boolean blindForcedTip = false; // we told the tracker which cell is up (a guess)
+    private boolean blindHolding = false;   // no turret encoder: robot turned to aim
+    private int volleyStartBalls = -1;      // balls when this volley started firing
+    private int pollenSinceTip = 0;         // pollen we shot into the current up cell
+    private Cell lastUpCell = null;
     private final ElapsedTime noTagTimer = new ElapsedTime();
     private final ElapsedTime noGrabTimer = new ElapsedTime();
     private boolean creepDone = false;
@@ -295,6 +311,11 @@ public class SmartAuto extends LinearOpMode {
                 turret.update(tracker, motion, 0);
             }
             shooter.setTargetRpm(solver.update(tracker, turret, motion));
+            if (tracker.isNewFrame()) frameTimer.reset();
+            if (pedro && !pretend()) updateBlind();
+            if (pedro && !blind) tagFix.update(tracker, turret, follower.pose(),
+                    follower.velocity().linSpeed(), Math.toDegrees(follower.velocity().omega));
+            if (tracker.getUpCell() != lastUpCell) { lastUpCell = tracker.getUpCell(); pollenSinceTip = 0; }
 
             // ---- decide ----
             if (pedro && mustParkNow()) {
@@ -312,6 +333,7 @@ public class SmartAuto extends LinearOpMode {
             shooter.setFeeding(firing);
             shooter.update();               // all motors stay at 0 in pretend mode
             if (!pretend()) balls.update(shooter);
+            if (pedro) PoseStorage.save(follower.pose(), turret.getAngleDeg());   // teleop starts here
 
             if (telemetryTimer.milliseconds() > 100) {
                 telemetryTimer.reset();
@@ -320,11 +342,7 @@ public class SmartAuto extends LinearOpMode {
         }
 
         // ---- end: hand off to teleop, save the decision log ----
-        if (pedro) {
-            PoseStorage.lastPose = follower.pose();
-            PoseStorage.valid = true;
-        }
-        PoseStorage.turretAngleDeg = turret.getAngleDeg();
+        if (pedro) PoseStorage.save(follower.pose(), turret.getAngleDeg());
         turret.stop();
         shooter.stop();
         saveLog();
@@ -352,7 +370,9 @@ public class SmartAuto extends LinearOpMode {
         double[] hive = map.hiveCenter();
         turret.setHiveFieldPosition(hive[0], hive[1]);
         partnerZone = map.partnerZone(settings.partnerSide);
+        tagFix = new TagPoseFix(map);
         if (pedro) {
+            drive.setBeforeDrive(this::applyTagFix);     // pose fixes only land right before a drive
             follower.setPose(map.start(settings.start));
             drive.setMaxPower(settings.speed.maxPower);
             drive.addObstacle(map.frameZone());          // frame side: solid
@@ -513,7 +533,9 @@ public class SmartAuto extends LinearOpMode {
 
         // Tags hidden (robot in the way?)
         if (tracker.hasTarget()) noTagTimer.reset();
-        if (!firing && noTagTimer.seconds() > BLOCKED_SEC) {
+        if (blind) {
+            if (!firing) runBlindAim();          // camera LOST: don't hunt for other spots
+        } else if (!firing && noTagTimer.seconds() > BLOCKED_SEC) {
             if (!pedro) { why = "can't see the hive tags, waiting"; return; }
             IfShotBlocked plan = settings.ifShotBlocked;
             if (smartMode() && plan == IfShotBlocked.BACKUP_SPOT && shotBlockedCount < 2) {
@@ -540,6 +562,7 @@ public class SmartAuto extends LinearOpMode {
             if (readyToFire() || (forceFire && shooter.isAtSpeed())) {
                 firing = true;
                 balls.resetShotTimer();
+                if (volleyStartBalls < 0) volleyStartBalls = balls.balls();
             }
         } else if (hiveUnsafe && !forceFire) {
             firing = false;
@@ -755,12 +778,91 @@ public class SmartAuto extends LinearOpMode {
                 p.y() + reach * Math.sin(h) + side * Math.cos(h), h + Math.toRadians(r[1]));
     }
 
+    // ================= CAMERA LOST / POSITION FIX =================
+
+    /** Watch the camera: no pictures for CAMERA_DEAD_SEC (or unplugged) = blind. */
+    private void updateBlind() {
+        boolean dead = !tracker.isConnected() || frameTimer.seconds() > CAMERA_DEAD_SEC;
+        if (dead && !blind) {
+            blind = true;
+            aimBlindAt(upCell());
+            note("CAMERA LOST: shooting from known spots, aiming by odometry at the " + upCell() + " cell");
+        } else if (!dead && blind) {
+            blind = false;
+            blindHolding = false;
+            turret.setTrackingEnabled(true);
+            if (blindForcedTip) { tracker.forceUpCell(null); blindForcedTip = false; }  // camera decides again
+            note("camera back: normal aiming");
+        }
+    }
+
+    /** Point the turret's odometry aiming at a cell (instead of the middle of the hive). */
+    private void aimBlindAt(Cell cell) {
+        double[] c = map.cellPosition(cell);
+        turret.setHiveFieldPosition(c[0], c[1]);
+    }
+
+    /**
+     * Blind shot: the robot is at a known spot, so aim from odometry alone.
+     *   With the turret encoder: the turret aims at the up cell's field position.
+     *   Without it: the turret can't be trusted to move, so it stays still and the ROBOT turns.
+     */
+    private void runBlindAim() {
+        boolean aimed;
+        if (turret.hasEncoder()) {
+            turret.setTrackingEnabled(true);
+            aimed = turret.getState() == Turret.State.ODOMETRY && Math.abs(turret.getErrorDeg()) < BLIND_AIM_TOL_DEG;
+            why = "CAMERA LOST: turret aiming by odometry at the " + upCell() + " cell";
+        } else {
+            turret.setTrackingEnabled(false);
+            Pose p = follower.pose();
+            double[] c = map.cellPosition(upCell());
+            double want = Math.atan2(c[1] - p.y(), c[0] - p.x()) - Math.toRadians(turret.getAngleDeg());
+            if (!blindHolding) { follower.hold(new Pose(p.x(), p.y(), want)); blindHolding = true; }
+            double err = Math.toDegrees(Math.atan2(Math.sin(want - p.heading()), Math.cos(want - p.heading())));
+            aimed = Math.abs(err) < BLIND_AIM_TOL_DEG && Math.abs(follower.velocity().omega) < 0.15;
+            why = "CAMERA LOST, no turret encoder: turning the robot to face the " + upCell() + " cell";
+        }
+        if (aimed && shooter.isAtSpeed() && !forceFire) {
+            forceFire = true;
+            note("CAMERA LOST: aimed by odometry, firing");
+        }
+    }
+
+    /** Runs right before every drive: use a waiting AprilTag position fix (never mid-shot). */
+    private void applyTagFix() {
+        if (follower == null || tagFix == null) return;
+        Pose fixed = tagFix.takeFix(follower.pose());
+        if (fixed == null) return;
+        follower.setPose(fixed);
+        note(String.format(Locale.US, "AprilTag fix: odometry was %.1f in off, corrected", tagFix.lastFixIn()));
+    }
+
     // ================= DECISIONS =================
 
     private void shotDone(String reason) {
         if (homeSpot == null && follower != null) homeSpot = follower.pose();   // where the preloads were shot
+        boolean wasBlind = blind;
+        if (volleyStartBalls >= 0) {
+            pollenSinceTip += Math.max(0, volleyStartBalls - balls.balls());
+            volleyStartBalls = -1;
+        }
+        if (wasBlind && !pretend() && pollenSinceTip >= POLLEN_TO_TIP) {
+            // Can't see the hive: 8 in the up cell tips it, so GUESS the other cell is up now.
+            Cell now = upCell() == Cell.FAR ? Cell.AUDIENCE : Cell.FAR;
+            tracker.forceUpCell(now);
+            blindForcedTip = true;
+            lastUpCell = now;
+            pollenSinceTip = 0;
+            tippedOnce = true;
+            sinceTipTimer.reset();
+            aimBlindAt(now);
+            reason += String.format(Locale.US, ". CAMERA LOST: %d+ pollen shot in, GUESSING it tipped -> %s cell up",
+                    POLLEN_TO_TIP, now);
+        }
         firing = false;
         forceFire = false;
+        blindHolding = false;
         jamRetries = 0;
         shotBlockedCount = 0;
         useBackupSpot = false;
@@ -833,7 +935,7 @@ public class SmartAuto extends LinearOpMode {
         shootCell = upCell();
         if (follower == null) { enter(Step.SHOOT, reason); return; }
         Pose here = follower.pose();
-        shootTarget = smartMode() && !useBackupSpot
+        shootTarget = smartMode() && !useBackupSpot && !blind   // blind: the known, planned spot
                 ? smartSpot(shootCell, here, nextAfterShot())
                 : shootSpotFor(shootCell, useBackupSpot, here);
         if (shootTarget.distance(here) < 1) {
@@ -1104,6 +1206,8 @@ public class SmartAuto extends LinearOpMode {
                     drive.note(), drive.lastPlanMs(), drive.learnedAvgSpeed());
             telemetry.addData("UNDER HIVE", "%s%s", shortcutOk() ? "allowed if faster" : "not now",
                     drive.underHive() ? "  (UNDER IT NOW)" : "");
+            tagFix.addTelemetry(telemetry);
+            if (blind) telemetry.addLine("!! CAMERA LOST: shooting from known spots, aiming by odometry !!");
             if (partnerZone != null && drive.robotZone().isInside(partnerZone)) {
                 telemetry.addLine("!! INSIDE THE PARTNER'S ZONE !!");
             }

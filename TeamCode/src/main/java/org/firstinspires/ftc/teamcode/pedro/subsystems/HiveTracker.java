@@ -114,6 +114,8 @@ public class HiveTracker {
         public double heightIn = Double.NaN;
         public double rangeIn = Double.NaN; // horizontal distance to cell center
         public boolean centerFrom3d;
+        /** Cell center from the camera, inches, level frame: + right, + forward (valid if centerFrom3d). */
+        public double centerRightIn = Double.NaN, centerFwdIn = Double.NaN;
 
         double heightEma = Double.NaN;
         final ElapsedTime lastSeen = new ElapsedTime();
@@ -296,6 +298,7 @@ public class HiveTracker {
     private void resetView(CellView v) {
         v.tagCount = 0; v.tx = 0; v.ty = 0;
         v.heightIn = Double.NaN; v.rangeIn = Double.NaN; v.centerFrom3d = false;
+        v.centerRightIn = Double.NaN; v.centerFwdIn = Double.NaN;
     }
 
     private void buildView(CellView v, List<Tag> tags) {
@@ -349,6 +352,8 @@ public class HiveTracker {
         v.tx = Math.toDegrees(Math.atan2(cr, cf));
         v.rangeIn = Math.hypot(cr, cf);
         v.centerFrom3d = true;
+        v.centerRightIn = cr;
+        v.centerFwdIn = cf;
     }
 
     // ------------------------- tip state -------------------------

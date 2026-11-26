@@ -248,6 +248,9 @@ public class Turret {
         histN = Math.min(histN + 1, HIST);
     }
 
+    /** Turret angle when a picture that is ageMs old was taken (for the AprilTag position fix). */
+    public double getAngleDegAt(double ageMs) { return historyAngle(ageMs); }
+
     /** Turret angle ageMs ago (newest sample at or before that time). */
     private double historyAngle(double ageMs) { return history(histAngle, ageMs, angleDeg); }
     private double historyHeading(double ageMs, double now) { return history(histHeading, ageMs, now); }
@@ -354,6 +357,16 @@ public class Turret {
     private double minAngle() { return hasEncoder() ? MIN_ANGLE_DEG : EST_MIN_ANGLE_DEG; }
     private double maxAngle() { return hasEncoder() ? MAX_ANGLE_DEG : EST_MAX_ANGLE_DEG; }
 
+    /**
+     * Teleop after an auto: the turret is NOT facing forward, it's wherever the auto left it.
+     * Start counting from that angle so wire limits and aiming stay right.
+     */
+    public void startFrom(double turretDeg) {
+        servoTotalDeg = turretDeg * SERVO_TURNS_PER_TURRET_TURN / ENCODER_DIRECTION;
+        angleDeg = turretDeg;
+        unwinding = false;
+    }
+
     /** Call with the turret pointing straight forward: sets that as angle 0. */
     public void rezero() {
         servoTotalDeg = 0;
@@ -383,6 +396,9 @@ public class Turret {
     public boolean isSteadyOnTarget() { return onTargetCount >= ON_TARGET_LOOPS; }
 
     public double getLeadDeg() { return leadDeg; }
+
+    /** Aiming error right now, degrees (+ = target is to the right). */
+    public double getErrorDeg() { return error; }
 
     /** Robot speed TOWARD the hive along the turret's aim, in/s (+ = closing in). 0 without Pedro. */
     public double getSpeedTowardTarget(RobotMotion motion) {
