@@ -375,6 +375,7 @@ public class drivetest extends LinearOpMode {
             } else {
                 telemetry.addData("Turret", "at %.1f deg, holding %.1f deg", turretAngle, turretHoldAngle);
             }
+            telemetry.addData("Turret power", "%.2f", turretPower);
             telemetry.update();
         }
     }
