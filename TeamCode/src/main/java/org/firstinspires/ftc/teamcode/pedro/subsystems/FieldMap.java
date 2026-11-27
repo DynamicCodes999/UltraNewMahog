@@ -105,6 +105,8 @@ public class FieldMap {
 
     public FieldMap(Alliance alliance) { this.alliance = alliance; }
 
+    public Alliance alliance() { return alliance; }
+
     /** Turning the field 180 degrees swaps which end is audience and which is far. */
     private boolean swapsEnds() { return alliance == Alliance.BLUE && MIRROR == Mirror.ROTATE_180; }
 

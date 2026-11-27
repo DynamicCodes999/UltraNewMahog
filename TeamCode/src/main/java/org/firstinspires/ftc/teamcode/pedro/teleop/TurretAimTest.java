@@ -51,9 +51,9 @@ public class TurretAimTest extends LinearOpMode {
             tracker.setAlliance(alliance);
             tracker.update();
             telemetry.addLine("Turret aim test. Point the turret straight forward.");
-            telemetry.addLine("X for blue, B for red.");
+            telemetry.addLine("X for blue, B for red (also works after start).");
             telemetry.addLine();
-            telemetry.addData("Alliance", alliance);
+            telemetry.addData("Looking at", (alliance == Alliance.RED ? "RED tags only (30-37)" : "BLUE tags only (38-45)"));
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED"
                     : tracker.hasTarget() ? "sees the hive" : "no tags in view");
             telemetry.update();
@@ -62,6 +62,10 @@ public class TurretAimTest extends LinearOpMode {
 
         boolean tracking = true;
         while (opModeIsActive()) {
+            // Alliance: X blue, B red, any time. Tags of the other alliance are ignored.
+            if (gamepad1.xWasPressed()) { alliance = Alliance.BLUE; tracker.setAlliance(alliance); gamepad1.rumble(200); }
+            if (gamepad1.bWasPressed()) { alliance = Alliance.RED; tracker.setAlliance(alliance); gamepad1.rumble(200); }
+
             double x = Math.pow(gamepad1.left_stick_x, 3);
             double y = -Math.pow(gamepad1.left_stick_y, 3);
             double turn = Math.pow(gamepad1.right_stick_x, 3);
@@ -93,6 +97,7 @@ public class TurretAimTest extends LinearOpMode {
             } else {
                 telemetry.addLine(turret.isSteadyOnTarget() ? "LOCKED ON." : "Tracking, turning to the tags.");
             }
+            telemetry.addData("Looking at", (alliance == Alliance.RED ? "RED tags only (30-37)" : "BLUE tags only (38-45)") + ", X blue / B red");
             telemetry.addLine();
             if (tracker.hasTarget()) {
                 double tx = tracker.getAimTx();

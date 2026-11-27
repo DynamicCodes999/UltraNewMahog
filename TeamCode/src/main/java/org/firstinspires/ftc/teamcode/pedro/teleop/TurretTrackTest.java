@@ -94,11 +94,11 @@ public class TurretTrackTest extends LinearOpMode {
             tracker.update();
             motion.update();
 
-            telemetry.addLine("Turret track test is ready. X for blue, B for red.");
+            telemetry.addLine("Turret track test is ready. X for blue, B for red (also works after start).");
             telemetry.addLine(fromAuto ? "Starting where the auto ended. Don't move the turret by hand."
                     : "Point the turret straight forward.");
             telemetry.addLine();
-            telemetry.addData("Alliance", alliance);
+            telemetry.addData("Looking at", (alliance == Alliance.RED ? "RED tags only (30-37)" : "BLUE tags only (38-45)"));
             telemetry.addData("Turret encoder", turret.hasEncoder() ? "found, direction gets checked as it moves" : "NOT FOUND, angles are guesses");
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED"
                     : tracker.hasTarget() ? "sees the " + tracker.getTargetCell() + " cell" : "no tags in view");
@@ -122,6 +122,17 @@ public class TurretTrackTest extends LinearOpMode {
         String lastLearn = "";
 
         while (opModeIsActive()) {
+            // ---- Alliance: X blue, B red, any time. Tags of the other alliance are ignored. ----
+            if (gamepad1.xWasPressed() && alliance != Alliance.BLUE) alliance = Alliance.BLUE;
+            else if (gamepad1.bWasPressed() && alliance != Alliance.RED) alliance = Alliance.RED;
+            if (alliance != map.alliance()) {
+                tracker.setAlliance(alliance);
+                map = new FieldMap(alliance);
+                double[] hive = map.hiveCenter();
+                turret.setHiveFieldPosition(hive[0], hive[1]);
+                gamepad1.rumble(200);
+            }
+
             // ---- Drive ----
             double x = Math.pow(gamepad1.left_stick_x, 3);
             double y = -Math.pow(gamepad1.left_stick_y, 3);
@@ -217,6 +228,7 @@ public class TurretTrackTest extends LinearOpMode {
             if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED: " + turret.safetyStop());
             if (turret.encoderNote() != null) telemetry.addLine(turret.encoderNote());
             else if (turret.atRangeLimit()) telemetry.addLine("Turret is at the end of its range.");
+            telemetry.addData("Looking at", (alliance == Alliance.RED ? "RED tags only (30-37)" : "BLUE tags only (38-45)") + ", X blue / B red");
             telemetry.addData("Turret", "%s, at %.0f deg, %.1f deg off, encoder %s", turretWord(turret.getState()),
                     turret.getAngleDeg(), turret.getErrorDeg(), turret.encoderDirection());
             telemetry.addData("Camera", tracker.hasTarget() ? tracker.getTargetCell() + " cell (" + tracker.getUpCell() + " is up)" : "no tags");
