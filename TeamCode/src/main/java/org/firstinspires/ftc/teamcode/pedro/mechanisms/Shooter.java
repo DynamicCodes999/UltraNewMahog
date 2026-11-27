@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
@@ -16,6 +17,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
  *   "intake"   goBILDA 1150 RPM, reversed, 350 RPM
  *   "feeder"   goBILDA 1150 RPM, reversed, 150 RPM while intaking, full power while shooting
  *   "launcher" goBILDA 6000 RPM, reversed, PIDF velocity + full-power boost after each ball
+ *   "gate"     servo stick under the launcher: closed except while shooting (optional)
  * All three need their encoder cables plugged in.
  *
  * The launcher RPM is set from outside every loop, from the shot table.
@@ -31,11 +33,14 @@ public class Shooter {
     public static double FEEDER_SHOOT_POWER = 1.0;   // while shooting
     // Launcher
     public static double LAUNCHER_TICKS_PER_REV = 28;
-    public static double LAUNCHER_P = 60.0, LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
+    public static double LAUNCHER_P = 65.0, LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
     public static double BOOST_BELOW_RPM = 100;      // full power when this far below target
-    public static double AT_SPEED_TOLERANCE_RPM = 100;
+    public static double AT_SPEED_TOLERANCE_RPM = 150;
+    // Gate (same numbers as drivetest)
+    public static double GATE_CLOSED_POS = 0.2, GATE_OPEN_POS = 0.09;
 
     private final DcMotorEx intake, feeder, launcher;
+    private final Servo gate;   // null if it's not in the config
 
     private boolean intaking = false, ejecting = false, spinning = false, feeding = false;
     private double targetRpm = 2450;
@@ -62,7 +67,15 @@ public class Shooter {
         launcher.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER,
                 new PIDFCoefficients(LAUNCHER_P, LAUNCHER_I, LAUNCHER_D, LAUNCHER_F));
+
+        Servo g;
+        try { g = hardwareMap.get(Servo.class, "gate"); } catch (Exception e) { g = null; }
+        gate = g;
     }
+
+    public boolean hasGate() { return gate != null; }
+    /** The gate is open only while feeding balls into the launcher. */
+    public boolean isGateOpen() { return isFeeding(); }
 
     public void setIntaking(boolean on) { intaking = on; }
     public void setEjecting(boolean on) { ejecting = on; }
@@ -96,6 +109,7 @@ public class Shooter {
 
     /** Call once per loop. Each motor gets one command per loop so it doesn't stutter. */
     public void update() {
+        if (gate != null) gate.setPosition(outputsEnabled && isFeeding() ? GATE_OPEN_POS : GATE_CLOSED_POS);
         if (!outputsEnabled) {
             intake.setPower(0);
             feeder.setPower(0);
@@ -129,6 +143,7 @@ public class Shooter {
 
     public void stop() {
         intaking = ejecting = spinning = feeding = false;
+        if (gate != null) gate.setPosition(GATE_CLOSED_POS);
         intake.setPower(0);
         feeder.setPower(0);
         launcher.setPower(0);

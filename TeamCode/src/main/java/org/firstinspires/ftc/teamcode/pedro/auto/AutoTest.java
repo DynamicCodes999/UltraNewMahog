@@ -28,7 +28,7 @@ import java.util.Locale;
 
 /**
  * Tests the auto one piece at a time. Pick a test in INIT with the dpad and A.
- * Run them in number order. Only test 6 turns on the intake, feeder and launcher.
+ * Run them in number order. Only tests 6 and 9 turn on the intake, feeder and launcher.
  *
  * 1 Field position:   no motors, push the robot by hand. Shows the Pinpoint position, which zone
  *                     it's in, how far the flowers and park are, and when the auto would leave to park.
@@ -41,6 +41,8 @@ import java.util.Locale;
  * 7 Camera balls:     camera only. Finds pollen on the floor (needs color pipeline 1).
  * 8 Chase pollen:     drives to each pollen the camera sees, and turns to look around when it
  *                     sees none. Run 7 first.
+ * 9 Full route + systems: the full route for real. Shoots the preloads, picks up at the garden
+ *                     and a flower with the intake, and shoots each load. Run 3 and 6 first.
  */
 @Autonomous(name = "AutoTest", group = "auto")
 public class AutoTest extends LinearOpMode {
@@ -53,7 +55,8 @@ public class AutoTest extends LinearOpMode {
         BLOCKED_RECOVERY("5 Blocked recovery"),
         BALL_COUNTING("6 Ball counting (mechanisms on)"),
         CAMERA_BALLS("7 Camera balls (no driving)"),
-        CHASE_POLLEN("8 Chase pollen (drives)");
+        CHASE_POLLEN("8 Chase pollen (drives)"),
+        FULL_ROUTE_SYSTEMS("9 Full route + systems (shoots for real)");
         final String label;
         Test(String l) { label = l; }
         @Override public String toString() { return label; }
@@ -74,14 +77,20 @@ public class AutoTest extends LinearOpMode {
                 .prompt("alliance", new OptionPrompt<>("Alliance", Alliance.RED, Alliance.BLUE))
                 .showIf(() -> {
                     Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
-                    return t == Test.FIELD_POSITION || t == Test.FULL_ROUTE;
+                    return t == Test.FIELD_POSITION || t == Test.FULL_ROUTE || t == Test.FULL_ROUTE_SYSTEMS;
                 })
                 .prompt("start", new OptionPrompt<>("Start spot (put the robot here)", AutoSettings.StartSpot.class))
-                .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
+                .showIf(() -> {
+                    Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
+                    return t == Test.FULL_ROUTE || t == Test.FULL_ROUTE_SYSTEMS;
+                })
                 .prompt("chaseHow", new OptionPrompt<>("How should it go to the pollen?", ChaseHow.class))
                 .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.CHASE_POLLEN)
                 .prompt("stepMode", new BooleanPrompt("Wait for A after each stop?", true))
-                .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
+                .showIf(() -> {
+                    Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
+                    return t == Test.FULL_ROUTE || t == Test.FULL_ROUTE_SYSTEMS;
+                })
                 .showSummary();
 
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
@@ -95,6 +104,9 @@ public class AutoTest extends LinearOpMode {
         switch (test) {
             case FULL_ROUTE:
                 runFullRoute(alliance, start, hubs);
+                break;
+            case FULL_ROUTE_SYSTEMS:
+                runFullRouteSystems(alliance, start, hubs);
                 break;
             case CAMERA_BALLS:
                 runCameraBalls();
@@ -237,6 +249,272 @@ public class AutoTest extends LinearOpMode {
         while (opModeIsActive()) {   // hold at park
             follower.update();
             telemetry.addData("Finished", "%.1f s", clock.seconds());
+            telemetry.update();
+        }
+        follower.stop();
+    }
+
+
+    // ================= 9 FULL ROUTE + SYSTEMS =================
+
+    /** Launcher alone for at least this long before the gate opens and the feeder and intake push balls. */
+    public static double SPIN_UP_SEC = 1.0;
+    /** Fire anyway if the launcher still isn't at speed after this long (and say so). */
+    public static double SPIN_UP_MAX_SEC = 3.0;
+    /** Loops in a row at speed before firing (same as drivetest). */
+    public static int AT_SPEED_LOOPS = 3;
+    /** With the camera on the hive, wait up to this long for the turret to settle on the cell. */
+    public static double AIM_WAIT_SEC = 1.0;
+    /** A volley is over once no new shot comes for this long after the last one. */
+    public static double VOLLEY_DONE_SEC = 1.0;
+    /** ...or if nothing comes out at all for this long (empty or jammed). */
+    public static double NO_SHOT_GIVE_UP_SEC = 2.0;
+    /** Never feed longer than this in one volley. */
+    public static double VOLLEY_MAX_SEC = 5.0;
+    /** At a pickup spot, wait this long for a ball after getting there (less if one comes in). */
+    public static double PICKUP_WAIT_SEC = 1.5;
+    /** After a ball comes in, wait this long for another before moving on. */
+    public static double PICKUP_MORE_SEC = 0.6;
+
+    private enum Job { SHOOT, DRIVE, PICKUP, PARK }
+
+    private static class Step9 {
+        final String name; final Job job; final Pose pose; final double power; final boolean rollThrough;
+        Step9(String n, Job j, Pose p, double pw, boolean r) { name = n; job = j; pose = p; power = pw; rollThrough = r; }
+    }
+
+    private enum Phase { DRIVING, SPINNING_UP, AIMING, FIRING, WAITING_FOR_BALLS, DONE_HERE }
+
+    private void runFullRouteSystems(Alliance alliance, AutoSettings.StartSpot startSpot, List<LynxModule> hubs) {
+        Follower follower = makeFollower();
+        if (follower == null) { waitWithPedroMissing(); return; }
+        FieldMap map = new FieldMap(alliance);
+        AutoDrive drive = new AutoDrive(follower);
+        drive.addObstacle(map.frameZone());
+        drive.setShortcutZone(map.underHiveZone());
+        drive.setShortcutAllowed(true);
+        double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
+
+        Shooter shooter = new Shooter(hardwareMap);
+        BallCounter counter = new BallCounter();
+        HiveTracker tracker = new HiveTracker(hardwareMap, alliance);
+        Turret turret = new Turret(hardwareMap, "axon");
+        RobotMotion motion = new RobotMotion(hardwareMap, follower);
+        double[] hive = map.hiveCenter();
+        turret.setHiveFieldPosition(hive[0], hive[1]);
+
+        AutoSettings.Flower garden = AutoSettings.Flower.GARDEN;
+        Pose shootSpot = map.start(startSpot);
+        AutoSettings.Flower flower =
+                map.flower(AutoSettings.Flower.ALLIANCE_WALL).distance(shootSpot)
+                        <= map.flower(AutoSettings.Flower.SCORING_SIDE).distance(shootSpot)
+                        ? AutoSettings.Flower.ALLIANCE_WALL : AutoSettings.Flower.SCORING_SIDE;
+        Pose parkA = map.park(AutoSettings.ParkSpot.A), parkB = map.park(AutoSettings.ParkSpot.B);
+        Pose park = shootSpot.distance(parkA) <= shootSpot.distance(parkB) ? parkA : parkB;
+
+        Step9[] steps = {
+                new Step9("shoot the 4 preloads", Job.SHOOT, null, 0, false),
+                new Step9("drive to the garden", Job.DRIVE, map.flowerApproach(garden), fast, true),
+                new Step9("pick up at the garden", Job.PICKUP, map.flower(garden), slow, false),
+                new Step9("back to the start spot", Job.DRIVE, shootSpot, fast, false),
+                new Step9("shoot what it picked up", Job.SHOOT, null, 0, false),
+                new Step9("drive to " + flower, Job.DRIVE, map.flowerApproach(flower), fast, true),
+                new Step9("pick up at " + flower, Job.PICKUP, map.flower(flower), slow, false),
+                new Step9("back to the start spot", Job.DRIVE, shootSpot, fast, false),
+                new Step9("shoot what it picked up", Job.SHOOT, null, 0, false),
+                new Step9("park in the loading zone", Job.PARK, park, fast, false),
+        };
+
+        follower.setPose(map.start(startSpot));
+        while (opModeInInit()) {
+            follower.update();
+            tracker.update();
+            telemetry.addLine("Full route + systems. The launcher, feeder, intake and gate run for real.");
+            telemetry.addLine("Load the 4 preloads. Point the turret straight forward.");
+            telemetry.addLine();
+            telemetry.addData("Put the robot on", "%s %s", alliance, startSpot);
+            telemetry.addData("Gate", shooter.hasGate() ? "found" : "not in the config, balls can't be held back");
+            telemetry.addData("Camera", tracker.hasTarget() ? "sees the hive" : "can't see the hive yet");
+            telemetry.addData("Wait for A at each stop", stepMode ? "yes" : "no");
+            telemetry.addLine();
+            for (int n = 0; n < steps.length; n++) telemetry.addLine((n + 1) + ". " + steps[n].name);
+            telemetry.update();
+        }
+        if (isStopRequested()) return;
+        follower.setPose(map.start(startSpot));
+
+        ElapsedTime clock = new ElapsedTime();
+        ElapsedTime phaseTimer = new ElapsedTime();
+        ElapsedTime spinTimer = new ElapsedTime();   // how long the launcher has been on
+        int i = 0;
+        Phase phase = Phase.DRIVING;
+        boolean launcherOn = false, intakeOn = false;
+        int atSpeedLoops = 0, volleyStartShots = 0, pickupStartGrabs = 0;
+        String status = "starting", note = "";
+        boolean waitingForA = false;
+        boolean started = false;
+
+        while (opModeIsActive() && i < steps.length) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            follower.update();
+            drive.update();
+            motion.update();
+            tracker.update();
+            turret.update(tracker, motion, 0);
+            boolean aPressed = gamepad1.aWasPressed();
+            Step9 step = steps[i];
+
+            // ---- start a step ----
+            if (!started) {
+                started = true;
+                waitingForA = false;
+                phaseTimer.reset();
+                switch (step.job) {
+                    case SHOOT:
+                        if (!launcherOn) { launcherOn = true; spinTimer.reset(); }
+                        atSpeedLoops = 0;
+                        phase = Phase.SPINNING_UP;
+                        break;
+                    case DRIVE:
+                    case PICKUP:
+                    case PARK:
+                        intakeOn = step.job != Job.PARK || intakeOn;   // keep the intake on while moving so balls stay in
+                        // Spin the launcher up on the way back to shoot, so it's ready on arrival.
+                        boolean nextIsShot = i + 1 < steps.length && steps[i + 1].job == Job.SHOOT;
+                        if (nextIsShot && !launcherOn) { launcherOn = true; spinTimer.reset(); }
+                        if (!nextIsShot) launcherOn = false;
+                        drive.goTo(step.pose, step.power, step.rollThrough);
+                        phase = Phase.DRIVING;
+                        break;
+                }
+            }
+
+            // ---- run the step ----
+            boolean feeding = false;
+            boolean stepDone = false;
+            switch (phase) {
+                case DRIVING: {
+                    boolean shortStop = drive.stoppedShort() || drive.isStuck();
+                    if (drive.arrived() || shortStop || aPressed) {
+                        note = shortStop ? "stopped " + inchesFrom(follower.pose(), step.pose) + " short, counting it as there"
+                                : aPressed && !drive.arrived() ? "skipped with A" : "";
+                        if (!step.rollThrough || shortStop || aPressed) drive.holdHere();
+                        aPressed = false;
+                        if (step.job == Job.PICKUP) {
+                            pickupStartGrabs = counter.grabsTotal();
+                            phaseTimer.reset();
+                            phase = Phase.WAITING_FOR_BALLS;
+                        } else {
+                            phase = Phase.DONE_HERE;
+                        }
+                    }
+                    status = step.job == Job.PICKUP ? "creeping in with the intake on" : "driving, intake on";
+                    break;
+                }
+                case WAITING_FOR_BALLS: {
+                    int got = counter.grabsTotal() - pickupStartGrabs;
+                    boolean timeUp = got == 0 ? phaseTimer.seconds() > PICKUP_WAIT_SEC
+                            : counter.secSinceGrab() > PICKUP_MORE_SEC;
+                    status = String.format(Locale.US, "picking up, %d in so far", got);
+                    if (timeUp || counter.isFull() || aPressed) {
+                        note = got == 0 ? "picked up nothing it could count (it still shoots, the count can miss)"
+                                : "picked up " + got;
+                        aPressed = false;
+                        phase = Phase.DONE_HERE;
+                    }
+                    break;
+                }
+                case SPINNING_UP: {
+                    atSpeedLoops = shooter.isAtSpeed() ? atSpeedLoops + 1 : 0;
+                    boolean ready = spinTimer.seconds() >= SPIN_UP_SEC && atSpeedLoops >= AT_SPEED_LOOPS;
+                    boolean tooLong = spinTimer.seconds() > SPIN_UP_MAX_SEC;
+                    status = String.format(Locale.US, "spinning up the launcher (%.1f s)", spinTimer.seconds());
+                    if (ready || tooLong) {
+                        if (tooLong && !ready) note = String.format(Locale.US, "launcher only reached %.0f RPM, firing anyway", shooter.getLauncherRpm());
+                        phaseTimer.reset();
+                        phase = Phase.AIMING;
+                    }
+                    break;
+                }
+                case AIMING: {
+                    boolean aimed = !tracker.hasTarget() || turret.isSteadyOnTarget();
+                    status = "aiming the turret";
+                    if (aimed || phaseTimer.seconds() > AIM_WAIT_SEC) {
+                        volleyStartShots = counter.shotsTotal();
+                        counter.resetShotTimer();
+                        phaseTimer.reset();
+                        phase = Phase.FIRING;
+                    }
+                    break;
+                }
+                case FIRING: {
+                    feeding = true;   // gate open, feeder full, intake on
+                    int shot = counter.shotsTotal() - volleyStartShots;
+                    status = String.format(Locale.US, "shooting, %d out so far", shot);
+                    boolean done = (shot > 0 && counter.secSinceShot() > VOLLEY_DONE_SEC)
+                            || (shot == 0 && phaseTimer.seconds() > NO_SHOT_GIVE_UP_SEC)
+                            || phaseTimer.seconds() > VOLLEY_MAX_SEC || aPressed;
+                    if (done) {
+                        feeding = false;
+                        note = String.format(Locale.US, "shot %d (counted from the launcher slowing)", shot);
+                        counter.set(0);   // whatever was in there went out
+                        aPressed = false;
+                        phase = Phase.DONE_HERE;
+                    }
+                    break;
+                }
+                case DONE_HERE: {
+                    // Pickups and shots wait for A in step mode; drives just keep going.
+                    boolean stops = step.job != Job.DRIVE;
+                    waitingForA = stops && stepMode;
+                    status = waitingForA ? "done, press A for the next step" : "done";
+                    if (!stops || !stepMode || aPressed) stepDone = true;
+                    break;
+                }
+            }
+            if (step.job == Job.SHOOT && phase != Phase.FIRING && phase != Phase.DONE_HERE) intakeOn = i > 0;  // preloads: launcher alone first
+
+            // ---- mechanisms ----
+            shooter.setSpinning(launcherOn);
+            shooter.setIntaking(intakeOn);
+            shooter.setFeeding(feeding);
+            shooter.update();
+            counter.update(shooter);
+            PoseStorage.save(follower.pose(), turret.getAngleDeg());
+
+            if (stepDone) {
+                if (step.job == Job.SHOOT && i + 1 < steps.length && steps[i + 1].job != Job.SHOOT) {
+                    launcherOn = false;   // no need to keep it spinning on the way to a pickup
+                }
+                i++;
+                started = false;
+                if (i < steps.length && steps[i].job != Job.SHOOT) intakeOn = true;
+            }
+
+            telemetry.addData("Status", status);
+            telemetry.addData("Step", "%d of %d: %s", Math.min(i + 1, steps.length), steps.length,
+                    i < steps.length ? steps[i].name : "finished");
+            if (!note.isEmpty()) telemetry.addData("Last step", note);
+            if (phase == Phase.DRIVING) telemetry.addLine("A skips this step.");
+            telemetry.addData("Time", "%.1f s", clock.seconds());
+            telemetry.addLine();
+            telemetry.addData("Balls", counter.describe());
+            telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !launcherOn ? "off" : shooter.isAtSpeed() ? "at speed" : "spinning up",
+                    shooter.getLauncherRpm(), shooter.getTargetRpm());
+            telemetry.addData("Intake", feeding ? "on, feeding the launcher (gate open)" : intakeOn ? "on, holding balls (gate closed)" : "off");
+            telemetry.addData("Turret", "%s, %.1f deg off", turret.getState(), turret.getErrorDeg());
+            telemetry.addData("Camera", tracker.hasTarget() ? "sees the hive" : "can't see the hive");
+            telemetry.addLine();
+            telemetry.addData("Robot", inches(follower.pose()));
+            telemetry.addData("Path", drive.note());
+            telemetry.update();
+        }
+
+        shooter.stop();
+        turret.stop();
+        while (opModeIsActive()) {   // hold at park
+            follower.update();
+            telemetry.addData("Finished", "%.1f s. Everything is off.", clock.seconds());
             telemetry.update();
         }
         follower.stop();
