@@ -45,7 +45,7 @@ public class BallFinder {
     // ---- Camera on the turret (team robot). Height and tilt are in HiveTracker, and how far the
     // lens is left of the shooter is Turret.CAMERA_LEFT_OF_SHOOTER_IN. ----
     /** Turret spin center, forward and left of the robot center, inches. */
-    public static double TURRET_FORWARD_IN = 0, TURRET_LEFT_IN = 0;
+    public static double TURRET_FORWARD_IN = -8.75, TURRET_LEFT_IN = 0;   // turret is 8.75 in behind the robot center
     /**
      * Lens height with the camera tilted down at TILT_DOWN_POS, inches. The lens sits about 2 in
      * out from the tilt pivot (13.75 in high tilted 49 up, 12.25 level), so about 11.25 at 30 down.
@@ -53,7 +53,7 @@ public class BallFinder {
      */
     public static double CAMERA_HEIGHT_DOWN_IN = 11.25;
     /** Lens forward of the turret spin center with the turret facing straight ahead, inches. */
-    public static double CAMERA_FORWARD_ON_TURRET_IN = 0;
+    public static double CAMERA_FORWARD_ON_TURRET_IN = 1.75;
     public static double BALL_RADIUS_IN = 2.5;
     /** Limelight 3A half field of view. The lens sees about 54 deg across and 42 deg up and down. */
     public static double HALF_VFOV_DEG = 21, HALF_HFOV_DEG = 27;

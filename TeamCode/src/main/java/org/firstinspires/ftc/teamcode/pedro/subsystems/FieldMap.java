@@ -56,7 +56,7 @@ public class FieldMap {
     public static double[] FLOWER_SCORING_SIDE_TIP = {46.75, 137.7, 90};
 
     /** Robot center to the front edge of the intake, inches. Measure it. */
-    public static double INTAKE_FRONT_FROM_CENTER_IN = 9;
+    public static double INTAKE_FRONT_FROM_CENTER_IN = 7.5;   // measured on the school robot
     /** How far the intake front goes past the flower tip, inches. Raise it if it falls short. */
     public static double FLOWER_REACH_IN = 2;
     /** The approach point is this far back from the intake spot. The robot rolls through it. */

@@ -68,7 +68,7 @@ public class Turret {
     /** Turret power per deg/s of robot spin, to turn against it. To tune, spin the robot while
      *  locked and raise it until the turret stops lagging. It's about 1 / (turret deg/s at full
      *  power). Flip the sign if it makes things worse. */
-    public static double ROBOT_SPIN_FF = 0.0;
+    public static double ROBOT_SPIN_FF = 0.0015;
 
     // ---- Shoot while moving (needs encoder + Pedro) ----
     public static boolean LEAD_ENABLED = true;
@@ -142,7 +142,15 @@ public class Turret {
 
     // Where the hive was last seen
     private double seenBearingRobotDeg = 0;  // hive direction relative to robot when last seen
-    private double seenHeadingDeg = 0;       // robot IMU heading at that moment
+    private double seenHeadingDeg = 0;       // robot heading at that moment
+    /** Smoothed direction to the hive: turret angle plus robot heading, so it holds still while turning. */
+    private double worldBearingDeg = 0;
+    private int bearingJumps = 0;
+    private HiveTracker.Cell bearingCell = null;
+    /** How much of the old direction to keep each frame (0 = use only the newest frame). */
+    public static double BEARING_SMOOTHING = 0.3;
+    /** A frame this far from the smoothed direction is skipped once (a glitch), then accepted. */
+    public static double BEARING_JUMP_DEG = 10;
     private boolean hiveFieldKnown = false;
     private double hiveFieldX = 0, hiveFieldY = 0;
 
@@ -189,10 +197,29 @@ public class Turret {
             if (tracker.hasTarget() && tracker.isNewFrame()) {
                 // New frame: work out where the hive is from where the turret and robot were
                 // pointing when the frame was taken, not now, since they've moved since.
-                double tx = tracker.getAimTx() - cameraOffsetDeg(tracker.getTargetRangeIn());
+                // Turn this frame's raw angle into a direction to the hive that doesn't change when
+                // the robot or turret moves (turret angle + robot heading at the moment the frame
+                // was taken), then smooth that. Smoothing the camera angle itself would mix frames
+                // taken from different turret angles, which lags and swings while turning.
+                double tx = tracker.getRawTx() - cameraOffsetDeg(tracker.getTargetRangeIn());
                 double ageMs = tracker.getFrameAgeMs();
-                seenBearingRobotDeg = historyAngle(ageMs) - tx;   // hive direction, robot frame
-                seenHeadingDeg = historyHeading(ageMs, motion.getHeadingDeg());
+                double headingThen = historyHeading(ageMs, motion.getHeadingDeg());
+                double world = historyAngle(ageMs) - tx + headingThen;
+                boolean newCell = tracker.getTargetCell() != bearingCell;
+                bearingCell = tracker.getTargetCell();
+                double diff = world - worldBearingDeg;
+                if (!haveBearing || newCell) {
+                    worldBearingDeg = world;
+                    bearingJumps = 0;
+                } else if (Math.abs(diff) > BEARING_JUMP_DEG && bearingJumps < 1) {
+                    bearingJumps++;                       // one odd frame: skip it
+                } else {
+                    worldBearingDeg = Math.abs(diff) > BEARING_JUMP_DEG ? world
+                            : worldBearingDeg + (1 - BEARING_SMOOTHING) * diff;
+                    bearingJumps = 0;
+                }
+                seenHeadingDeg = headingThen;
+                seenBearingRobotDeg = worldBearingDeg - headingThen;   // hive direction, robot frame
                 haveBearing = true;
                 skipDerivative = true;
                 if (Math.abs(tx) > 0.5) lastSeenSide = Math.signum(tx);
