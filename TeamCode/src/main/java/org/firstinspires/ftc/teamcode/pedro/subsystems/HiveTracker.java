@@ -57,7 +57,7 @@ public class HiveTracker {
     /** Limelight lens height above the tiles, inches. */
     public static double CAMERA_HEIGHT_IN = 13.0;
     /** Limelight tilt up from level, degrees. */
-    public static double CAMERA_PITCH_DEG = 45.0;
+    public static double CAMERA_PITCH_DEG = 49.0;
 
     // ---------- Start of match ----------
     /** Field setup guide: at the start of each match the RED HIVE's audience-side cell is up. */
