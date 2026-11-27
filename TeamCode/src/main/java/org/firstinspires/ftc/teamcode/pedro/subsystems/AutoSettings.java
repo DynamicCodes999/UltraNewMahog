@@ -103,7 +103,7 @@ public class AutoSettings {
 
     /** Pretend mode only: whether the hive pretends to tip. */
     public enum PretendTip {
-        REALISTIC("Yes, every 8 pollen like the real hive", -1),
+        REALISTIC("Yes, like the real hive (3 pollen, then every 8)", -1),
         NEVER("No, it never tips", 0);
         public final String label; public final int afterVolley;
         PretendTip(String l, int v) { label = l; afterVolley = v; }

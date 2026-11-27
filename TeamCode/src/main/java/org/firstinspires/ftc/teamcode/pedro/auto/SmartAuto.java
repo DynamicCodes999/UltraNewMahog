@@ -70,8 +70,13 @@ public class SmartAuto extends LinearOpMode {
      */
     public static boolean PRETEND_MECHANISMS = true;
     public static int PRETEND_BALLS_PER_FLOWER = 4;   // flowers AND the garden start with 4 (manual 10.3.1)
-    /** Realistic pretend tip: 8 pollen in the up cell tips the hive, every time. */
-    public static int PRETEND_FIRST_TIP_POLLEN = 8, PRETEND_NEXT_TIP_POLLEN = 8;
+    /**
+     * Pollen it takes to tip the hive. The up cell starts the match with 3 nectar in it (field
+     * setup guide), so the first tip takes only 3 pollen: our 4 preloads tip it with one to spare.
+     * The new up cell starts empty, so every tip after that takes 8. Balls past a tip land in the
+     * new up cell and count toward the next one.
+     */
+    public static int FIRST_TIP_POLLEN = 3, NEXT_TIP_POLLEN = 8;
     /** Counts as stopped below this speed (in/s). */
     public static double PRETEND_SETTLED_SPEED = 2;
 
@@ -139,8 +144,6 @@ public class SmartAuto extends LinearOpMode {
     public static double CAMERA_DEAD_SEC = 1.0;
     /** With the camera lost, fire once the turret (or robot) points within this of the cell. */
     public static double BLIND_AIM_TOL_DEG = 2.0;
-    /** Pollen that tips the up cell (8 every time per the manual). Only used with the camera lost. */
-    public static int POLLEN_TO_TIP = 8;
     /** Start shooting this close to the spot if aimed and at speed. */
     public static double SHOOT_ON_ARRIVAL_IN = 6;
     public static double BACK_OFF_IN = 5;
@@ -165,7 +168,8 @@ public class SmartAuto extends LinearOpMode {
     private int chaseTries = 0;
     private int volleys = 0;
     private int pollenInUpCell = 0;
-    private int pollenToTip = PRETEND_FIRST_TIP_POLLEN;
+    /** Tips so far this match (pretend, seen by the camera, or guessed with the camera lost). */
+    private int tips = 0;
     private Pose chaseTarget = null;
     private int chaseStartBalls = 0;
 
@@ -321,7 +325,11 @@ public class SmartAuto extends LinearOpMode {
             shooter.setTargetRpm(solver.update(tracker, turret, motion));
             if (tracker.isNewFrame()) frameTimer.reset();
             if (pedro && !pretend()) updateBlind();
-            if (tracker.getUpCell() != lastUpCell) { lastUpCell = tracker.getUpCell(); pollenSinceTip = 0; }
+            if (tracker.getUpCell() != lastUpCell) {
+                if (lastUpCell != null && tracker.getUpCell() != null && !pretend()) tips++;   // the camera saw a tip
+                lastUpCell = tracker.getUpCell();
+                pollenSinceTip = 0;
+            }
 
             // ---- decide ----
             if (pedro && mustParkNow()) {
@@ -658,7 +666,7 @@ public class SmartAuto extends LinearOpMode {
         boolean tipNow;
         if (tipAfter < 0) {                       // realistic: count pollen in the up cell
             pollenInUpCell += n;
-            tipNow = pollenInUpCell >= pollenToTip;
+            tipNow = pollenInUpCell >= pollenToTip();
         } else {
             tipNow = !pretendTipped && tipAfter > 0 && volleys >= tipAfter;
         }
@@ -668,12 +676,14 @@ public class SmartAuto extends LinearOpMode {
             sinceTipTimer.reset();
             Cell now = upCell() == Cell.FAR ? Cell.AUDIENCE : Cell.FAR;
             tracker.forceUpCell(now);
-            tip = String.format(Locale.US, ". %d pollen tipped the hive (+20), %s cell is up",
-                    pollenInUpCell, now);
-            pollenInUpCell = 0;
-            pollenToTip = PRETEND_NEXT_TIP_POLLEN;
+            int need = pollenToTip();
+            int extra = tipAfter < 0 ? pollenInUpCell - need : 0;   // these land in the new up cell
+            tip = String.format(Locale.US, ". %d pollen tipped the hive (+20), %s cell is up%s",
+                    need, now, extra > 0 ? String.format(Locale.US, ", %d already in it", extra) : "");
+            tips++;
+            pollenInUpCell = Math.max(0, extra);
         } else if (tipAfter < 0) {
-            tip = String.format(Locale.US, " (%d of %d pollen to tip)", pollenInUpCell, pollenToTip);
+            tip = String.format(Locale.US, " (%d of %d pollen to tip)", pollenInUpCell, pollenToTip());
         }
         shotDone("pretend shot " + n + " (volley " + volleys + ")" + tip);
     }
@@ -852,18 +862,20 @@ public class SmartAuto extends LinearOpMode {
             pollenSinceTip += Math.max(0, volleyStartBalls - balls.balls());
             volleyStartBalls = -1;
         }
-        if (wasBlind && !pretend() && pollenSinceTip >= POLLEN_TO_TIP) {
-            // Can't see the hive, but 8 pollen tips it, so guess the other cell is up now.
+        int need = pollenToTip();
+        if (wasBlind && !pretend() && pollenSinceTip >= need) {
+            // Can't see the hive, but enough pollen went in to tip it, so guess the other cell is up now.
             Cell now = upCell() == Cell.FAR ? Cell.AUDIENCE : Cell.FAR;
             tracker.forceUpCell(now);
             blindForcedTip = true;
             lastUpCell = now;
-            pollenSinceTip = 0;
+            pollenSinceTip -= need;   // the extra balls are in the new up cell
+            tips++;
             tippedOnce = true;
             sinceTipTimer.reset();
             aimBlindAt(now);
             reason += String.format(Locale.US, ". Camera lost, but %d pollen went in, so guessing the %s cell is up",
-                    POLLEN_TO_TIP, now);
+                    need, now);
         }
         firing = false;
         forceFire = false;
@@ -1160,6 +1172,9 @@ public class SmartAuto extends LinearOpMode {
         }
         return tracker.isShotAllowed() && turret.isSteadyOnTarget() && shooter.isAtSpeed();
     }
+
+    /** 3 for the first tip (the up cell starts with 3 nectar), 8 after that. */
+    private int pollenToTip() { return tips == 0 ? FIRST_TIP_POLLEN : NEXT_TIP_POLLEN; }
 
     private Cell upCell() {
         Cell c = tracker.getUpCell();

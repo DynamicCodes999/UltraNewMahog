@@ -165,13 +165,13 @@ public class AutoTest extends LinearOpMode {
         Pose park = shootSpot.distance(parkA) <= shootSpot.distance(parkB) ? parkA : parkB;
 
         Leg[] legs = {
-                new Leg("shoot 4 preloads (pretend)", null, 0, false, true),
+                new Leg("shoot 4 preloads (pretend, the 3rd tips the hive)", null, 0, false, true),
                 new Leg("drive to the garden", map.flowerApproach(garden), fast, true, false),
                 new Leg("pick up at the garden (pretend)", map.flower(garden), slow, false, true),
-                new Leg("back to the start spot, shoot (pretend, tips at 8)", shootSpot, fast, false, true),
+                new Leg("back to the start spot, shoot at the new up cell (pretend, 5 of 8)", shootSpot, fast, false, true),
                 new Leg("drive to " + flower, map.flowerApproach(flower), fast, true, false),
                 new Leg("creep into " + flower + " (pretend pickup)", map.flower(flower), slow, false, true),
-                new Leg("back to the start spot, shoot (pretend)", shootSpot, fast, false, true),
+                new Leg("back to the start spot, shoot (pretend, tips again)", shootSpot, fast, false, true),
                 new Leg("park in the loading zone", park, fast, false, false),
         };
 
