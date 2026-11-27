@@ -350,8 +350,29 @@ public class Turret {
         power = TRACK_DIRECTION * searchDir * SEARCH_POWER;
     }
 
-    private double minAngle() { return hasEncoder() ? MIN_ANGLE_DEG : EST_MIN_ANGLE_DEG; }
-    private double maxAngle() { return hasEncoder() ? MAX_ANGLE_DEG : EST_MAX_ANGLE_DEG; }
+    private double minAngle() {
+        double m = hasEncoder() ? MIN_ANGLE_DEG : EST_MIN_ANGLE_DEG;
+        return Double.isNaN(rightLimitDeg) ? m : Math.max(m, -rightLimitDeg);
+    }
+    private double maxAngle() {
+        double m = hasEncoder() ? MAX_ANGLE_DEG : EST_MAX_ANGLE_DEG;
+        return Double.isNaN(leftLimitDeg) ? m : Math.min(m, leftLimitDeg);
+    }
+
+    private double leftLimitDeg = Double.NaN, rightLimitDeg = Double.NaN;
+
+    /**
+     * Keeps the turret within leftDeg to the left and rightDeg to the right of straight forward,
+     * on top of the wire limits, for when the cables can't take much turning. Tracking, search and
+     * odometry aiming all stop at these.
+     */
+    public void setRange(double leftDeg, double rightDeg) {
+        leftLimitDeg = Math.abs(leftDeg);
+        rightLimitDeg = Math.abs(rightDeg);
+    }
+
+    /** True when the turret is held at one end of its range (the target is past it). */
+    public boolean atRangeLimit() { return atWireLimit; }
 
     /**
      * For teleop after an auto, when the turret is wherever the auto left it instead of forward.

@@ -257,6 +257,11 @@ public class AutoTest extends LinearOpMode {
 
     // ================= 9 FULL ROUTE + SYSTEMS =================
 
+    /**
+     * Turret range in test 9, degrees from straight forward. Small, so the cables don't get pulled.
+     * Left has more room than right on this robot. From the start spot the hive is about 10 deg left.
+     */
+    public static double TURRET_LEFT_LIMIT_DEG = 45, TURRET_RIGHT_LIMIT_DEG = 25;
     /** Launcher alone for at least this long before the gate opens and the feeder and intake push balls. */
     public static double SPIN_UP_SEC = 1.0;
     /** Fire anyway if the launcher still isn't at speed after this long (and say so). */
@@ -299,6 +304,7 @@ public class AutoTest extends LinearOpMode {
         BallCounter counter = new BallCounter();
         HiveTracker tracker = new HiveTracker(hardwareMap, alliance);
         Turret turret = new Turret(hardwareMap, "axon");
+        turret.setRange(TURRET_LEFT_LIMIT_DEG, TURRET_RIGHT_LIMIT_DEG);
         RobotMotion motion = new RobotMotion(hardwareMap, follower);
         double[] hive = map.hiveCenter();
         turret.setHiveFieldPosition(hive[0], hive[1]);
@@ -334,6 +340,8 @@ public class AutoTest extends LinearOpMode {
             telemetry.addLine();
             telemetry.addData("Put the robot on", "%s %s", alliance, startSpot);
             telemetry.addData("Gate", shooter.hasGate() ? "found" : "not in the config, balls can't be held back");
+            telemetry.addData("Turret", "%.0f deg left to %.0f deg right of forward, %s", TURRET_LEFT_LIMIT_DEG, TURRET_RIGHT_LIMIT_DEG,
+                    turret.hasEncoder() ? "encoder found" : "NO ENCODER, the angle is only a guess");
             telemetry.addData("Camera", tracker.hasTarget() ? "sees the hive" : "can't see the hive yet");
             telemetry.addData("Wait for A at each stop", stepMode ? "yes" : "no");
             telemetry.addLine();
@@ -502,7 +510,8 @@ public class AutoTest extends LinearOpMode {
             telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !launcherOn ? "off" : shooter.isAtSpeed() ? "at speed" : "spinning up",
                     shooter.getLauncherRpm(), shooter.getTargetRpm());
             telemetry.addData("Intake", feeding ? "on, feeding the launcher (gate open)" : intakeOn ? "on, holding balls (gate closed)" : "off");
-            telemetry.addData("Turret", "%s, %.1f deg off", turret.getState(), turret.getErrorDeg());
+            telemetry.addData("Turret", "%s at %.0f deg (+ is left), %.1f deg off%s", turret.getState(), turret.getAngleDeg(),
+                    turret.getErrorDeg(), turret.atRangeLimit() ? ", at the end of its range" : "");
             telemetry.addData("Camera", tracker.hasTarget() ? "sees the hive" : "can't see the hive");
             telemetry.addLine();
             telemetry.addData("Robot", inches(follower.pose()));
