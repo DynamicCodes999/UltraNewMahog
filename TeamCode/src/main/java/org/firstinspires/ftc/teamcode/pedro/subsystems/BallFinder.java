@@ -35,7 +35,6 @@ public class BallFinder {
 
     // Tilt servo positions and the camera pitch each one gives. Measure these.
     public static double TILT_UP_POS = 0.5, TILT_DOWN_POS = 0.2;
-    public static double PITCH_UP_DEG = 25;      // same as HiveTracker.CAMERA_PITCH_DEG
     public static double PITCH_DOWN_DEG = -30;   // negative = looking down
     public static double TILT_MOVE_SEC = 0.2;    // servo travel plus one frame
 
@@ -82,7 +81,7 @@ public class BallFinder {
     /** Camera pitch while ball hunting. */
     private double floorPitch() {
         if (FIXED_FLOOR_CAMERA) return FIXED_PITCH_DEG;
-        return hasTilt() ? PITCH_DOWN_DEG : PITCH_UP_DEG;
+        return hasTilt() ? PITCH_DOWN_DEG : HiveTracker.CAMERA_PITCH_DEG;   // no tilt: stuck looking at the tags
     }
 
     /** The lowest ray the camera can see must point below the horizon to see the floor. */
