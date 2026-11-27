@@ -33,7 +33,8 @@ import java.util.List;
  *    Weaver only runs when something is in the way, and its paths are smooth curves.
  *  - SHORTCUT under the hive: the open floor under our hive is allowed only when that route
  *    saves at least SHORTCUT_MIN_GAIN_SEC and the auto says it's safe right now.
- *  - Stuck detection: the path is running but the robot isn't moving -> isStuck().
+ *  - Stuck detection: the robot stops getting CLOSER to the target -> isStuck(). (Speed alone
+ *    doesn't work: pushing on a box, the wheels and odometry jiggle and look like movement.)
  *  - Time estimates (for "is there time to do this and still park?") learn the robot's real
  *    average speed from every finished drive.
  */
@@ -56,23 +57,27 @@ public class AutoDrive {
     public static double STRAIGHT_CHECK_RADIUS_IN = 11;
     public static double ARRIVED_DEG = 5;
 
-    // Stuck = trying to move but speed stays below STUCK_SPEED for STUCK_SEC
-    public static double STUCK_SPEED_IN_PER_SEC = 3;
+    // Stuck = not getting at least STUCK_PROGRESS_IN closer to the target for STUCK_SEC
+    public static double STUCK_PROGRESS_IN = 1.0;
     public static double STUCK_SEC = 0.6;
     public static double STUCK_MIN_REMAINING_IN = 4;
-    /** Size of the no-go circle placed where we got stuck. */
-    public static double STUCK_OBSTACLE_RADIUS_IN = 10;
+    /** Size of the no-go circle placed where we got stuck (about a robot's half-width). */
+    public static double STUCK_OBSTACLE_RADIUS_IN = 8;
+    /** Forget a "something was in the way here" spot after this long (robots move away). */
+    public static double LEARNED_OBSTACLE_SEC = 6;
 
     private final Follower follower;
     private final List<Zone> fixedObstacles = new ArrayList<>();
     private final List<Zone> learnedObstacles = new ArrayList<>();
+    private final List<Long> learnedAt = new ArrayList<>();
     private double maxPower = 0.6;
     private double avgSpeed = START_AVG_SPEED_IN_PER_SEC;
 
     private Pose target = null;
     private double driveStartDist = 0;
     private final ElapsedTime driveTimer = new ElapsedTime();
-    private final ElapsedTime slowTimer = new ElapsedTime();
+    private final ElapsedTime progressTimer = new ElapsedTime();
+    private double bestDist = Double.MAX_VALUE;
     private boolean usedWeaver = false;
     private Zone shortcutZone = null;
     private boolean shortcutAllowed = false;
@@ -98,6 +103,11 @@ public class AutoDrive {
     public Zone shortcutZone() { return shortcutZone; }
     public void addObstacle(Zone z) { if (z != null) fixedObstacles.add(z); }
     public List<Zone> obstacles() {
+        // forget old blocked spots (the robot that was there has probably moved)
+        long now = System.nanoTime();
+        for (int i = learnedObstacles.size() - 1; i >= 0; i--) {
+            if ((now - learnedAt.get(i)) / 1e9 > LEARNED_OBSTACLE_SEC) { learnedObstacles.remove(i); learnedAt.remove(i); }
+        }
         List<Zone> all = new ArrayList<>(fixedObstacles);
         all.addAll(learnedObstacles);
         return all;
@@ -157,8 +167,13 @@ public class AutoDrive {
             path = path.with(((Foresight) follower.algorithm()).config.brakeAtEnd.at(false));
         }
         follower.follow(path);
+        startProgress();
+    }
+
+    private void startProgress() {
         driveTimer.reset();
-        slowTimer.reset();
+        progressTimer.reset();
+        bestDist = target == null ? Double.MAX_VALUE : follower.pose().distance(target);
     }
 
     /** A planned route: the Pedro path, its length, and its sample points (for zone checks). */
@@ -227,8 +242,9 @@ public class AutoDrive {
 
     /** Call once per loop after follower.update(). */
     public void update() {
-        if (target == null || !follower.isBusy()) { slowTimer.reset(); return; }
-        if (follower.velocity().linSpeed() > STUCK_SPEED_IN_PER_SEC) slowTimer.reset();
+        if (target == null) { progressTimer.reset(); return; }
+        double d = follower.pose().distance(target);
+        if (d < bestDist - STUCK_PROGRESS_IN) { bestDist = d; progressTimer.reset(); }   // made progress
     }
 
     public boolean isDriving() { return target != null && follower.isBusy(); }
@@ -240,7 +256,8 @@ public class AutoDrive {
         boolean close = passThrough
                 ? p.distance(target) < PASS_THROUGH_IN
                 : p.distance(target) < ARRIVED_IN && headingErr < ARRIVED_DEG;
-        boolean done = !follower.isBusy() || close;
+        // Pedro finished the path: only "arrived" if it actually got near (else it's stuck)
+        boolean done = close || (!follower.isBusy() && p.distance(target) < STUCK_MIN_REMAINING_IN);
         if (done && driveStartDist > 12 && driveTimer.seconds() > SETTLE_SEC) {
             // learn the real average speed (slow average so one weird drive doesn't wreck it)
             double measured = driveStartDist / Math.max(0.1, driveTimer.seconds() - SETTLE_SEC);
@@ -255,21 +272,31 @@ public class AutoDrive {
         return target == null ? 0 : follower.pose().distance(target);
     }
 
-    /** Path running but the robot hasn't moved for STUCK_SEC. */
+    /** Trying to get somewhere but not getting closer for STUCK_SEC (and not already there). */
     public boolean isStuck() {
-        return isDriving() && slowTimer.seconds() > STUCK_SEC
+        return target != null && progressTimer.seconds() > STUCK_SEC
                 && follower.pose().distance(target) > STUCK_MIN_REMAINING_IN
                 && driveTimer.seconds() > STUCK_SEC;
     }
 
-    /** Remember "something is in the way here" so the next Weaver plan goes around it. */
-    public void markBlockedAhead() {
+    /**
+     * Remember "something is in the way here" so the next plan goes around it.
+     * Returns false (adds nothing) if the blockage is AT the target: there's nothing to go around,
+     * so the caller should just back off and try the same spot again.
+     */
+    public boolean markBlockedAhead() {
         Pose p = follower.pose();
         double dir = target == null ? p.heading() : Math.atan2(target.y() - p.y(), target.x() - p.x());
         double ahead = FieldMap.ROBOT_LENGTH_IN / 2 + STUCK_OBSTACLE_RADIUS_IN;
-        learnedObstacles.add(new CircleZone(new Point(p.x() + ahead * Math.cos(dir), p.y() + ahead * Math.sin(dir)),
-                STUCK_OBSTACLE_RADIUS_IN));
-        if (learnedObstacles.size() > 4) learnedObstacles.remove(0);
+        Point c = new Point(p.x() + ahead * Math.cos(dir), p.y() + ahead * Math.sin(dir));
+        if (target != null && Math.hypot(target.x() - c.getX(), target.y() - c.getY())
+                < STUCK_OBSTACLE_RADIUS_IN + STRAIGHT_CHECK_RADIUS_IN) {
+            return false;
+        }
+        learnedObstacles.add(new CircleZone(c, STUCK_OBSTACLE_RADIUS_IN));
+        learnedAt.add(System.nanoTime());
+        if (learnedObstacles.size() > 4) { learnedObstacles.remove(0); learnedAt.remove(0); }
+        return true;
     }
 
     /** Back straight away from the blockage a few inches. */
@@ -281,8 +308,7 @@ public class AutoDrive {
         follower.follow(withSpeed(line(p, back).constant(p.heading()), maxPower));
         target = back;
         passThrough = false;
-        driveTimer.reset();
-        slowTimer.reset();
+        startProgress();
         lastBlockedTarget = savedTarget;
     }
     private Pose lastBlockedTarget = null;

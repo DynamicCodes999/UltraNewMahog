@@ -12,6 +12,7 @@ import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.skeletonarmy.marrow.prompts.BooleanPrompt;
 import com.skeletonarmy.marrow.prompts.OptionPrompt;
 import com.skeletonarmy.marrow.prompts.Prompter;
 import com.skeletonarmy.marrow.prompts.ValuePrompt;
@@ -84,6 +85,8 @@ public class AutoTest extends LinearOpMode {
                 })
                 .prompt("start", new OptionPrompt<>("START SPOT - place the robot here", AutoSettings.StartSpot.class))
                 .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
+                .prompt("stepMode", new BooleanPrompt("STOP AT EACH STEP? (press A to go on - easy to watch)", true))
+                .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
                 .showSummary();
 
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
@@ -91,6 +94,7 @@ public class AutoTest extends LinearOpMode {
         int distance = prompter.getOrDefault("distance", 24);
         Alliance alliance = prompter.getOrDefault("alliance", Alliance.RED);
         AutoSettings.StartSpot start = prompter.getOrDefault("start", AutoSettings.StartSpot.AUDIENCE_WALL);
+        stepMode = prompter.getOrDefault("stepMode", true);
 
         switch (test) {
             case FULL_ROUTE:
@@ -184,7 +188,11 @@ public class AutoTest extends LinearOpMode {
                 if (!leg.rollThrough) drive.holdHere();
             }
             // Pretend shoot/grab = "come to a full stop" (an event, not a timer)
-            boolean done = !leg.stopHere || follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED;
+            boolean settled = follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED;
+            boolean done = !leg.stopHere || (settled && (!stepMode || gamepad1.aWasPressed()));
+            if (pausing && leg.stopHere && settled && stepMode) {
+                telemetry.addLine(">>> DONE: " + leg.name + "  -- press A for the next step");
+            }
             if (pausing && done) {
                 i++;
                 pausing = false;
@@ -243,6 +251,12 @@ public class AutoTest extends LinearOpMode {
     }
 
     // ---------------- LINE / WEAVER / STUCK ----------------
+    /** FULL ROUTE: wait for A at every stop (pretend shoot / pretend grab). */
+    private boolean stepMode = true;
+
+    /** BLOCKED RECOVERY: after this many stucks on one leg, stop and wait for A. */
+    public static int MAX_STUCK_PER_LEG = 3;
+
     private void runDriveTest(Test test, int distance, List<LynxModule> hubs) {
         Follower follower;
         try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
@@ -266,7 +280,7 @@ public class AutoTest extends LinearOpMode {
             telemetry.addLine(test == Test.AVOID_OBSTACLE
                     ? "Drives " + distance + " in forward and back, going AROUND a pretend 10 in circle in the middle."
                     : test == Test.BLOCKED_RECOVERY
-                    ? "Drives forward slowly. Block it: watch for STUCK -> back off -> re-plan."
+                    ? "Drives forward slowly. Put a box in the way: STUCK -> back off -> re-plan. 3 stucks = gives up (A = retry)."
                     : "Drives " + distance + " in forward, then back. Repeats. Check the end error.");
             telemetry.addLine("Clear space " + (distance + 12) + " in in front of the robot.");
             telemetry.update();
@@ -275,21 +289,45 @@ public class AutoTest extends LinearOpMode {
 
         boolean forward = true;
         drive.goTo(b);
-        int legs = 0, stucks = 0;
+        int legs = 0, stucks = 0, stuckThisLeg = 0;
+        boolean backingOff = false, givenUp = false;
         String lastEnd = "-";
         while (opModeIsActive()) {
             for (LynxModule hub : hubs) hub.clearBulkCache();
             follower.update();
             drive.update();
 
-            if (test == Test.BLOCKED_RECOVERY && drive.isStuck()) {
+            if (givenUp) {
+                // Blocked too many times on this leg: wait for the person to clear the way
+                if (gamepad1.aWasPressed()) {
+                    givenUp = false;
+                    stuckThisLeg = 0;
+                    drive.goTo(forward ? b : a);
+                    lastEnd = "A pressed: trying again";
+                }
+            } else if (backingOff) {
+                // Finish backing off, THEN re-plan (never re-plan while still moving back)
+                if (drive.arrived() && follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED) {
+                    backingOff = false;
+                    drive.goTo(forward ? b : a);
+                    lastEnd += " -> re-planned" + (drive.lastUsedWeaver() ? " AROUND it" : " (straight, same way)");
+                }
+            } else if (test == Test.BLOCKED_RECOVERY && drive.isStuck()) {
                 stucks++;
-                drive.markBlockedAhead();
-                drive.backOff(AutoDrive.STUCK_OBSTACLE_RADIUS_IN / 2);
-                lastEnd = "STUCK #" + stucks + ": backed off, will re-plan around it";
-                while (opModeIsActive() && !drive.arrived()) { follower.update(); drive.update(); }
-                drive.goTo(forward ? b : a);
+                stuckThisLeg++;
+                if (stuckThisLeg > MAX_STUCK_PER_LEG) {
+                    drive.holdHere();
+                    givenUp = true;
+                    lastEnd = "STUCK " + stuckThisLeg + " times on this leg: GAVE UP. Clear the way, press A";
+                } else {
+                    boolean marked = drive.markBlockedAhead();
+                    drive.backOff(SmartAuto.BACK_OFF_IN);
+                    backingOff = true;
+                    lastEnd = "STUCK #" + stucks + ": backing off"
+                            + (marked ? ", will go around it" : " (blocked at the target: will retry the same way)");
+                }
             } else if (drive.arrived() && !drive.isDriving()) {
+                stuckThisLeg = 0;
                 Pose p = follower.pose(), t = forward ? b : a;
                 lastEnd = String.format(Locale.US, "leg %d end error: %.2f in, %.1f deg", ++legs,
                         p.distance(t), Math.toDegrees(p.heading() - t.heading()));
@@ -299,7 +337,10 @@ public class AutoTest extends LinearOpMode {
 
             Pose p = follower.pose();
             telemetry.addData("Pose", "x %.1f  y %.1f  h %.1f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("Going", forward ? "forward" : "back");
+            telemetry.addData("Going", (forward ? "forward" : "back")
+                    + (givenUp ? "  - GAVE UP (press A)" : backingOff ? "  - BACKING OFF" : drive.isStuck() ? "  - STUCK" : ""));
+            if (test == Test.BLOCKED_RECOVERY)
+                telemetry.addData("Getting closer?", "%.1f in to go", drive.distanceToTarget());
             telemetry.addData("Path", drive.lastUsedWeaver() ? "Weaver (around obstacles)" : "straight line");
             telemetry.addData("Obstacles", drive.obstacles().size());
             telemetry.addData("Speed", "%.1f in/s  (learned avg %.0f)", follower.velocity().linSpeed(), drive.learnedAvgSpeed());
