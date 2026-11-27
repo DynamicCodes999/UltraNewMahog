@@ -101,12 +101,11 @@ public class drivetest extends LinearOpMode {
     // TUNE on the robot: Y flips closed/open, dpad up/down nudges whichever one it's at by
     // GATE_STEP. Telemetry shows both numbers: copy them into GATE_CLOSED_POS / GATE_OPEN_POS.
     private Servo gate;                                        // null if not in the config
-    private static final double GATE_CLOSED_POS = 0.01;      //  HOLD POSOTION
-    private static final double GATE_OPEN_POS = 0.1;         // was 0.62, then 0.53
+    private static final double GATE_CLOSED_POS = 0.2;      //  0.3
+    private static final double GATE_OPEN_POS = 0.09;         // 0.09
     private static final double GATE_STEP = 0.01;              // one dpad tap (~2-3 deg); hold dpad to keep going
     private static final double GATE_REPEAT_SEC = 0.2;         // while dpad is held, one more step this often
     private final ElapsedTime gateRepeatTimer = new ElapsedTime();
-    private int gateTaps = 0;                                  // shows in telemetry: proves the dpad is read
     private double gateClosedPos = GATE_CLOSED_POS, gateOpenPos = GATE_OPEN_POS;   // live-tuned copies
     private boolean lastDpadUp = false, lastDpadDown = false;
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
@@ -159,7 +158,16 @@ public class drivetest extends LinearOpMode {
         rightBack.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         rightFront.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
-        telemetry.addLine(gate == null ? "Ready. (no \"gate\" servo in the config: gate code is off)" : "Ready.");
+        telemetry.addLine("Drive test is ready.");
+        if (gate == null) telemetry.addLine("No \"gate\" servo in the config, so the gate is off.");
+        if (turretEncoder == null) telemetry.addLine("No \"turretEncoder\" in the config, so the turret can't hold its angle.");
+        telemetry.addLine();
+        telemetry.addLine("Left stick drives, right stick turns.");
+        telemetry.addLine("Left trigger: shoot on/off. Right bumper: intake on/off.");
+        telemetry.addLine("Hold left bumper to spit balls out.");
+        telemetry.addLine("Dpad left/right: nudge the turret.");
+        telemetry.addLine("Y: open/close the gate. Dpad up/down: adjust the gate.");
+        telemetry.addLine("Hold A, B or X to run only the launcher, feeder or intake.");
         telemetry.update();
 
         waitForStart();
@@ -269,7 +277,6 @@ public class drivetest extends LinearOpMode {
             if (newPress || ((dpadUp || dpadDown) && gateRepeatTimer.seconds() > GATE_REPEAT_SEC)) {
                 nudge = dpadUp ? GATE_STEP : -GATE_STEP;
                 gateRepeatTimer.reset();
-                gateTaps++;
                 gamepad1.rumble(50);
             }
             lastDpadUp = dpadUp;
@@ -335,26 +342,39 @@ public class drivetest extends LinearOpMode {
                 feederMotor.setPower(feederPower);
             }
 
-            telemetry.addData("Test: launcher (A) / feeder (B) / intake (X)",
-                    (gamepad1.a ? "LAUNCHER " : "") + (gamepad1.b ? "FEEDER " : "") + (gamepad1.x ? "INTAKE" : ""));
-            telemetry.addData("Ejecting (LB)", ejecting);
-            telemetry.addData("Intake RPM", "%.0f / %.0f", Math.abs(intakeMotor.getVelocity()) * 60.0 / INTAKE_TICKS_PER_REV, INTAKE_RPM);
-            telemetry.addData("Intaking", intaking);
-            telemetry.addData("Launcher", launching ? (launcherAtSpeed ? "AT SPEED" : "SPINNING UP") : "OFF");
-            telemetry.addData("Gate (Y)", gate == null ? "not configured"
-                    : String.format("%s  (pos %.3f)", gateOpen ? "OPEN - balls go up" : "CLOSED",
-                    gateOpen ? gateOpenPos : gateClosedPos));
-            telemetry.addData("Gate tune (dpad up/down)", "CLOSED %.3f   OPEN %.3f  <- copy into the code  (steps: %d)",
-                    gateClosedPos, gateOpenPos, gateTaps);
-            telemetry.addData("Launcher RPM", "%.0f / %.0f%s", launcherRpm, LAUNCHER_TARGET_RPM, boosting ? "  BOOST" : "");
-            telemetry.addData("Feeder RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
-            telemetry.addData("Turret power", turretPower);
-            telemetry.addData("Turret lock", turretEncoder == null ? "stop only (no encoder)"
-                    : turretHoldBroken ? "HOLD OFF: flip TURRET_HOLD_DIRECTION"
-                    : String.format("holding %.1f deg (now %.1f)", turretHoldAngle, turretAngle));
-            telemetry.addData("Drive (y)", y);
-            telemetry.addData("Strafe (x)", x);
-            telemetry.addData("Turn (rz)", rz);
+            String doing;
+            if (ejecting) doing = "spitting balls out";
+            else if (launching) doing = launcherAtSpeed ? "shooting" : "spinning up the launcher";
+            else if (intaking) doing = "intaking";
+            else doing = "driving";
+            String testing = (gamepad1.a ? "launcher " : "") + (gamepad1.b ? "feeder " : "") + (gamepad1.x ? "intake" : "");
+            if (!testing.isEmpty()) doing += ", testing only the " + testing.trim().replace(" ", " and ");
+            telemetry.addData("Status", doing);
+            telemetry.addLine();
+
+            telemetry.addData("Launcher", "%.0f of %.0f RPM%s", launcherRpm, LAUNCHER_TARGET_RPM,
+                    !launcherOn ? ", off" : boosting ? ", full power to catch up" : launcherAtSpeed ? ", at speed" : "");
+            telemetry.addData("Intake", "%.0f of %.0f RPM", Math.abs(intakeMotor.getVelocity()) * 60.0 / INTAKE_TICKS_PER_REV, INTAKE_RPM);
+            telemetry.addData("Feeder", "%.0f RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
+            telemetry.addLine();
+
+            if (gate == null) {
+                telemetry.addData("Gate", "not in the config");
+            } else {
+                telemetry.addData("Gate", "%s (%.3f)", gateOpen ? "open, balls go up" : "closed",
+                        gateOpen ? gateOpenPos : gateClosedPos);
+                telemetry.addData("Gate settings", "closed %.3f, open %.3f (copy into the code after tuning)",
+                        gateClosedPos, gateOpenPos);
+            }
+            telemetry.addLine();
+
+            if (turretEncoder == null) {
+                telemetry.addData("Turret", "no encoder, just stops between nudges");
+            } else if (turretHoldBroken) {
+                telemetry.addData("Turret", "hold turned off: it pushed the wrong way. Flip TURRET_HOLD_DIRECTION.");
+            } else {
+                telemetry.addData("Turret", "at %.1f deg, holding %.1f deg", turretAngle, turretHoldAngle);
+            }
             telemetry.update();
         }
     }
