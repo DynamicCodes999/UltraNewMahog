@@ -635,7 +635,7 @@ public class AutoTest extends LinearOpMode {
 
     private void runBallCounter(List<LynxModule> hubs) {
         Shooter shooter = new Shooter(hardwareMap);
-        BallCounter counter = new BallCounter(hardwareMap);
+        BallCounter counter = new BallCounter();
         while (opModeInInit()) {
             telemetry.addLine("Ball counting. No driving.");
             telemetry.addLine("RB: intake on/off.  LT: launcher on/off.  Hold RT: feed (shoot).");
@@ -656,10 +656,6 @@ public class AutoTest extends LinearOpMode {
             double rpm = shooter.getLauncherRpm();
             if (!shooter.isFeeding()) minRpm = rpm; else minRpm = Math.min(minRpm, rpm);
             telemetry.addData("Count", counter.describe());
-            telemetry.addData("Loaded sensor", !counter.hasLoadedSensor() ? "not in the config ('loadedSensor')"
-                    : (counter.isLoaded() ? "ball waiting, " : "empty, ") + counter.loadedColorText());
-            telemetry.addData("Grabs counted by", counter.grabMethod()
-                    + (counter.hasSensor() ? (counter.sensorSeesBall() ? " (sees a ball)" : " (clear)") : ""));
             telemetry.addLine();
             telemetry.addData("Launcher", "%.0f of %.0f RPM", rpm, shooter.getTargetRpm());
             telemetry.addData("Lowest while feeding", "%.0f RPM (dropped %.0f)", minRpm, shooter.getTargetRpm() - minRpm);

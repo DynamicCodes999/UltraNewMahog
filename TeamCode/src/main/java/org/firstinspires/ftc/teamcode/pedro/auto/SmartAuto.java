@@ -110,6 +110,14 @@ public class SmartAuto extends LinearOpMode {
     public static double SHOOT_EST_SEC = 1.5;
     /** Creep speed into the flower. */
     public static double INTAKE_POWER = 0.35;
+    /**
+     * The flower spot is a little past the tip, so the bumper often stops against the flower before
+     * Pedro gets there. Stopped (under CREEP_STOPPED_SPEED in/s for CREEP_STOPPED_SEC) or creeping
+     * longer than CREEP_MAX_SEC counts as in the flower, and then it holds still instead of pushing.
+     */
+    public static double CREEP_STOPPED_SPEED = 1.5;
+    public static double CREEP_STOPPED_SEC = 0.3;
+    public static double CREEP_MAX_SEC = 2.0;
     /** Turn the intake on this far before reaching the flower. */
     public static double INTAKE_EARLY_IN = 14;
     /** At a flower, no new ball for this long means it's empty. */
@@ -216,6 +224,7 @@ public class SmartAuto extends LinearOpMode {
     private Cell lastUpCell = null;
     private final ElapsedTime noTagTimer = new ElapsedTime();
     private final ElapsedTime noGrabTimer = new ElapsedTime();
+    private final ElapsedTime creepMovingTimer = new ElapsedTime();
     private boolean creepDone = false;
     private int lastGrabs = 0;
     private Step resumeStep = null;
@@ -242,7 +251,6 @@ public class SmartAuto extends LinearOpMode {
         turret = new Turret(hardwareMap, "axon");
         shooter = new Shooter(hardwareMap);
         shooter.setOutputsEnabled(!pretend());
-        balls = new BallCounter(hardwareMap);   // uses "ballSensor" if it's configured
         ballFinder = new BallFinder(hardwareMap, tracker.getLimelight());
         ShotTable table = new ShotTable();
         solver = new ShotSolver(table);
@@ -519,13 +527,8 @@ public class SmartAuto extends LinearOpMode {
             return;
         }
 
-        // Done when the count hits zero or the loaded sensor sees nothing left.
+        // Done when the count hits zero.
         if (balls.isEmpty()) { shotDone("all balls shot"); return; }
-        if (balls.confirmedEmptyWhileShooting(firing)) {
-            balls.set(0);
-            shotDone("loaded sensor sees nothing left");
-            return;
-        }
 
         // Tags hidden, maybe a robot in the way.
         if (tracker.hasTarget()) noTagTimer.reset();
@@ -580,7 +583,7 @@ public class SmartAuto extends LinearOpMode {
     private void runIntake() {
         shooter.setIntaking(true);
         if (pretend()) { runPretendIntake(); return; }
-        if (!creepDone && drive.arrived()) { creepDone = true; noGrabTimer.reset(); }
+        if (!creepDone && inFlower()) { creepDone = true; noGrabTimer.reset(); }
         if (balls.grabsTotal() != lastGrabs) { lastGrabs = balls.grabsTotal(); noGrabTimer.reset(); }
 
         // Short on time: shoot what we have instead of waiting for a full load.
@@ -623,6 +626,23 @@ public class SmartAuto extends LinearOpMode {
         }
     }
 
+    /**
+     * True once the robot is in the flower: Pedro got there, or the robot stopped against the
+     * flower, or it has crept for CREEP_MAX_SEC. In the last two cases it holds where it is, so it
+     * doesn't keep pushing and twitching against the flower.
+     */
+    private boolean inFlower() {
+        if (drive.arrived()) return true;
+        if (follower.velocity().linSpeed() > CREEP_STOPPED_SPEED) creepMovingTimer.reset();
+        boolean stopped = stepTimer.seconds() > 0.5 && creepMovingTimer.seconds() > CREEP_STOPPED_SEC;
+        if (stopped || drive.isStuck() || stepTimer.seconds() > CREEP_MAX_SEC) {
+            drive.holdHere();
+            note(stopped ? "stopped against " + currentFlower + ", holding here" : "crept long enough into " + currentFlower + ", holding here");
+            return true;
+        }
+        return false;
+    }
+
     /** Pretend shot: once the robot is stopped at the spot, every ball counts as fired. */
     private void runPretendShoot(boolean pedro) {
         if (pedro && tipMovesUs()) {
@@ -660,7 +680,7 @@ public class SmartAuto extends LinearOpMode {
 
     /** Pretend intake: once the robot reaches the flower, it takes what the flower has. */
     private void runPretendIntake() {
-        if (!drive.arrived()) { why = "creeping into " + currentFlower; return; }
+        if (!inFlower()) { why = "creeping into " + currentFlower; return; }
         int left = pretendFlowerBalls.containsKey(currentFlower)
                 ? pretendFlowerBalls.get(currentFlower) : PRETEND_BALLS_PER_FLOWER;
         int took = 0;
@@ -1149,6 +1169,7 @@ public class SmartAuto extends LinearOpMode {
     private void enter(Step s, String reason) {
         if (s != Step.SHOOT && s != Step.JAM_CLEAR) firing = false;
         if (s == Step.SHOOT) noTagTimer.reset();
+        if (s == Step.INTAKE) creepMovingTimer.reset();
         step = s;
         stepTimer.reset();
         note(reason);
@@ -1175,8 +1196,7 @@ public class SmartAuto extends LinearOpMode {
         }
         telemetry.addLine();
 
-        telemetry.addData("Balls", balls.describe() + (pretend() ? " (pretend)" : ", counted by " + balls.grabMethod()));
-        if (balls.hasLoadedSensor()) telemetry.addData("Launcher", balls.isLoaded() ? "ball waiting" : "empty");
+        telemetry.addData("Balls", balls.describe() + (pretend() ? " (pretend)" : ", counted from the motors"));
         telemetry.addData("Trips", "%d of %s, now %s, empty: %s", tripsDone,
                 settings.trips.count == 99 ? "max" : String.valueOf(settings.trips.count),
                 currentFlower == null ? "-" : currentFlower, emptyAt.isEmpty() ? "none" : emptyAt.keySet());
