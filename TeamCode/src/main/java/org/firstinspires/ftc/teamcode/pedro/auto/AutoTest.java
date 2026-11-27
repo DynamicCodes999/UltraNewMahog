@@ -49,6 +49,9 @@ import java.util.Locale;
  *                      robot can tell when it shot a ball / grabbed a ball.
  *  7 CAMERA BALLS      Camera only. Finds pollen on the floor (needs color pipeline 1 + a camera
  *                      that can see the floor).
+ *  8 CHASE POLLEN      DRIVES. Sees pollen on the floor, then goes to it: either turns to face it
+ *                      and drives straight forward, or drives at it turning on the way (menu).
+ *                      Run 7 first so the distances are right.
  */
 @Autonomous(name = "AutoTest", group = "auto")
 public class AutoTest extends LinearOpMode {
@@ -60,7 +63,8 @@ public class AutoTest extends LinearOpMode {
         AVOID_OBSTACLE("4 AVOID OBSTACLE - must drive around a pretend obstacle"),
         BLOCKED_RECOVERY("5 BLOCKED RECOVERY - block it, it should back off + re-plan"),
         BALL_COUNTING("6 BALL COUNTING - MECHANISMS ON, counts shots + grabs"),
-        CAMERA_BALLS("7 CAMERA BALLS - camera finds pollen on the floor");
+        CAMERA_BALLS("7 CAMERA BALLS - camera finds pollen on the floor"),
+        CHASE_POLLEN("8 CHASE POLLEN - DRIVES to pollen the camera sees");
         final String label;
         Test(String l) { label = l; }
         @Override public String toString() { return label; }
@@ -85,6 +89,8 @@ public class AutoTest extends LinearOpMode {
                 })
                 .prompt("start", new OptionPrompt<>("START SPOT - place the robot here", AutoSettings.StartSpot.class))
                 .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
+                .prompt("chaseHow", new OptionPrompt<>("HOW TO GO TO THE POLLEN", ChaseHow.class))
+                .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.CHASE_POLLEN)
                 .prompt("stepMode", new BooleanPrompt("STOP AT EACH STEP? (press A to go on - easy to watch)", true))
                 .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
                 .showSummary();
@@ -95,6 +101,7 @@ public class AutoTest extends LinearOpMode {
         Alliance alliance = prompter.getOrDefault("alliance", Alliance.RED);
         AutoSettings.StartSpot start = prompter.getOrDefault("start", AutoSettings.StartSpot.AUDIENCE_WALL);
         stepMode = prompter.getOrDefault("stepMode", true);
+        ChaseHow chaseHow = prompter.getOrDefault("chaseHow", ChaseHow.TURN_THEN_DRIVE);
 
         switch (test) {
             case FULL_ROUTE:
@@ -102,6 +109,9 @@ public class AutoTest extends LinearOpMode {
                 break;
             case CAMERA_BALLS:
                 runBallFinder(hubs);
+                break;
+            case CHASE_POLLEN:
+                runChasePollen(chaseHow, hubs);
                 break;
             case DRIVE_STRAIGHT:
             case AVOID_OBSTACLE:
@@ -263,6 +273,194 @@ public class AutoTest extends LinearOpMode {
             telemetry.update();
         }
         limelight.stop();
+    }
+
+    // ---------------- CHASE POLLEN (camera + driving) ----------------
+    enum ChaseHow {
+        TURN_THEN_DRIVE("TURN to face it, then drive straight forward"),
+        DRIVE_AT_IT("DRIVE at it, turning on the way (faster)");
+        final String label;
+        ChaseHow(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    /** Robot center stops this far from the ball (about half the robot length = bumper touching it). */
+    public static double CHASE_STOP_FROM_CENTER_IN = 9;
+    public static double CHASE_POWER = 0.5;
+    /** Must see the ball this many pictures in a row before going (ignores one-frame flickers). */
+    public static int CHASE_FRAMES_TO_TRUST = 3;
+    /** Turn is done when facing the ball within this, for CHASE_TURN_SETTLE_SEC. */
+    public static double CHASE_TURN_TOL_DEG = 3, CHASE_TURN_SETTLE_SEC = 0.25;
+    /** While driving: move the target if the camera sees the ball this much elsewhere... */
+    public static double CHASE_RETARGET_IN = 3;
+    /** ...but only while the ball is farther than this (closer, it drops out of the camera's view). */
+    public static double CHASE_STOP_LOOKING_IN = 20;
+    public static double CHASE_RETARGET_EVERY_SEC = 0.3;
+
+    private enum ChaseStep { LOOK, TURN, CHECK, DRIVE, THERE, STOPPED }
+
+    private void runChasePollen(ChaseHow how, List<LynxModule> hubs) {
+        Follower follower;
+        try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
+        Limelight3A limelight = hardwareMap.get(Limelight3A.class, "limelight");
+        limelight.setPollRateHz(100);
+        limelight.start();
+        BallFinder finder = new BallFinder(hardwareMap, limelight);
+        if (follower == null || !finder.canSeeFloor()) {
+            while (opModeInInit()) {
+                if (follower == null) telemetry.addLine("PEDRO NOT TUNED: Constants.create() returned null.");
+                if (!finder.canSeeFloor()) telemetry.addLine("CAMERA CAN'T SEE THE FLOOR: " + finder.describe());
+                telemetry.update();
+            }
+            limelight.stop();
+            return;
+        }
+        AutoDrive drive = new AutoDrive(follower);
+        drive.setMaxPower(CHASE_POWER);
+        follower.setPose(new Pose(72, 72, 0));         // pretend we're in the middle of the field
+        finder.lookAtFloor();
+
+        while (opModeInInit()) {
+            telemetry.addLine("CHASE POLLEN: the robot WILL DRIVE to pollen it sees (up to "
+                    + (int) BallFinder.MAX_BALL_DISTANCE_IN + " in away).");
+            telemetry.addData("How", how);
+            telemetry.addLine("Put one pollen in front of the robot, clear the space, press START.");
+            telemetry.addLine("B = stop and hold.  A = look for the next pollen after it gets there.");
+            telemetry.addData("Camera sees", finder.describe());
+            finder.update(follower.pose(), 0);
+            telemetry.update();
+        }
+        if (isStopRequested()) { limelight.stop(); return; }
+
+        ChaseStep step = ChaseStep.LOOK;
+        String last = "looking for pollen";
+        Pose ball = null;
+        int seenInARow = 0;
+        ElapsedTime stepTimer = new ElapsedTime(), turnGood = new ElapsedTime(), retarget = new ElapsedTime();
+        int chases = 0;
+        drive.holdHere();
+
+        while (opModeIsActive()) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            follower.update();
+            drive.update();
+            Pose here = follower.pose();
+            Pose seen = finder.update(here, 0);
+            seenInARow = seen != null ? seenInARow + 1 : 0;
+
+            if (gamepad1.bWasPressed() && step != ChaseStep.STOPPED) {
+                drive.holdHere();
+                step = ChaseStep.STOPPED;
+                last = "B pressed: stopped (A = look again)";
+            }
+
+            switch (step) {
+                case LOOK:
+                    if (seen != null && seenInARow >= CHASE_FRAMES_TO_TRUST) {
+                        ball = seen;
+                        if (how == ChaseHow.TURN_THEN_DRIVE) {
+                            follower.hold(new Pose(here.x(), here.y(), facing(here, ball)));
+                            step = ChaseStep.TURN;
+                            turnGood.reset();
+                            last = String.format(Locale.US, "saw pollen %.0f in away, %.0f deg: turning to face it",
+                                    here.distance(ball), Math.toDegrees(angleWrap(facing(here, ball) - here.heading())));
+                        } else {
+                            driveToBall(drive, here, ball);
+                            step = ChaseStep.DRIVE;
+                            retarget.reset();
+                            last = String.format(Locale.US, "saw pollen %.0f in away: driving at it", here.distance(ball));
+                        }
+                        stepTimer.reset();
+                    }
+                    break;
+                case TURN: {
+                    double err = Math.abs(Math.toDegrees(angleWrap(facing(here, ball) - here.heading())));
+                    if (err > CHASE_TURN_TOL_DEG) turnGood.reset();
+                    if (turnGood.seconds() > CHASE_TURN_SETTLE_SEC) {
+                        step = ChaseStep.CHECK;      // now it's dead ahead: take a better look
+                        stepTimer.reset();
+                        last = "facing it: taking a better look";
+                    } else if (stepTimer.seconds() > 3) {
+                        step = ChaseStep.CHECK;
+                        stepTimer.reset();
+                        last = String.format(Locale.US, "turn didn't finish (%.0f deg off): going anyway", err);
+                    }
+                    break;
+                }
+                case CHECK:
+                    // Straight ahead the distance is most accurate. Use the newest look if there is one.
+                    if (seen != null) ball = seen;
+                    if (seen != null || stepTimer.seconds() > 0.5) {
+                        if (seen == null) last = "lost it after turning: driving to where it was";
+                        else last = String.format(Locale.US, "pollen %.0f in straight ahead: driving forward", here.distance(ball));
+                        driveToBall(drive, here, ball);
+                        step = ChaseStep.DRIVE;
+                        retarget.reset();
+                        stepTimer.reset();
+                    }
+                    break;
+                case DRIVE:
+                    if (seen != null && here.distance(seen) > CHASE_STOP_LOOKING_IN
+                            && seen.distance(ball) > CHASE_RETARGET_IN
+                            && retarget.seconds() > CHASE_RETARGET_EVERY_SEC) {
+                        ball = seen;
+                        driveToBall(drive, here, ball);
+                        retarget.reset();
+                        last = "pollen is somewhere else than first thought: re-aimed";
+                    }
+                    if (drive.isStuck()) {
+                        drive.holdHere();
+                        step = ChaseStep.THERE;
+                        last = "STUCK on the way (blocked?): stopped. A = look again";
+                    } else if (drive.arrived()) {
+                        drive.holdHere();
+                        chases++;
+                        step = ChaseStep.THERE;
+                        last = String.format(Locale.US, "GOT THERE in %.1f s (chase %d). A = look for the next pollen",
+                                stepTimer.seconds(), chases);
+                    }
+                    break;
+                case THERE:
+                case STOPPED:
+                    if (gamepad1.aWasPressed()) {
+                        step = ChaseStep.LOOK;
+                        ball = null;
+                        last = "looking for pollen";
+                    }
+                    break;
+            }
+
+            telemetry.addData("Step", step);
+            telemetry.addData("Last", last);
+            telemetry.addData("How", how);
+            telemetry.addData("Camera", finder.describe());
+            if (ball != null) {
+                telemetry.addData("Pollen", "%.1f in away, %.0f deg to turn",
+                        here.distance(ball), Math.toDegrees(angleWrap(facing(here, ball) - here.heading())));
+            }
+            telemetry.addData("Robot", "(%.1f, %.1f) %.0f deg", here.x(), here.y(), Math.toDegrees(here.heading()));
+            telemetry.addLine("Stops short / goes past the pollen? Fix 7 CAMERA BALLS numbers first, then CHASE_STOP_FROM_CENTER_IN.");
+            telemetry.update();
+        }
+        follower.stop();
+        limelight.stop();
+    }
+
+    private static double facing(Pose from, Pose to) {
+        return Math.atan2(to.y() - from.y(), to.x() - from.x());
+    }
+
+    private static double angleWrap(double a) {
+        while (a > Math.PI) a -= 2 * Math.PI;
+        while (a < -Math.PI) a += 2 * Math.PI;
+        return a;
+    }
+
+    /** Drive so the robot ends facing the ball with its front bumper at it. */
+    private static void driveToBall(AutoDrive drive, Pose here, Pose ball) {
+        double dir = facing(here, ball);
+        double back = Math.min(CHASE_STOP_FROM_CENTER_IN, here.distance(ball));
+        drive.goTo(new Pose(ball.x() - back * Math.cos(dir), ball.y() - back * Math.sin(dir), dir), CHASE_POWER);
     }
 
     // ---------------- LINE / WEAVER / STUCK ----------------
