@@ -38,9 +38,12 @@ public class BallFinder {
     public static double PITCH_DOWN_DEG = -30;   // negative = looking down
     public static double TILT_MOVE_SEC = 0.2;    // servo travel plus one frame
 
-    public static double CAMERA_HEIGHT_IN = 12;
-    /** Camera position forward and left of the robot center (it rides the turret). */
-    public static double CAMERA_FORWARD_IN = 0, CAMERA_LEFT_IN = 5.5;
+    // ---- Camera on the turret (team robot). Height and tilt are in HiveTracker, and how far the
+    // lens is left of the shooter is Turret.CAMERA_LEFT_OF_SHOOTER_IN. ----
+    /** Turret spin center, forward and left of the robot center, inches. */
+    public static double TURRET_FORWARD_IN = 0, TURRET_LEFT_IN = 0;
+    /** Lens forward of the turret spin center with the turret facing straight ahead, inches. */
+    public static double CAMERA_FORWARD_ON_TURRET_IN = 0;
     public static double BALL_RADIUS_IN = 2.5;
     /** Limelight 3A half field of view. The lens sees about 54 deg across and 42 deg up and down. */
     public static double HALF_VFOV_DEG = 21, HALF_HFOV_DEG = 27;
@@ -140,9 +143,18 @@ public class BallFinder {
         rawBlobs = blobs.size();
 
         double pitch = floorPitch();
-        double camHeight = FIXED_FLOOR_CAMERA ? FIXED_HEIGHT_IN : CAMERA_HEIGHT_IN;
-        double camFwd = FIXED_FLOOR_CAMERA ? FIXED_FORWARD_IN : CAMERA_FORWARD_IN;
-        double camLeft = FIXED_FLOOR_CAMERA ? FIXED_LEFT_IN : CAMERA_LEFT_IN;
+        double camHeight = FIXED_FLOOR_CAMERA ? FIXED_HEIGHT_IN : HiveTracker.CAMERA_HEIGHT_IN;
+        double camFwd, camLeft;
+        if (FIXED_FLOOR_CAMERA) {
+            camFwd = FIXED_FORWARD_IN;
+            camLeft = FIXED_LEFT_IN;
+        } else {
+            // The lens turns with the turret around the turret's spin center.
+            double t = Math.toRadians(turretDeg);
+            double f = CAMERA_FORWARD_ON_TURRET_IN, l = Turret.CAMERA_LEFT_OF_SHOOTER_IN;
+            camFwd = TURRET_FORWARD_IN + f * Math.cos(t) - l * Math.sin(t);
+            camLeft = TURRET_LEFT_IN + f * Math.sin(t) + l * Math.cos(t);
+        }
         // Which way the camera faces on the robot: the body for a fixed camera, else the turret.
         double camYawDeg = FIXED_FLOOR_CAMERA ? FIXED_YAW_DEG : turretDeg;
 
