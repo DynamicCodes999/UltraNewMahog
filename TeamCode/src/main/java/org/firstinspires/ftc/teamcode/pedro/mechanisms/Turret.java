@@ -52,7 +52,20 @@ public class Turret {
     /** Distance used for that correction when there's no 3D range. */
     public static double TYPICAL_SHOT_RANGE_IN = 60.0;
 
-    // ---- Lock-on (power per degree of error) ----
+    // ---- Simple aim (on by default) ----
+    /**
+     * Aim straight from the camera angle with a P loop, like most FTC and FRC turret code. It's
+     * slower to follow a fast turn than the encoder-prediction aim below, but it can't run away
+     * from a wrong encoder setting. Tune these live with the TurretAimTest TeleOp.
+     */
+    public static boolean SIMPLE_AIM = true;
+    public static double SIMPLE_KP = 0.02;          // power per degree off
+    public static double SIMPLE_KS = 0.05;          // minimum push to get the servo moving
+    public static double SIMPLE_MAX_POWER = 0.5;
+    public static double SIMPLE_DEADBAND_DEG = 1.5; // stop once this close...
+    public static double SIMPLE_RELOCK_DEG = 3.0;   // ...and don't move again until this far off
+
+    // ---- Lock-on with encoder prediction (only when SIMPLE_AIM is false) ----
     public static double kP = 0.025;
     public static double kD = 0.0015;
     public static double kS = 0.06;            // min power to get the servo moving
@@ -188,8 +201,28 @@ public class Turret {
             state = State.OFF;
             power = 0;
             resetPd();
-        } else if (tracker.hasTarget() || (haveBearing && lostTimer.seconds() < COAST_SEC)
-                || (unwinding && lostTimer.seconds() < UNWIND_MAX_SEC)) {
+        } else if (SIMPLE_AIM && tracker.hasTarget()) {
+            // Simple aim, the way most teams do it: push toward the camera's angle to the cell,
+            // a little harder the further off it is. The encoder is only used for the limits.
+            lostTimer.reset();
+            double e = tracker.getAimTx() - cameraOffsetDeg(tracker.getTargetRangeIn());
+            enter(State.LOCKED, e);
+            error = e;
+            aimTargetDeg = angleDeg - e;
+            if (Math.abs(e) > 0.5) lastSeenSide = Math.signum(e);
+            if (tracker.isNewFrame()) {
+                seenBearingRobotDeg = angleDeg - e;
+                seenHeadingDeg = motion.getHeadingDeg();
+                haveBearing = true;
+                if (hasEncoder()) rememberHiveOnField(tracker, motion);
+            }
+            power = simpleAim(e) + spinFF;
+        } else if (SIMPLE_AIM && haveBearing && lostTimer.seconds() < COAST_SEC) {
+            state = State.HOLD;   // lost the tags for a moment: stay put
+            power = spinFF;
+            resetPd();
+        } else if (!SIMPLE_AIM && (tracker.hasTarget() || (haveBearing && lostTimer.seconds() < COAST_SEC)
+                || (unwinding && lostTimer.seconds() < UNWIND_MAX_SEC))) {
             if (tracker.hasTarget() && tracker.isNewFrame()) {
                 // New frame: work out where the hive is from where the turret and robot were
                 // pointing when the frame was taken, not now, since they've moved since.
@@ -281,6 +314,16 @@ public class Turret {
     }
 
     private void resetPd() { lastError = 0; error = 0; skipDerivative = true; settled = false; }
+
+    /** Simple aim: P plus a minimum push, with a deadband so it sits still once it's close. */
+    private double simpleAim(double err) {
+        double a = Math.abs(err);
+        if (a <= SIMPLE_DEADBAND_DEG) settled = true;
+        else if (a > SIMPLE_RELOCK_DEG) settled = false;
+        if (settled) return 0;
+        double out = SIMPLE_KP * err + SIMPLE_KS * Math.signum(err);
+        return TRACK_DIRECTION * Range.clip(out, -SIMPLE_MAX_POWER, SIMPLE_MAX_POWER);
+    }
 
     /** A positive error means the target is right of where the turret points. */
     private double pd(double err, double dt) {

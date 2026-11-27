@@ -125,6 +125,13 @@ public class SmartAuto extends LinearOpMode {
     public static double CREEP_MAX_SEC = 2.0;
     /** Turn the intake on this far before reaching the flower. */
     public static double INTAKE_EARLY_IN = 14;
+    /**
+     * Whether to believe the intake-motor grab count. Off until AutoTest 6 shows it counts every
+     * ball: with it off, every pickup is followed by a shot, even if it counted nothing.
+     */
+    public static boolean TRUST_GRAB_COUNT = false;
+    /** With TRUST_GRAB_COUNT off and a count of 0, assume this many came in. */
+    public static int ASSUMED_BALLS_PER_PICKUP = 2;
     /** At a flower, no new ball for this long means it's empty. */
     public static double FLOWER_EMPTY_SEC = 0.6;
     /** Try an empty flower again after this long (nothing refills during auto). */
@@ -610,6 +617,15 @@ public class SmartAuto extends LinearOpMode {
             markEmpty(currentFlower);   // took a full load, so count it as used up
             shotIsFromTrip = true;
             goShoot("full (" + balls.balls() + "), going to shoot");
+            return;
+        }
+        if (creepDone && noGrabTimer.seconds() > FLOWER_EMPTY_SEC && !TRUST_GRAB_COUNT) {
+            // Grab counting isn't tuned, so a count of 0 can't be trusted: assume it got some and
+            // go shoot. The volley ends by itself when nothing more comes out.
+            markEmpty(currentFlower);
+            if (balls.balls() == 0) balls.set(ASSUMED_BALLS_PER_PICKUP);
+            shotIsFromTrip = true;
+            goShoot("done at " + currentFlower + ", going to shoot what it picked up (grab counting is off)");
             return;
         }
         if (creepDone && noGrabTimer.seconds() > FLOWER_EMPTY_SEC) {
