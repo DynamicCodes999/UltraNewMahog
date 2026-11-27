@@ -45,7 +45,7 @@ public class BallFinder {
     // ---- Camera on the turret (team robot). Height and tilt are in HiveTracker, and how far the
     // lens is left of the shooter is Turret.CAMERA_LEFT_OF_SHOOTER_IN. ----
     /** Turret spin center, forward and left of the robot center, inches. */
-    public static double TURRET_FORWARD_IN = -8.75, TURRET_LEFT_IN = 0;   // turret is 8.75 in behind the robot center
+    public static double TURRET_FORWARD_IN = -1.25, TURRET_LEFT_IN = 0;   // turret center is 8.75 in from the front, robot center 7.5
     /**
      * Lens height with the camera tilted down at TILT_DOWN_POS, inches. The lens sits about 2 in
      * out from the tilt pivot (13.75 in high tilted 49 up, 12.25 level), so about 11.25 at 30 down.
