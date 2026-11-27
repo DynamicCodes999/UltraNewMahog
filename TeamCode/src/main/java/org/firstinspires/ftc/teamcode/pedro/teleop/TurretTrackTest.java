@@ -99,7 +99,7 @@ public class TurretTrackTest extends LinearOpMode {
                     : "Point the turret straight forward.");
             telemetry.addLine();
             telemetry.addData("Alliance", alliance);
-            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "NOT FOUND, angles are guesses");
+            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found, direction gets checked as it moves" : "NOT FOUND, angles are guesses");
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED"
                     : tracker.hasTarget() ? "sees the " + tracker.getTargetCell() + " cell" : "no tags in view");
             telemetry.addData("Heading from", motion.headingSource());
@@ -215,9 +215,10 @@ public class TurretTrackTest extends LinearOpMode {
             if (block == null && shooter.isSpinning() && !shooter.isAtSpeed()) block = "launcher spinning up";
             if (block == null && !shooter.isSpinning()) block = "launcher off (LT)";
             if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED: " + turret.safetyStop());
+            if (turret.encoderNote() != null) telemetry.addLine(turret.encoderNote());
             else if (turret.atRangeLimit()) telemetry.addLine("Turret is at the end of its range.");
-            telemetry.addData("Turret", "%s, at %.0f deg, %.1f deg off", turretWord(turret.getState()),
-                    turret.getAngleDeg(), turret.getErrorDeg());
+            telemetry.addData("Turret", "%s, at %.0f deg, %.1f deg off, encoder %s", turretWord(turret.getState()),
+                    turret.getAngleDeg(), turret.getErrorDeg(), turret.encoderDirection());
             telemetry.addData("Camera", tracker.hasTarget() ? tracker.getTargetCell() + " cell (" + tracker.getUpCell() + " is up)" : "no tags");
             telemetry.addData("Aim", tracker.hasTarget()
                     ? String.format(java.util.Locale.US, "camera %.1f deg (this frame %.1f), %d tags, turret power %.2f",

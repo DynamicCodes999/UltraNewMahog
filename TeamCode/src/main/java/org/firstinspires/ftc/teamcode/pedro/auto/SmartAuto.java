@@ -1208,6 +1208,7 @@ public class SmartAuto extends LinearOpMode {
         if (pretend()) telemetry.addLine("Pretend mode: mechanisms are off.");
         if (blind) telemetry.addLine("CAMERA LOST. Aiming from odometry at known spots.");
         if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED FOR SAFETY: " + turret.safetyStop());
+        if (turret.encoderNote() != null) telemetry.addLine(turret.encoderNote());
         if (pedro && partnerZone != null && drive.robotZone().isInside(partnerZone)) {
             telemetry.addLine("IN THE PARTNER'S ZONE.");
         }
