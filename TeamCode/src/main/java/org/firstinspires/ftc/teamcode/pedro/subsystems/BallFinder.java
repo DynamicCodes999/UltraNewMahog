@@ -10,6 +10,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -42,8 +43,8 @@ public class BallFinder {
     /** Camera position forward and left of the robot center (it rides the turret). */
     public static double CAMERA_FORWARD_IN = 0, CAMERA_LEFT_IN = 5.5;
     public static double BALL_RADIUS_IN = 2.5;
-    /** Limelight 3A vertical half field of view. */
-    public static double HALF_VFOV_DEG = 21;
+    /** Limelight 3A half field of view. The lens sees about 54 deg across and 42 deg up and down. */
+    public static double HALF_VFOV_DEG = 21, HALF_HFOV_DEG = 27;
     // ---- Fixed floor camera, bolted to the body looking down. Measure these on the robot. ----
     public static boolean FIXED_FLOOR_CAMERA = false;
     public static double FIXED_PITCH_DEG = -30;     // negative is looking down, 0 is level
@@ -61,6 +62,7 @@ public class BallFinder {
     private final ElapsedTime sinceSwitch = new ElapsedTime();
 
     private Pose lastBall = null;
+    private final List<Pose> allBalls = new ArrayList<>();
     private double lastDistance = Double.NaN, lastBearingDeg = Double.NaN;
     private int blobsSeen = 0, rawBlobs = 0, lastPipeline = -1;
     private double lastTx = Double.NaN, lastTy = Double.NaN, lastArea = Double.NaN;
@@ -112,10 +114,12 @@ public class BallFinder {
 
     /**
      * Call each loop in floor mode with the robot's field pose and the turret angle (0 is forward,
-     * positive is left). Returns the nearest ball on the field, or null.
+     * positive is left). Returns the nearest ball on the field, or null. Every ball seen this
+     * frame is in balls().
      */
     public Pose update(Pose robot, double turretDeg) {
         lastBall = null;
+        allBalls.clear();
         blobsSeen = 0;
         rawBlobs = 0;
         why = null;
@@ -154,23 +158,40 @@ public class BallFinder {
             if (down < 2) { why = String.format("blob is at or above the horizon (pitch %.0f, ty %.1f)", pitch, lastTy); continue; }
             double dist = (camHeight - BALL_RADIUS_IN) / Math.tan(Math.toRadians(down));
             if (dist > MAX_BALL_DISTANCE_IN) { why = String.format("blob too far (%.0f in)", dist); continue; }
-            if (dist >= best) continue;
-            best = dist;
             double bearing = camYawDeg - b.getTargetXDegrees();   // tx is positive to the right, angles to the left
-            lastDistance = dist;
-            lastBearingDeg = bearing;
             // Camera position on the field
             double h = robot.heading();
             double camX = robot.x() + camFwd * Math.cos(h) - camLeft * Math.sin(h);
             double camY = robot.y() + camFwd * Math.sin(h) + camLeft * Math.cos(h);
             double dir = h + Math.toRadians(bearing);
-            lastBall = new Pose(camX + dist * Math.cos(dir), camY + dist * Math.sin(dir), dir);
+            Pose ball = new Pose(camX + dist * Math.cos(dir), camY + dist * Math.sin(dir), dir);
+            allBalls.add(ball);
+            if (dist < best) {
+                best = dist;
+                lastDistance = dist;
+                lastBearingDeg = bearing;
+                lastBall = ball;
+            }
         }
         if (lastBall != null) why = null;
         return lastBall;
     }
 
     public Pose lastBall() { return lastBall; }
+    /** Every ball seen in the last update, in field coordinates. */
+    public List<Pose> balls() { return allBalls; }
+
+    /** The ball closest to 'from' that isn't within 'radius' of any spot in 'skip', or null. */
+    public Pose nearestSkipping(Pose from, List<Pose> skip, double radius) {
+        Pose best = null;
+        for (Pose b : allBalls) {
+            boolean skipped = false;
+            for (Pose s : skip) if (s.distance(b) < radius) { skipped = true; break; }
+            if (skipped) continue;
+            if (best == null || from.distance(b) < from.distance(best)) best = b;
+        }
+        return best;
+    }
     public int blobsSeen() { return blobsSeen; }
     public int rawBlobs() { return rawBlobs; }
     public int lastPipeline() { return lastPipeline; }
