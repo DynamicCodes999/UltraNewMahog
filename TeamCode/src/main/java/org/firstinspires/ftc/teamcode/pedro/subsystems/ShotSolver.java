@@ -7,9 +7,10 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
 
 /**
- * Picks the launcher RPM from the distance to the hive (same logic as TurretTrackTest).
- * Distance: camera 3D range -> odometry (remembered hive) -> last camera distance -> unknown.
- * Driving toward the hive while the ball flies makes it land as if closer, so that is subtracted.
+ * Picks the launcher RPM from the distance to the hive, the same way TurretTrackTest does.
+ * The distance comes from the camera if it sees the hive, then odometry, then the last camera
+ * distance. Driving toward the hive while the ball is in the air makes it land as if it were
+ * shot from closer, so that's subtracted.
  */
 public class ShotSolver {
     public static double BALL_FLIGHT_SEC = 0.35;
@@ -54,7 +55,7 @@ public class ShotSolver {
     public String getSource() { return source; }
 
     public String describe() {
-        return Double.isNaN(distance) ? "unknown -> " + (int) rpm + " RPM"
-                : String.format("%.0f in (%s) -> %.0f RPM", distance, source, rpm);
+        return Double.isNaN(distance) ? "distance unknown, " + (int) rpm + " RPM"
+                : String.format(java.util.Locale.US, "%.0f in (%s), %.0f RPM", distance, source, rpm);
     }
 }

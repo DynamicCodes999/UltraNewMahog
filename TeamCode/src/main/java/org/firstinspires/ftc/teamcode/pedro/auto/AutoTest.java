@@ -3,8 +3,6 @@ package org.firstinspires.ftc.teamcode.pedro.auto;
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
-import static com.pedropathing.api.Paths.line;
-
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
@@ -29,42 +27,32 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * AutoTest: test the auto ONE PIECE AT A TIME. Pick a test in INIT (dpad up/down, A).
- * Listed in the order to run them. Only "6 BALL COUNTING" turns on intake/feeder/launcher;
- * every other test only drives (or doesn't move at all).
+ * Tests the auto one piece at a time. Pick a test in INIT with the dpad and A.
+ * Run them in number order. Only test 6 turns on the intake, feeder and launcher.
  *
- *  1 FIELD POSITION    No motors. PUSH the robot by hand. Checks the Pinpoint position, which
- *                      field zone it's in, distance to flowers/park, and when the auto would leave
- *                      to park. Needs Pedro set up in Constants.
- *  2 DRIVE STRAIGHT    Drives forward X in and back, over and over, shows the stopping error.
- *                      Checks that Pedro is tuned.
- *  3 FULL ROUTE        Drives the whole route on the real field: preloads at the start spot ->
- *                      GARDEN -> back to the same spot -> flower -> same spot -> loading zone. Pretend shoot/grab = it
- *                      just stops. Checks the FieldMap spots (does it reach the flowers?).
- *  4 AVOID OBSTACLE    Drive straight with a pretend obstacle in the middle; it must go around.
- *                      Checks the path planner (Marrow Weaver).
- *  5 BLOCKED RECOVERY  Drives forward slowly; block it with your foot or a box. It should say
- *                      STUCK, back off and re-plan. Checks stuck detection.
- *  6 BALL COUNTING     MECHANISMS ON, no driving. RB intake, LT launcher, hold RT feed. Checks the
- *                      robot can tell when it shot a ball / grabbed a ball.
- *  7 CAMERA BALLS      Camera only. Finds pollen on the floor (needs color pipeline 1 + a camera
- *                      that can see the floor).
- *  8 CHASE POLLEN      DRIVES. Sees pollen on the floor, then goes to it: either turns to face it
- *                      and drives straight forward, or drives at it turning on the way (menu).
- *                      Run 7 first so the distances are right.
+ * 1 Field position:   no motors, push the robot by hand. Shows the Pinpoint position, which zone
+ *                     it's in, how far the flowers and park are, and when the auto would leave to park.
+ * 2 Drive straight:   drives forward and back over and over and shows how far off each stop is.
+ * 3 Full route:       drives the whole route on a real field. Shooting and grabbing are pretend
+ *                     (it just stops), so this checks the FieldMap spots.
+ * 4 Avoid obstacle:   drives around a pretend obstacle. Checks the path planner.
+ * 5 Blocked recovery: block it with a box or your foot. It should back off and go around.
+ * 6 Ball counting:    mechanisms on, no driving. Checks shot and grab counting.
+ * 7 Camera balls:     camera only. Finds pollen on the floor (needs color pipeline 1).
+ * 8 Chase pollen:     drives to pollen the camera sees. Run 7 first.
  */
 @Autonomous(name = "AutoTest", group = "auto")
 public class AutoTest extends LinearOpMode {
 
     enum Test {
-        FIELD_POSITION("1 FIELD POSITION - push by hand, checks position + zones"),
-        DRIVE_STRAIGHT("2 DRIVE STRAIGHT - forward/back, checks Pedro tuning"),
-        FULL_ROUTE("3 FULL ROUTE - drives the scrimmage route, checks field spots"),
-        AVOID_OBSTACLE("4 AVOID OBSTACLE - must drive around a pretend obstacle"),
-        BLOCKED_RECOVERY("5 BLOCKED RECOVERY - block it, it should back off + re-plan"),
-        BALL_COUNTING("6 BALL COUNTING - MECHANISMS ON, counts shots + grabs"),
-        CAMERA_BALLS("7 CAMERA BALLS - camera finds pollen on the floor"),
-        CHASE_POLLEN("8 CHASE POLLEN - DRIVES to pollen the camera sees");
+        FIELD_POSITION("1 Field position (push by hand)"),
+        DRIVE_STRAIGHT("2 Drive straight"),
+        FULL_ROUTE("3 Full route (needs a field)"),
+        AVOID_OBSTACLE("4 Avoid obstacle"),
+        BLOCKED_RECOVERY("5 Blocked recovery"),
+        BALL_COUNTING("6 Ball counting (mechanisms on)"),
+        CAMERA_BALLS("7 Camera balls (no driving)"),
+        CHASE_POLLEN("8 Chase pollen (drives)");
         final String label;
         Test(String l) { label = l; }
         @Override public String toString() { return label; }
@@ -76,22 +64,22 @@ public class AutoTest extends LinearOpMode {
         for (LynxModule hub : hubs) hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
 
         Prompter prompter = new Prompter(this);
-        prompter.prompt("test", new OptionPrompt<>("WHICH TEST? (numbers = order to run them)", Test.class))
-                .prompt("distance", new ValuePrompt<>("HOW FAR TO DRIVE (in) - clear this much space in front", Integer.class, 12, 72, 24, 6))
+        prompter.prompt("test", new OptionPrompt<>("Which test?", Test.class))
+                .prompt("distance", new ValuePrompt<>("How far to drive (in)? Clear this much space in front.", Integer.class, 12, 72, 24, 6))
                 .showIf(() -> {
                     Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
                     return t == Test.DRIVE_STRAIGHT || t == Test.AVOID_OBSTACLE || t == Test.BLOCKED_RECOVERY;
                 })
-                .prompt("alliance", new OptionPrompt<>("ALLIANCE", Alliance.RED, Alliance.BLUE))
+                .prompt("alliance", new OptionPrompt<>("Alliance", Alliance.RED, Alliance.BLUE))
                 .showIf(() -> {
                     Test t = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
                     return t == Test.FIELD_POSITION || t == Test.FULL_ROUTE;
                 })
-                .prompt("start", new OptionPrompt<>("START SPOT - place the robot here", AutoSettings.StartSpot.class))
+                .prompt("start", new OptionPrompt<>("Start spot (put the robot here)", AutoSettings.StartSpot.class))
                 .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
-                .prompt("chaseHow", new OptionPrompt<>("HOW TO GO TO THE POLLEN", ChaseHow.class))
+                .prompt("chaseHow", new OptionPrompt<>("How should it go to the pollen?", ChaseHow.class))
                 .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.CHASE_POLLEN)
-                .prompt("stepMode", new BooleanPrompt("STOP AT EACH STEP? (press A to go on - easy to watch)", true))
+                .prompt("stepMode", new BooleanPrompt("Wait for A after each stop?", true))
                 .showIf(() -> prompter.getOrDefault("test", Test.DRIVE_STRAIGHT) == Test.FULL_ROUTE)
                 .showSummary();
 
@@ -105,10 +93,10 @@ public class AutoTest extends LinearOpMode {
 
         switch (test) {
             case FULL_ROUTE:
-                runPathRun(alliance, start, hubs);
+                runFullRoute(alliance, start, hubs);
                 break;
             case CAMERA_BALLS:
-                runBallFinder(hubs);
+                runCameraBalls();
                 break;
             case CHASE_POLLEN:
                 runChasePollen(chaseHow, hubs);
@@ -122,37 +110,50 @@ public class AutoTest extends LinearOpMode {
                 runBallCounter(hubs);
                 break;
             case FIELD_POSITION:
-                runZones(alliance, hubs);
+                runFieldPosition(alliance, hubs);
                 break;
         }
     }
 
-    // ---------------- PATH RUN (drive only) ----------------
-    private static class Leg {
-        final String name; final Pose pose; final double power; final boolean rollThrough; final boolean stopHere;
-        Leg(String n, Pose p, double pw, boolean r, double stop) { name = n; pose = p; power = pw; rollThrough = r; stopHere = stop > 0; }
+    private Follower makeFollower() {
+        try { return Constants.create(hardwareMap); } catch (Exception e) { return null; }
     }
 
-    private void runPathRun(Alliance alliance, AutoSettings.StartSpot startSpot, List<LynxModule> hubs) {
-        Follower follower;
-        try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
-        if (follower == null) {
-            while (opModeInInit()) {
-                telemetry.addLine("PEDRO NOT TUNED: Constants.create() returned null. Tune Pedro first.");
-                telemetry.update();
-            }
-            return;
+    /** Shown in INIT when Constants.create() returns null. */
+    private void waitWithPedroMissing() {
+        while (opModeInInit()) {
+            telemetry.addLine("Pedro isn't set up (Constants.create() returned null).");
+            telemetry.addLine("Run the Pinpoint and Foresight tuners first.");
+            telemetry.update();
         }
+    }
+
+    private static String inches(Pose p) {
+        return String.format(Locale.US, "x %.1f, y %.1f, %.0f deg", p.x(), p.y(), Math.toDegrees(p.heading()));
+    }
+
+    // ================= 3 FULL ROUTE =================
+
+    private static class Leg {
+        final String name; final Pose pose; final double power; final boolean rollThrough; final boolean stopHere;
+        Leg(String n, Pose p, double pw, boolean r, boolean stop) { name = n; pose = p; power = pw; rollThrough = r; stopHere = stop; }
+    }
+
+    /** Wait for A at each stop in the full route. */
+    private boolean stepMode = true;
+
+    private void runFullRoute(Alliance alliance, AutoSettings.StartSpot startSpot, List<LynxModule> hubs) {
+        Follower follower = makeFollower();
+        if (follower == null) { waitWithPedroMissing(); return; }
         FieldMap map = new FieldMap(alliance);
         AutoDrive drive = new AutoDrive(follower);
         drive.addObstacle(map.frameZone());
         drive.setShortcutZone(map.underHiveZone());
-        drive.setShortcutAllowed(true);   // same rule as the autos: under the hive only if clearly faster
+        drive.setShortcutAllowed(true);   // same rule as the autos: under the hive only if it's clearly faster
         double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
 
-        // Your route: preloads from the start spot (4 of 8) -> GARDEN -> back to the SAME spot,
-        // shoot (8 = TIP) -> nearest flower -> same spot, shoot -> park in the loading zone.
-        // The turret aims at whichever cell is up, so every shot is from the same spot.
+        // Same route as ScrimmageAuto. Every shot is from the start spot because the turret
+        // aims at whichever cell is up.
         AutoSettings.Flower garden = AutoSettings.Flower.GARDEN;
         Pose shootSpot = map.start(startSpot);
         AutoSettings.Flower flower =
@@ -163,94 +164,90 @@ public class AutoTest extends LinearOpMode {
         Pose park = shootSpot.distance(parkA) <= shootSpot.distance(parkB) ? parkA : parkB;
 
         Leg[] legs = {
-                new Leg("PRETEND shoot 4 preloads (4 of the 8 needed to tip)", null, 0, false, 1),
-                new Leg("to the GARDEN (rolling)", map.flowerApproach(garden), fast, true, 0),
-                new Leg("garden pickup + PRETEND intake", map.flower(garden), slow, false, 1),
-                new Leg("back to the same spot + PRETEND shoot (8 = TIP)", shootSpot, fast, false, 1),
-                new Leg("to " + flower + " (rolling)", map.flowerApproach(flower), fast, true, 0),
-                new Leg("creep into " + flower + " + PRETEND intake", map.flower(flower), slow, false, 1),
-                new Leg("back to the same spot + PRETEND shoot (4 of the next 8)", shootSpot, fast, false, 1),
-                new Leg("park in the loading zone", park, fast, false, 0),
+                new Leg("shoot 4 preloads (pretend)", null, 0, false, true),
+                new Leg("drive to the garden", map.flowerApproach(garden), fast, true, false),
+                new Leg("pick up at the garden (pretend)", map.flower(garden), slow, false, true),
+                new Leg("back to the start spot, shoot (pretend, tips at 8)", shootSpot, fast, false, true),
+                new Leg("drive to " + flower, map.flowerApproach(flower), fast, true, false),
+                new Leg("creep into " + flower + " (pretend pickup)", map.flower(flower), slow, false, true),
+                new Leg("back to the start spot, shoot (pretend)", shootSpot, fast, false, true),
+                new Leg("park in the loading zone", park, fast, false, false),
         };
 
         follower.setPose(map.start(startSpot));
         while (opModeInInit()) {
-            telemetry.addLine("PATH RUN: DRIVE ONLY, every mechanism is off.");
-            telemetry.addData("Place robot on", "%s %s start", alliance, startSpot);
-            for (Leg l : legs) telemetry.addLine("  - " + l.name);
+            telemetry.addLine("Full route. Drive only, mechanisms are off.");
+            telemetry.addData("Put the robot on", "%s %s", alliance, startSpot);
+            telemetry.addLine();
+            for (int n = 0; n < legs.length; n++) telemetry.addLine((n + 1) + ". " + legs[n].name);
             telemetry.update();
         }
         if (isStopRequested()) return;
         follower.setPose(map.start(startSpot));
 
-        ElapsedTime clock = new ElapsedTime(), legTimer = new ElapsedTime();
+        ElapsedTime clock = new ElapsedTime();
         int i = 0;
-        boolean pausing = false;
-        if (legs[0].pose != null) drive.goTo(legs[0].pose, legs[0].power, legs[0].rollThrough); else pausing = true;
+        boolean stopped = false;
+        if (legs[0].pose != null) drive.goTo(legs[0].pose, legs[0].power, legs[0].rollThrough); else stopped = true;
         while (opModeIsActive() && i < legs.length) {
             for (LynxModule hub : hubs) hub.clearBulkCache();
             follower.update();
             drive.update();
             Leg leg = legs[i];
-            if (!pausing && (leg.pose == null || drive.arrived())) {
-                pausing = true;
-                legTimer.reset();
+            if (!stopped && (leg.pose == null || drive.arrived())) {
+                stopped = true;
                 if (!leg.rollThrough) drive.holdHere();
             }
-            // Pretend shoot/grab = "come to a full stop" (an event, not a timer)
-            boolean settled = follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED;
-            boolean done = !leg.stopHere || (settled && (!stepMode || gamepad1.aWasPressed()));
-            if (pausing && leg.stopHere && settled && stepMode) {
-                telemetry.addLine(">>> DONE: " + leg.name + "  -- press A for the next step");
-            }
-            if (pausing && done) {
+            // A pretend shot or grab is done once the robot has come to a stop.
+            boolean still = follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED;
+            boolean waitingForA = stopped && leg.stopHere && still && stepMode;
+            boolean legDone = !leg.stopHere || (still && (!stepMode || gamepad1.aWasPressed()));
+            if (stopped && legDone) {
                 i++;
-                pausing = false;
+                stopped = false;
                 if (i < legs.length) {
                     if (legs[i].pose != null) drive.goTo(legs[i].pose, legs[i].power, legs[i].rollThrough);
-                    else { pausing = true; legTimer.reset(); }
+                    else stopped = true;
                 }
             }
-            Pose p = follower.pose();
+
+            if (waitingForA) telemetry.addLine("Done. Press A for the next step.");
+            telemetry.addData("Step", "%d of %d: %s", Math.min(i + 1, legs.length), legs.length,
+                    i < legs.length ? legs[i].name : "finished");
             telemetry.addData("Time", "%.1f s", clock.seconds());
-            telemetry.addData("Leg", "%d/%d  %s%s", Math.min(i + 1, legs.length), legs.length,
-                    i < legs.length ? legs[i].name : "done", pausing ? "  (pausing)" : "");
-            telemetry.addData("Pose", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("Path", "%s (planned in %.0f ms)", drive.note(), drive.lastPlanMs());
+            telemetry.addLine();
+            telemetry.addData("Robot", inches(follower.pose()));
+            telemetry.addData("Path", "%s (%.0f ms to plan)", drive.note(), drive.lastPlanMs());
             telemetry.update();
         }
         while (opModeIsActive()) {   // hold at park
             follower.update();
-            telemetry.addData("DONE", "route finished in %.1f s", clock.seconds());
+            telemetry.addData("Finished", "%.1f s", clock.seconds());
             telemetry.update();
         }
         follower.stop();
     }
 
-    private static Pose nearestShootSpot(FieldMap map, Pose from) {
-        Pose a = map.shootSpot(org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell.AUDIENCE, false);
-        Pose f = map.shootSpot(org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell.FAR, false);
-        return from.distance(a) <= from.distance(f) ? a : f;
-    }
+    // ================= 7 CAMERA BALLS =================
 
-    // ---------------- BALL FINDER (camera only) ----------------
-    private void runBallFinder(List<LynxModule> hubs) {
+    private void runCameraBalls() {
         Limelight3A limelight = hardwareMap.get(Limelight3A.class, "limelight");
         limelight.setPollRateHz(100);
         limelight.pipelineSwitch(BallFinder.HIVE_PIPELINE);
         limelight.start();
         BallFinder finder = new BallFinder(hardwareMap, limelight);
-        if (finder.isFixed()) finder.lookAtFloor();   // bolted looking down: always ball pipeline
+        if (finder.isFixed()) finder.lookAtFloor();   // a fixed floor camera stays on the ball pipeline
         while (opModeInInit()) {
-            telemetry.addLine("BALL FINDER: camera only, no motors. Robot is treated as sitting at (0,0) facing +x.");
+            telemetry.addLine("Camera balls. No motors. The robot counts as sitting at (0, 0) facing forward.");
+            telemetry.addLine();
             telemetry.addData("Camera mount", finder.isFixed()
-                    ? String.format("FIXED looking at the floor (pitch %.0f, %.1f in up, %.1f in fwd, %.1f in left)",
-                        BallFinder.FIXED_PITCH_DEG, BallFinder.FIXED_HEIGHT_IN, BallFinder.FIXED_FORWARD_IN, BallFinder.FIXED_LEFT_IN)
-                    : "on the turret" + (finder.hasTilt() ? ", tilt servo 'cameraTilt' found" : ", no tilt servo"));
-            telemetry.addData("Can see the floor", finder.canSeeFloor() ? "yes" : "NO - " + finder.describe());
-            telemetry.addData("Camera connected", limelight.isConnected() ? "yes" : "NO");
-            telemetry.addLine("Ball pipeline = " + BallFinder.BALL_PIPELINE + " (must be a COLOR pipeline tuned to pollen in the Limelight web page).");
-            if (!finder.isFixed()) telemetry.addLine("Dpad UP = look at floor, DOWN = look at hive.");
+                    ? String.format(Locale.US, "fixed, looking down %.0f deg, %.1f in up, %.1f in forward, %.1f in left",
+                        -BallFinder.FIXED_PITCH_DEG, BallFinder.FIXED_HEIGHT_IN, BallFinder.FIXED_FORWARD_IN, BallFinder.FIXED_LEFT_IN)
+                    : "on the turret, " + (finder.hasTilt() ? "tilt servo found" : "no tilt servo"));
+            telemetry.addData("Sees the floor", finder.canSeeFloor() ? "yes" : "no, " + finder.describe());
+            telemetry.addData("Camera plugged in", limelight.isConnected() ? "yes" : "NO");
+            telemetry.addData("Ball pipeline", "%d (a color pipeline tuned to pollen)", BallFinder.BALL_PIPELINE);
+            if (!finder.isFixed()) telemetry.addLine("Dpad up looks at the floor, dpad down looks at the hive.");
             telemetry.update();
         }
         while (opModeIsActive()) {
@@ -259,57 +256,60 @@ public class AutoTest extends LinearOpMode {
                 if (gamepad1.dpadDownWasPressed()) finder.lookAtHive();
             }
             Pose ball = finder.update(new Pose(0, 0, 0), 0);
-            telemetry.addData("Mode", finder.isLookingAtFloor() ? "FLOOR (balls)" : "HIVE (tags)");
-            telemetry.addData("Camera connected", limelight.isConnected() ? "yes" : "NO");
-            telemetry.addData("Camera pipeline", "%d (want %d)", finder.lastPipeline(),
+            if (ball != null) telemetry.addData("Ball", "%.1f in ahead, %.1f in left", ball.x(), ball.y());
+            else telemetry.addData("Ball", "none");
+            telemetry.addData("Camera", finder.describe());
+            telemetry.addLine();
+            telemetry.addData("Looking at", finder.isLookingAtFloor() ? "floor" : "hive");
+            telemetry.addData("Camera plugged in", limelight.isConnected() ? "yes" : "NO");
+            telemetry.addData("Pipeline", "%d (want %d)", finder.lastPipeline(),
                     finder.isLookingAtFloor() ? BallFinder.BALL_PIPELINE : BallFinder.HIVE_PIPELINE);
-            telemetry.addData("Blobs", "%d from camera, %d big enough", finder.rawBlobs(), finder.blobsSeen());
+            telemetry.addData("Blobs", "%d seen, %d big enough", finder.rawBlobs(), finder.blobsSeen());
             telemetry.addData("Last blob", finder.rawBlob());
-            telemetry.addData("Result", finder.describe());
-            if (ball != null) telemetry.addData("Ball (robot frame)", "%.1f in ahead, %.1f in left", ball.x(), ball.y());
-            telemetry.addLine("Put a ball at a known distance and check 'ahead'. Too short/long: fix "
-                    + (finder.isFixed() ? "FIXED_HEIGHT_IN / FIXED_PITCH_DEG." : "CAMERA_HEIGHT_IN / PITCH_DOWN_DEG."));
-            telemetry.addLine("Ball dead ahead should say ~0 in left; if not, fix " + (finder.isFixed() ? "FIXED_YAW_DEG." : "the turret angle."));
+            telemetry.addLine();
+            telemetry.addLine(finder.isFixed()
+                    ? "Distance wrong? Fix FIXED_HEIGHT_IN or FIXED_PITCH_DEG. Left wrong? Fix FIXED_YAW_DEG."
+                    : "Distance wrong? Fix CAMERA_HEIGHT_IN or PITCH_DOWN_DEG.");
             telemetry.update();
         }
         limelight.stop();
     }
 
-    // ---------------- CHASE POLLEN (camera + driving) ----------------
+    // ================= 8 CHASE POLLEN =================
+
     enum ChaseHow {
-        TURN_THEN_DRIVE("TURN to face it, then drive straight forward"),
-        DRIVE_AT_IT("DRIVE at it, turning on the way (faster)");
+        TURN_THEN_DRIVE("Turn to face it, then drive forward"),
+        DRIVE_AT_IT("Drive at it and turn on the way (faster)");
         final String label;
         ChaseHow(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
-    /** Robot center stops this far from the ball (about half the robot length = bumper touching it). */
+    /** Where the robot center stops, measured from the ball. About half the robot length puts the bumper on it. */
     public static double CHASE_STOP_FROM_CENTER_IN = 9;
     public static double CHASE_POWER = 0.5;
-    /** Must see the ball this many pictures in a row before going (ignores one-frame flickers). */
+    /** How many camera frames in a row must see the ball before it goes. Stops one-frame flickers. */
     public static int CHASE_FRAMES_TO_TRUST = 3;
-    /** Turn is done when facing the ball within this, for CHASE_TURN_SETTLE_SEC. */
+    /** The turn counts as done once it's within this many degrees for CHASE_TURN_SETTLE_SEC. */
     public static double CHASE_TURN_TOL_DEG = 3, CHASE_TURN_SETTLE_SEC = 0.25;
-    /** While driving: move the target if the camera sees the ball this much elsewhere... */
+    /** While driving, it moves the target if the camera puts the ball this far from where it thought. */
     public static double CHASE_RETARGET_IN = 3;
-    /** ...but only while the ball is farther than this (closer, it drops out of the camera's view). */
+    /** It stops re-aiming this close to the ball, since the ball drops out of view under the bumper. */
     public static double CHASE_STOP_LOOKING_IN = 20;
     public static double CHASE_RETARGET_EVERY_SEC = 0.3;
 
-    private enum ChaseStep { LOOK, TURN, CHECK, DRIVE, THERE, STOPPED }
+    private enum ChaseStep { LOOKING, TURNING, CHECKING, DRIVING, ARRIVED, STOPPED }
 
     private void runChasePollen(ChaseHow how, List<LynxModule> hubs) {
-        Follower follower;
-        try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
+        Follower follower = makeFollower();
         Limelight3A limelight = hardwareMap.get(Limelight3A.class, "limelight");
         limelight.setPollRateHz(100);
         limelight.start();
         BallFinder finder = new BallFinder(hardwareMap, limelight);
         if (follower == null || !finder.canSeeFloor()) {
             while (opModeInInit()) {
-                if (follower == null) telemetry.addLine("PEDRO NOT TUNED: Constants.create() returned null.");
-                if (!finder.canSeeFloor()) telemetry.addLine("CAMERA CAN'T SEE THE FLOOR: " + finder.describe());
+                if (follower == null) telemetry.addLine("Pedro isn't set up (Constants.create() returned null).");
+                if (!finder.canSeeFloor()) telemetry.addLine("The camera can't see the floor: " + finder.describe());
                 telemetry.update();
             }
             limelight.stop();
@@ -317,26 +317,28 @@ public class AutoTest extends LinearOpMode {
         }
         AutoDrive drive = new AutoDrive(follower);
         drive.setMaxPower(CHASE_POWER);
-        follower.setPose(new Pose(72, 72, 0));         // pretend we're in the middle of the field
+        follower.setPose(new Pose(72, 72, 0));   // middle of the field, so nothing on the map is in the way
         finder.lookAtFloor();
 
         while (opModeInInit()) {
-            telemetry.addLine("CHASE POLLEN: the robot WILL DRIVE to pollen it sees (up to "
-                    + (int) BallFinder.MAX_BALL_DISTANCE_IN + " in away).");
-            telemetry.addData("How", how);
-            telemetry.addLine("Put one pollen in front of the robot, clear the space, press START.");
-            telemetry.addLine("B = stop and hold.  A = look for the next pollen after it gets there.");
-            telemetry.addData("Camera sees", finder.describe());
+            telemetry.addLine("Chase pollen. The robot drives to pollen it sees, up to "
+                    + (int) BallFinder.MAX_BALL_DISTANCE_IN + " in away.");
+            telemetry.addData("Mode", how);
+            telemetry.addLine();
+            telemetry.addLine("Put one pollen in front of the robot, clear the space, press start.");
+            telemetry.addLine("B stops it. A looks for the next pollen.");
+            telemetry.addLine();
+            telemetry.addData("Camera", finder.describe());
             finder.update(follower.pose(), 0);
             telemetry.update();
         }
         if (isStopRequested()) { limelight.stop(); return; }
 
-        ChaseStep step = ChaseStep.LOOK;
+        ChaseStep step = ChaseStep.LOOKING;
         String last = "looking for pollen";
         Pose ball = null;
         int seenInARow = 0;
-        ElapsedTime stepTimer = new ElapsedTime(), turnGood = new ElapsedTime(), retarget = new ElapsedTime();
+        ElapsedTime stepTimer = new ElapsedTime(), facingTimer = new ElapsedTime(), retargetTimer = new ElapsedTime();
         int chases = 0;
         drive.holdHere();
 
@@ -351,95 +353,95 @@ public class AutoTest extends LinearOpMode {
             if (gamepad1.bWasPressed() && step != ChaseStep.STOPPED) {
                 drive.holdHere();
                 step = ChaseStep.STOPPED;
-                last = "B pressed: stopped (A = look again)";
+                last = "stopped (B). Press A to look again.";
             }
 
             switch (step) {
-                case LOOK:
+                case LOOKING:
                     if (seen != null && seenInARow >= CHASE_FRAMES_TO_TRUST) {
                         ball = seen;
                         if (how == ChaseHow.TURN_THEN_DRIVE) {
                             follower.hold(new Pose(here.x(), here.y(), facing(here, ball)));
-                            step = ChaseStep.TURN;
-                            turnGood.reset();
-                            last = String.format(Locale.US, "saw pollen %.0f in away, %.0f deg: turning to face it",
-                                    here.distance(ball), Math.toDegrees(angleWrap(facing(here, ball) - here.heading())));
+                            step = ChaseStep.TURNING;
+                            facingTimer.reset();
+                            last = String.format(Locale.US, "saw pollen %.0f in away, turning %.0f deg",
+                                    here.distance(ball), turnNeededDeg(here, ball));
                         } else {
                             driveToBall(drive, here, ball);
-                            step = ChaseStep.DRIVE;
-                            retarget.reset();
-                            last = String.format(Locale.US, "saw pollen %.0f in away: driving at it", here.distance(ball));
+                            step = ChaseStep.DRIVING;
+                            retargetTimer.reset();
+                            last = String.format(Locale.US, "saw pollen %.0f in away, driving to it", here.distance(ball));
                         }
                         stepTimer.reset();
                     }
                     break;
-                case TURN: {
-                    double err = Math.abs(Math.toDegrees(angleWrap(facing(here, ball) - here.heading())));
-                    if (err > CHASE_TURN_TOL_DEG) turnGood.reset();
-                    if (turnGood.seconds() > CHASE_TURN_SETTLE_SEC) {
-                        step = ChaseStep.CHECK;      // now it's dead ahead: take a better look
+                case TURNING: {
+                    double offDeg = Math.abs(turnNeededDeg(here, ball));
+                    if (offDeg > CHASE_TURN_TOL_DEG) facingTimer.reset();
+                    if (facingTimer.seconds() > CHASE_TURN_SETTLE_SEC) {
+                        step = ChaseStep.CHECKING;
                         stepTimer.reset();
-                        last = "facing it: taking a better look";
+                        last = "facing it, looking again";
                     } else if (stepTimer.seconds() > 3) {
-                        step = ChaseStep.CHECK;
+                        step = ChaseStep.CHECKING;
                         stepTimer.reset();
-                        last = String.format(Locale.US, "turn didn't finish (%.0f deg off): going anyway", err);
+                        last = String.format(Locale.US, "turn stalled %.0f deg off, going anyway", offDeg);
                     }
                     break;
                 }
-                case CHECK:
-                    // Straight ahead the distance is most accurate. Use the newest look if there is one.
+                case CHECKING:
+                    // The distance is most accurate with the ball straight ahead, so look once more.
                     if (seen != null) ball = seen;
                     if (seen != null || stepTimer.seconds() > 0.5) {
-                        if (seen == null) last = "lost it after turning: driving to where it was";
-                        else last = String.format(Locale.US, "pollen %.0f in straight ahead: driving forward", here.distance(ball));
+                        last = seen == null
+                                ? "lost it after the turn, driving to where it was"
+                                : String.format(Locale.US, "pollen %.0f in ahead, driving forward", here.distance(ball));
                         driveToBall(drive, here, ball);
-                        step = ChaseStep.DRIVE;
-                        retarget.reset();
+                        step = ChaseStep.DRIVING;
+                        retargetTimer.reset();
                         stepTimer.reset();
                     }
                     break;
-                case DRIVE:
+                case DRIVING:
                     if (seen != null && here.distance(seen) > CHASE_STOP_LOOKING_IN
                             && seen.distance(ball) > CHASE_RETARGET_IN
-                            && retarget.seconds() > CHASE_RETARGET_EVERY_SEC) {
+                            && retargetTimer.seconds() > CHASE_RETARGET_EVERY_SEC) {
                         ball = seen;
                         driveToBall(drive, here, ball);
-                        retarget.reset();
-                        last = "pollen is somewhere else than first thought: re-aimed";
+                        retargetTimer.reset();
+                        last = "pollen moved or was misjudged, re-aimed";
                     }
                     if (drive.isStuck()) {
                         drive.holdHere();
-                        step = ChaseStep.THERE;
-                        last = "STUCK on the way (blocked?): stopped. A = look again";
+                        step = ChaseStep.ARRIVED;
+                        last = "stuck on the way, stopped. Press A to look again.";
                     } else if (drive.arrived()) {
                         drive.holdHere();
                         chases++;
-                        step = ChaseStep.THERE;
-                        last = String.format(Locale.US, "GOT THERE in %.1f s (chase %d). A = look for the next pollen",
+                        step = ChaseStep.ARRIVED;
+                        last = String.format(Locale.US, "got there in %.1f s (chase %d). Press A for the next one.",
                                 stepTimer.seconds(), chases);
                     }
                     break;
-                case THERE:
+                case ARRIVED:
                 case STOPPED:
                     if (gamepad1.aWasPressed()) {
-                        step = ChaseStep.LOOK;
+                        step = ChaseStep.LOOKING;
                         ball = null;
                         last = "looking for pollen";
                     }
                     break;
             }
 
+            telemetry.addData("Status", last);
             telemetry.addData("Step", step);
-            telemetry.addData("Last", last);
-            telemetry.addData("How", how);
-            telemetry.addData("Camera", finder.describe());
             if (ball != null) {
-                telemetry.addData("Pollen", "%.1f in away, %.0f deg to turn",
-                        here.distance(ball), Math.toDegrees(angleWrap(facing(here, ball) - here.heading())));
+                telemetry.addData("Pollen", "%.1f in away, %.0f deg to turn", here.distance(ball), turnNeededDeg(here, ball));
             }
-            telemetry.addData("Robot", "(%.1f, %.1f) %.0f deg", here.x(), here.y(), Math.toDegrees(here.heading()));
-            telemetry.addLine("Stops short / goes past the pollen? Fix 7 CAMERA BALLS numbers first, then CHASE_STOP_FROM_CENTER_IN.");
+            telemetry.addLine();
+            telemetry.addData("Camera", finder.describe());
+            telemetry.addData("Robot", inches(here));
+            telemetry.addData("Mode", how);
             telemetry.update();
         }
         follower.stop();
@@ -448,6 +450,11 @@ public class AutoTest extends LinearOpMode {
 
     private static double facing(Pose from, Pose to) {
         return Math.atan2(to.y() - from.y(), to.x() - from.x());
+    }
+
+    /** Degrees the robot still has to turn to face the ball (+ = left). */
+    private static double turnNeededDeg(Pose here, Pose ball) {
+        return Math.toDegrees(angleWrap(facing(here, ball) - here.heading()));
     }
 
     private static double angleWrap(double a) {
@@ -463,39 +470,32 @@ public class AutoTest extends LinearOpMode {
         drive.goTo(new Pose(ball.x() - back * Math.cos(dir), ball.y() - back * Math.sin(dir), dir), CHASE_POWER);
     }
 
-    // ---------------- LINE / WEAVER / STUCK ----------------
-    /** FULL ROUTE: wait for A at every stop (pretend shoot / pretend grab). */
-    private boolean stepMode = true;
+    // ================= 2, 4, 5 DRIVE TESTS =================
 
-    /** BLOCKED RECOVERY: after this many stucks on one leg, stop and wait for A. */
+    /** Blocked recovery gives up and waits for A after this many stucks on one leg. */
     public static int MAX_STUCK_PER_LEG = 3;
 
     private void runDriveTest(Test test, int distance, List<LynxModule> hubs) {
-        Follower follower;
-        try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
-        if (follower == null) {
-            while (opModeInInit()) {
-                telemetry.addLine("PEDRO NOT TUNED: Constants.create() returned null.");
-                telemetry.addLine("Run the Pinpoint + Foresight tuners first, or pick FIELD POSITION, BALL COUNTING or CAMERA BALLS.");
-                telemetry.update();
-            }
-            return;
-        }
+        Follower follower = makeFollower();
+        if (follower == null) { waitWithPedroMissing(); return; }
         AutoDrive drive = new AutoDrive(follower);
-        Pose a = new Pose(72, 72, 0);                  // pretend we're in the middle of the field
+        Pose a = new Pose(72, 72, 0);   // middle of the field, so nothing on the map is in the way
         Pose b = new Pose(72 + distance, 72, 0);
         follower.setPose(a);
         if (test == Test.AVOID_OBSTACLE) drive.addObstacle(new CircleZone(new Point(72 + distance / 2.0, 72), 5));
         drive.setMaxPower(test == Test.BLOCKED_RECOVERY ? 0.4 : 0.7);
 
         while (opModeInInit()) {
-            telemetry.addData("Test", test);
-            telemetry.addLine(test == Test.AVOID_OBSTACLE
-                    ? "Drives " + distance + " in forward and back, going AROUND a pretend 10 in circle in the middle."
-                    : test == Test.BLOCKED_RECOVERY
-                    ? "Drives forward slowly. Put a box in the way: STUCK -> back off -> re-plan. 3 stucks = gives up (A = retry)."
-                    : "Drives " + distance + " in forward, then back. Repeats. Check the end error.");
-            telemetry.addLine("Clear space " + (distance + 12) + " in in front of the robot.");
+            telemetry.addLine(String.valueOf(test));
+            if (test == Test.AVOID_OBSTACLE) {
+                telemetry.addLine("Drives " + distance + " in forward and back around a pretend 10 in circle in the middle.");
+            } else if (test == Test.BLOCKED_RECOVERY) {
+                telemetry.addLine("Drives forward slowly. Block it with a box: it should back off and go around.");
+                telemetry.addLine("After " + MAX_STUCK_PER_LEG + " blocks in a row it stops. Press A to try again.");
+            } else {
+                telemetry.addLine("Drives " + distance + " in forward, then back, over and over. Watch how far off each stop is.");
+            }
+            telemetry.addLine("Clear " + (distance + 12) + " in in front of the robot.");
             telemetry.update();
         }
         if (isStopRequested()) return;
@@ -503,74 +503,75 @@ public class AutoTest extends LinearOpMode {
         boolean forward = true;
         drive.goTo(b);
         int legs = 0, stucks = 0, stuckThisLeg = 0;
-        boolean backingOff = false, givenUp = false;
-        String lastEnd = "-";
+        boolean backingOff = false, gaveUp = false;
+        String last = "driving";
         while (opModeIsActive()) {
             for (LynxModule hub : hubs) hub.clearBulkCache();
             follower.update();
             drive.update();
 
-            if (givenUp) {
-                // Blocked too many times on this leg: wait for the person to clear the way
+            if (gaveUp) {
                 if (gamepad1.aWasPressed()) {
-                    givenUp = false;
+                    gaveUp = false;
                     stuckThisLeg = 0;
                     drive.goTo(forward ? b : a);
-                    lastEnd = "A pressed: trying again";
+                    last = "trying again";
                 }
             } else if (backingOff) {
-                // Finish backing off, THEN re-plan (never re-plan while still moving back)
+                // Finish backing off before planning a new path.
                 if (drive.arrived() && follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED) {
                     backingOff = false;
                     drive.goTo(forward ? b : a);
-                    lastEnd += " -> re-planned" + (drive.lastUsedWeaver() ? " AROUND it" : " (straight, same way)");
+                    last += drive.lastUsedWeaver() ? ", going around it" : ", trying the same way";
                 }
             } else if (test == Test.BLOCKED_RECOVERY && drive.isStuck()) {
                 stucks++;
                 stuckThisLeg++;
                 if (stuckThisLeg > MAX_STUCK_PER_LEG) {
                     drive.holdHere();
-                    givenUp = true;
-                    lastEnd = "STUCK " + stuckThisLeg + " times on this leg: GAVE UP. Clear the way, press A";
+                    gaveUp = true;
+                    last = "blocked " + stuckThisLeg + " times, gave up. Clear the way and press A.";
                 } else {
                     boolean marked = drive.markBlockedAhead();
                     drive.backOff(SmartAuto.BACK_OFF_IN);
                     backingOff = true;
-                    lastEnd = "STUCK #" + stucks + ": backing off"
-                            + (marked ? ", will go around it" : " (blocked at the target: will retry the same way)");
+                    last = "blocked (" + stucks + " total), backing off"
+                            + (marked ? "" : ". The block is at the end spot, so it can't go around");
                 }
             } else if (drive.arrived() && !drive.isDriving()) {
                 stuckThisLeg = 0;
                 Pose p = follower.pose(), t = forward ? b : a;
-                lastEnd = String.format(Locale.US, "leg %d end error: %.2f in, %.1f deg", ++legs,
+                last = String.format(Locale.US, "stop %d was off by %.2f in, %.1f deg", ++legs,
                         p.distance(t), Math.toDegrees(p.heading() - t.heading()));
                 forward = !forward;
                 drive.goTo(forward ? b : a);
             }
 
-            Pose p = follower.pose();
-            telemetry.addData("Pose", "x %.1f  y %.1f  h %.1f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("Going", (forward ? "forward" : "back")
-                    + (givenUp ? "  - GAVE UP (press A)" : backingOff ? "  - BACKING OFF" : drive.isStuck() ? "  - STUCK" : ""));
-            if (test == Test.BLOCKED_RECOVERY)
-                telemetry.addData("Getting closer?", "%.1f in to go", drive.distanceToTarget());
-            telemetry.addData("Path", drive.lastUsedWeaver() ? "Weaver (around obstacles)" : "straight line");
+            String doing = gaveUp ? "gave up, press A" : backingOff ? "backing off" : drive.isStuck() ? "stuck"
+                    : forward ? "driving forward" : "driving back";
+            telemetry.addData("Status", doing);
+            telemetry.addData("Last", last);
+            telemetry.addLine();
+            if (test == Test.BLOCKED_RECOVERY) telemetry.addData("Distance left", "%.1f in", drive.distanceToTarget());
+            telemetry.addData("Path", drive.lastUsedWeaver() ? "curving around obstacles" : "straight line");
             telemetry.addData("Obstacles", drive.obstacles().size());
-            telemetry.addData("Speed", "%.1f in/s  (learned avg %.0f)", follower.velocity().linSpeed(), drive.learnedAvgSpeed());
-            telemetry.addData("Last", lastEnd);
+            telemetry.addData("Speed", "%.1f in/s (average %.0f)", follower.velocity().linSpeed(), drive.learnedAvgSpeed());
+            telemetry.addData("Robot", inches(follower.pose()));
             if (!drive.note().isEmpty()) telemetry.addData("Note", drive.note());
             telemetry.update();
         }
         follower.stop();
     }
 
-    // ---------------- BALL COUNTER ----------------
+    // ================= 6 BALL COUNTING =================
+
     private void runBallCounter(List<LynxModule> hubs) {
         Shooter shooter = new Shooter(hardwareMap);
         BallCounter counter = new BallCounter(hardwareMap);
         while (opModeInInit()) {
-            telemetry.addLine("RB intake on/off, LT launcher on/off, hold RT = feed (shoot).");
-            telemetry.addLine("Dpad UP = reset count to 3.  Watch 'shots' go up once per ball.");
+            telemetry.addLine("Ball counting. No driving.");
+            telemetry.addLine("RB: intake on/off.  LT: launcher on/off.  Hold RT: feed (shoot).");
+            telemetry.addLine("Dpad up resets the count to " + BallCounter.PRELOADS + ". Each shot should add one.");
             telemetry.update();
         }
         double minRpm = 0;
@@ -587,30 +588,29 @@ public class AutoTest extends LinearOpMode {
             double rpm = shooter.getLauncherRpm();
             if (!shooter.isFeeding()) minRpm = rpm; else minRpm = Math.min(minRpm, rpm);
             telemetry.addData("Count", counter.describe());
-            telemetry.addData("Loaded sensor", !counter.hasLoadedSensor() ? "not configured ('loadedSensor')"
-                    : (counter.isLoaded() ? "BALL WAITING  " : "empty  ") + counter.loadedColorText());
-            telemetry.addData("Grab detection", counter.grabMethod()
-                    + (counter.hasSensor() ? (counter.sensorSeesBall() ? "  (BALL NOW)" : "  (clear)") : ""));
-            telemetry.addData("Launcher", "%.0f / %.0f RPM   lowest while feeding %.0f (dip %.0f)",
-                    rpm, shooter.getTargetRpm(), minRpm, shooter.getTargetRpm() - minRpm);
-            telemetry.addData("Shot = dip bigger than", "%.0f RPM (BallCounter.SHOT_DIP_RPM)", BallCounter.SHOT_DIP_RPM);
-            telemetry.addData("Intake", "%.2f A  (normal %.2f A)  %.0f RPM", shooter.isIntaking() ? shooter.getIntakeAmps() : 0,
+            telemetry.addData("Loaded sensor", !counter.hasLoadedSensor() ? "not in the config ('loadedSensor')"
+                    : (counter.isLoaded() ? "ball waiting, " : "empty, ") + counter.loadedColorText());
+            telemetry.addData("Grabs counted by", counter.grabMethod()
+                    + (counter.hasSensor() ? (counter.sensorSeesBall() ? " (sees a ball)" : " (clear)") : ""));
+            telemetry.addLine();
+            telemetry.addData("Launcher", "%.0f of %.0f RPM", rpm, shooter.getTargetRpm());
+            telemetry.addData("Lowest while feeding", "%.0f RPM (dropped %.0f)", minRpm, shooter.getTargetRpm() - minRpm);
+            telemetry.addData("Counts a shot at a drop of", "%.0f RPM (SHOT_DIP_RPM)", BallCounter.SHOT_DIP_RPM);
+            telemetry.addLine();
+            telemetry.addData("Intake", "%.2f A (normal %.2f A), %.0f RPM", shooter.isIntaking() ? shooter.getIntakeAmps() : 0,
                     counter.ampsBase(), shooter.getIntakeRpm());
-            telemetry.addData("Grab = current above normal by", "%.2f A (BallCounter.GRAB_AMPS_ABOVE_BASE)", BallCounter.GRAB_AMPS_ABOVE_BASE);
+            telemetry.addData("Counts a grab at", "%.2f A over normal (GRAB_AMPS_ABOVE_BASE)", BallCounter.GRAB_AMPS_ABOVE_BASE);
             shooter.addTelemetry(telemetry);
             telemetry.update();
         }
         shooter.stop();
     }
 
-    // ---------------- ZONES + TIME ----------------
-    private void runZones(Alliance alliance, List<LynxModule> hubs) {
-        // Uses the localizer from whatever you set up in Constants.create().
-        com.pedropathing.localization.Localizer pinpoint;
-        try {
-            Follower f = Constants.create(hardwareMap);
-            pinpoint = f == null ? null : f.localizer;
-        } catch (Exception e) { pinpoint = null; }
+    // ================= 1 FIELD POSITION =================
+
+    private void runFieldPosition(Alliance alliance, List<LynxModule> hubs) {
+        Follower f = makeFollower();
+        com.pedropathing.localization.Localizer pinpoint = f == null ? null : f.localizer;
         FieldMap map = new FieldMap(alliance);
         AutoSettings.StartSpot start = AutoSettings.StartSpot.AUDIENCE_WALL;
         Zone audienceHalf = map.partnerZone(AutoSettings.PartnerSide.AUDIENCE_HALF);
@@ -618,8 +618,8 @@ public class AutoTest extends LinearOpMode {
         Zone hive = map.hiveZone();
 
         while (opModeInInit()) {
-            if (pinpoint == null) telemetry.addLine("PEDRO NOT SET UP: Constants.create() returned null. Finish the Pedro setup first.");
-            telemetry.addLine("Place the robot on the " + alliance + " AUDIENCE-WALL start spot, then press START.");
+            if (pinpoint == null) telemetry.addLine("Pedro isn't set up (Constants.create() returned null).");
+            telemetry.addLine("Put the robot on the " + alliance + " audience-wall start spot and press start.");
             telemetry.addLine("Then push it around by hand.");
             telemetry.update();
         }
@@ -638,18 +638,21 @@ public class AutoTest extends LinearOpMode {
             Point center = new Point(p.x(), p.y());
 
             Pose parkA = map.park(AutoSettings.ParkSpot.A), parkB = map.park(AutoSettings.ParkSpot.B);
-            double toParkA = p.distance(parkA) * 1.15 / avgSpeed + AutoDrive.SETTLE_SEC + 2;
+            double secToParkA = p.distance(parkA) * 1.15 / avgSpeed + AutoDrive.SETTLE_SEC + 2;
+            double secLeft = Math.max(0, SmartAuto.AUTO_LENGTH_SEC - clock.seconds());
 
-            telemetry.addData("Pose", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("Time left", "%.1f s", Math.max(0, SmartAuto.AUTO_LENGTH_SEC - clock.seconds()));
-            telemetry.addData("Park A", "%.0f in away, needs %.1f s %s", p.distance(parkA), toParkA,
-                    Math.max(0, SmartAuto.AUTO_LENGTH_SEC - clock.seconds()) <= toParkA ? "-> SMARTAUTO WOULD LEAVE FOR PARK NOW" : "");
-            telemetry.addData("Park B", "%.0f in away", p.distance(parkB));
-            telemetry.addData("In audience half", robot.isInside(audienceHalf) ? "YES" : "no");
-            telemetry.addData("In far half", robot.isInside(farHalf) ? "YES" : "no");
-            telemetry.addData("Touching hive keep-out", robot.isInside(hive) ? "YES" : "no");
-            for (AutoSettings.Flower f : AutoSettings.Flower.values()) {
-                telemetry.addData(f.toString(), "%.0f in away", center.distanceTo(new Point(map.flower(f).x(), map.flower(f).y())));
+            telemetry.addData("Robot", inches(p));
+            telemetry.addData("Time left", "%.1f s", secLeft);
+            if (secLeft <= secToParkA) telemetry.addLine("SmartAuto would leave to park now.");
+            telemetry.addLine();
+            telemetry.addData("Park A", "%.0f in, %.1f s away", p.distance(parkA), secToParkA);
+            telemetry.addData("Park B", "%.0f in", p.distance(parkB));
+            telemetry.addData("Audience half", robot.isInside(audienceHalf) ? "inside" : "-");
+            telemetry.addData("Far half", robot.isInside(farHalf) ? "inside" : "-");
+            telemetry.addData("Hive keep-out", robot.isInside(hive) ? "TOUCHING" : "-");
+            telemetry.addLine();
+            for (AutoSettings.Flower flower : AutoSettings.Flower.values()) {
+                telemetry.addData(flower.toString(), "%.0f in", center.distanceTo(new Point(map.flower(flower).x(), map.flower(flower).y())));
             }
             telemetry.update();
         }

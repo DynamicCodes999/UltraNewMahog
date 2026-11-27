@@ -17,14 +17,13 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 /**
  * Where the robot is and how it is moving, for the turret.
  *
- *  - Control Hub IMU ("imu"): always used. Gives heading and turn rate so the turret can
- *    counter-rotate when the robot spins, and keep aiming during short camera dropouts.
- *  - Pedro Pathing localizer: used automatically once Constants.create() returns a tuned
- *    Follower. Gives field position + velocity, which unlocks shooting while moving (lead)
- *    and aiming at the remembered hive position when the camera can't see it.
+ * The Control Hub IMU ("imu") is always used. Its heading and turn rate let the turret turn
+ * against the robot's spin and keep aiming through short camera dropouts.
  *
- * Only the localizer is used, not the Follower's drive control, so Pedro never fights the
- * driver for the drive motors.
+ * Once Constants.create() returns a Follower, the Pedro localizer adds field position and
+ * speed, which the turret needs to shoot while moving and to aim at the remembered hive when
+ * the camera can't see it. Only the localizer is used, so Pedro never fights the driver for
+ * the drive motors.
  */
 public class RobotMotion {
 
@@ -36,7 +35,7 @@ public class RobotMotion {
 
     private final IMU imu;
     private Localizer localizer = null;
-    /** False when an auto's Follower owns the localizer (Follower.update() already updates it). */
+    /** False when an auto's Follower owns the localizer, since Follower.update() already updates it. */
     private boolean updateLocalizer = true;
 
     private double imuHeadingDeg = 0;
@@ -60,8 +59,8 @@ public class RobotMotion {
     }
 
     /**
-     * For autos: share the auto's Follower instead of making a second one (two Pinpoint drivers
-     * on one device would fight). Call follower.update() yourself before update().
+     * For autos: use the auto's Follower instead of making a second one, since two Pinpoint
+     * drivers on one device fight. Call follower.update() before update().
      */
     public RobotMotion(HardwareMap hardwareMap, Follower follower) {
         imu = hardwareMap.get(IMU.class, "imu");
@@ -94,8 +93,8 @@ public class RobotMotion {
     }
 
     /**
-     * Move Pedro's idea of where the robot is (teleop start from the auto's end spot).
-     * Only when this RobotMotion owns the localizer (teleop).
+     * Tells Pedro where the robot is, for starting teleop at the auto's end spot. Only works when
+     * this RobotMotion owns the localizer (teleop).
      */
     public void setPose(Pose pose) {
         if (localizer == null || pose == null) return;
@@ -105,13 +104,13 @@ public class RobotMotion {
         headingRad = pose.heading();
     }
 
-    /** True once Pedro is tuned and giving a field position. */
+    /** True once Pedro is set up and giving a field position. */
     public boolean hasOdometry() { return localizer != null; }
 
-    /** Heading for short-term turret prediction (IMU, degrees, CCW positive). */
+    /** IMU heading for the turret's short-term prediction, degrees, counter-clockwise positive. */
     public double getHeadingDeg() { return imuHeadingDeg; }
 
-    /** Robot turn rate (IMU, deg/s, CCW positive). */
+    /** Robot turn rate from the IMU, deg/s, counter-clockwise positive. */
     public double getYawRateDegPerSec() { return yawRateDegPerSec; }
 
     // Pedro field pose (only valid when hasOdometry())
@@ -119,17 +118,17 @@ public class RobotMotion {
     public double getY() { return y; }
     public double getFieldHeadingRad() { return headingRad; }
 
-    /** Robot velocity in its own frame, in/s (only valid when hasOdometry()). */
+    /** Robot speed forward and left, in/s (only valid when hasOdometry()). */
     public double getRobotVxForward() { return robotVx; }
     public double getRobotVyLeft() { return robotVy; }
 
     public void addTelemetry(Telemetry telemetry) {
-        telemetry.addData("IMU", "heading %.1f  turn %.0f deg/s", imuHeadingDeg, yawRateDegPerSec);
         if (hasOdometry()) {
-            telemetry.addData("Pedro", "x %.1f y %.1f h %.0f  v %.0f,%.0f in/s",
+            telemetry.addData("Robot", "x %.1f, y %.1f, %.0f deg, moving %.0f fwd %.0f left in/s",
                     x, y, Math.toDegrees(headingRad), robotVx, robotVy);
         } else {
-            telemetry.addData("Pedro", "not tuned yet (Constants.create returns null)");
+            telemetry.addData("Robot", "no position (Pedro isn't set up)");
         }
+        telemetry.addData("IMU", "%.1f deg, turning %.0f deg/s", imuHeadingDeg, yawRateDegPerSec);
     }
 }

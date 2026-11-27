@@ -11,17 +11,18 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
 import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Cell;
 
 /**
- * Every spot the auto can drive to, in Pedro Pathing field coordinates
- * (inches, 0..144, audience wall at y = 0). Heading in DEGREES here.
+ * Every spot the auto can drive to, in Pedro field coordinates: inches from 0 to 144, with the
+ * audience wall at y = 0. Headings in this file are in degrees.
  *
- * HIVE and FLOWER positions come from the BIOBUZZ field in visualizer.pedropathing.com:
- *   Red hive    block x ~46..70, y ~50..96. Tag face is the WEST side (x 46..48.6, y 50..91.4),
- *               so red shoots from x < 46. Audience cell = low-y end, far cell = high-y end.
- *   Red flowers alliance wall (x 0..3.8, y 43.7..50.4), scoring side (x 43.4..50.1, y 137.7..141.5)
- *   Blue = red rotated 180 degrees around the field center.
+ * The hive and flower positions come from the BIOBUZZ field in visualizer.pedropathing.com:
+ *   Red hive:    x 46 to 70, y 50 to 96. The tag face is the west side (x 46 to 48.6, y 50 to
+ *                91.4), so red shoots from x < 46. The audience cell is the low-y end.
+ *   Red flowers: alliance wall (x 0 to 3.8, y 43.7 to 50.4), scoring side (x 43.4 to 50.1,
+ *                y 137.7 to 141.5)
+ *   Blue is red turned 180 degrees around the field center.
  *
- * Start, shooting and park spots are OUR CHOICES and still PLACEHOLDERS: plan them in the
- * visualizer and type them in. Write the RED side only; blue is generated.
+ * The start, shooting and park spots are our own picks and are still placeholders. Plan them in
+ * the visualizer and type them in. Only write the red side, blue is worked out from it.
  */
 public class FieldMap {
 
@@ -32,15 +33,15 @@ public class FieldMap {
     public static double ROBOT_WIDTH_IN = 18, ROBOT_LENGTH_IN = 18;
 
     // ---------- RED: from the field (visualizer) ----------
-    /** Whole hive block (keep-out), minX, minY, maxX, maxY. Read off the visualizer field image. */
+    /** The whole hive block to keep out of: minX, minY, maxX, maxY, from the visualizer. */
     public static double[] HIVE_RECT = {46, 50, 70, 96};
     /**
-     * The hive FRAME (manual 9.6.1): two A-frame sides, 49.46 in apart and 38.95 in deep at the
-     * floor, centered on the field. The side's foot bar + legs are SOLID (can't drive over them).
-     * Between the two sides the floor is OPEN: robots can drive under the hives.
+     * The hive frame (manual 9.6.1): two A-frame sides, 49.46 in apart and 38.95 in deep at the
+     * floor, centered on the field. A side's foot bar and legs are solid and can't be driven over.
+     * The floor between the two sides is open, so robots can drive under the hives.
      */
     public static double[] FRAME_SIDE_RECT = {46.3, 52, 48.3, 92};
-    /** Open floor under OUR hive (inside the frame, our half). OK to drive through, never stop here. */
+    /** Open floor under our hive (inside the frame, our half). It can drive through but never stops here. */
     public static double[] UNDER_HIVE_RECT = {48.3, 52, 72, 92};
     /** x of the tag face (where the cells are). */
     public static double HIVE_FACE_X = 47.3;
@@ -48,56 +49,54 @@ public class FieldMap {
     public static double[] FAR_CELL = {47.3, 86.4};
 
     /**
-     * Flower TIPS (the point of the flower that sticks out the farthest) and the direction the
-     * robot faces to intake it. The robot's intake spot is calculated from these.
+     * Flower tips (the point that sticks out farthest) and the way the robot faces to intake
+     * from each. The intake spot is worked out from these.
      */
     public static double[] FLOWER_ALLIANCE_WALL_TIP = {3.8, 47, 180};
     public static double[] FLOWER_SCORING_SIDE_TIP = {46.75, 137.7, 90};
 
-    /** MEASURE: robot center to the front edge of the intake, inches. */
+    /** Robot center to the front edge of the intake, inches. Measure it. */
     public static double INTAKE_FRONT_FROM_CENTER_IN = 9;
-    /** How far the intake front goes PAST the flower tip to grab balls, inches. Raise if it falls short. */
+    /** How far the intake front goes past the flower tip, inches. Raise it if it falls short. */
     public static double FLOWER_REACH_IN = 2;
-    /** Approach point this far back from the intake spot; the robot rolls through it without stopping. */
+    /** The approach point is this far back from the intake spot. The robot rolls through it. */
     public static double FLOWER_APPROACH_IN = 10;
 
     /**
-     * GARDEN (game manual 9.3 / 10.3.1): a 23 in x 2 in strip along the AUDIENCE wall, starting in
-     * our corner (red: x 0..23, y 0..2). 4 pollen (2.8 in balls) sit in a line against the wall,
-     * starting in the corner: centers about x 1.4, 4.2, 7.0, 9.8.
+     * The garden (manual 9.3 and 10.3.1) is a 23 in by 2 in strip along the audience wall,
+     * starting in our corner (red: x 0 to 23, y 0 to 2). Four 2.8 in pollen sit in a line against
+     * the wall from the corner, centered at about x 1.4, 4.2, 7.0 and 9.8.
      *
-     * OUR INTAKE (from the Onshape model, front view): the opening is about INTAKE_OPENING_IN =
-     * 3.0 in, only ~0.2 in wider than a pollen, in the middle of a ~16.5 in wide robot. So:
-     *   - the intake must line up with each ball almost exactly, and
-     *   - the robot's center can't get closer than ~8.3 in to the side wall, so only the OUTER
-     *     ball (x ~9.8) is easy to reach; the corner balls are probably out of reach.
-     * The sweep faces the wall (heading 270), lines up on the outer ball and pushes toward the
-     * corner. Expect 1-2 balls, not 4, unless the intake gets a wider funnel.
+     * Our intake opening (from Onshape) is about 3.0 in, only 0.2 in wider than a pollen, in the
+     * middle of a 16.5 in wide robot. The intake has to line up with each ball almost exactly, and
+     * the robot center can't get closer than about 8.3 in to the side wall, so only the outer ball
+     * (x 9.8) is easy to reach. The sweep faces the wall (heading 270), lines up on the outer ball
+     * and pushes toward the corner. Expect 1 or 2 balls unless the intake gets a wider funnel.
      */
     public static double INTAKE_OPENING_IN = 3.0;
     public static double[] GARDEN_SWEEP_START = {14, 9.5, 270};
     public static double[] GARDEN_SWEEP_END = {9.0, 9.5, 270};
 
-    // ---------- RED: our choices, PLACEHOLDERS ----------
+    // ---------- RED: our own picks, still placeholders ----------
     public static double[] START_AUDIENCE_WALL = {56, 9, 90};
     public static double[] START_FAR = {56, 135, 270};
 
-    // Shooting spots per up cell: WEST of the hive face, robot facing the hive (east) so the
-    // turret stays near center. Backups = a different angle if a robot blocks the main spot.
+    // Shooting spots for each up cell, west of the hive face with the robot facing east so the
+    // turret stays near center. The backups are a different angle in case a robot blocks the main one.
     public static double[] SHOOT_AUDIENCE_UP = {28, 56, 0};
     public static double[] SHOOT_AUDIENCE_UP_BACKUP = {22, 38, 0};
     public static double[] SHOOT_FAR_UP = {28, 88, 0};
     public static double[] SHOOT_FAR_UP_BACKUP = {22, 106, 0};
 
     /**
-     * PARK = robot at least partly in OUR LOADING ZONE (manual 10.5): red = 11 in deep x 23 in
-     * wide on the red alliance wall, about x 0..11, y 97..120 (from the visualizer field).
-     * A and B = the two ends of the zone; "nearest" picks the closer one.
+     * Parking means at least part of the robot is in our loading zone (manual 10.5). Red's is
+     * 11 in deep and 23 in wide on the red alliance wall, about x 0 to 11, y 97 to 120. A and B
+     * are its two ends, and "nearest" picks the closer one.
      */
     public static double[] PARK_A = {16, 102, 90};
     public static double[] PARK_B = {16, 115, 270};
 
-    /** Red side halves for "partner works in". {minX, minY, maxX, maxY} */
+    /** The two halves of the red side, for where the partner drives. {minX, minY, maxX, maxY} */
     public static double[] AUDIENCE_HALF = {0, 0, 72, 72};
     public static double[] FAR_HALF = {0, 72, 72, 144};
     // ------------------------------------------------------
@@ -106,7 +105,7 @@ public class FieldMap {
 
     public FieldMap(Alliance alliance) { this.alliance = alliance; }
 
-    /** Rotating 180 swaps which physical end is "audience" vs "far" relative to the red layout. */
+    /** Turning the field 180 degrees swaps which end is audience and which is far. */
     private boolean swapsEnds() { return alliance == Alliance.BLUE && MIRROR == Mirror.ROTATE_180; }
 
     public Pose start(AutoSettings.StartSpot s) {
@@ -114,14 +113,14 @@ public class FieldMap {
         return pose(near ? START_AUDIENCE_WALL : START_FAR);
     }
 
-    /** Shooting spot for a PHYSICAL up cell (AUDIENCE = the cell nearest the audience wall). */
+    /** Shooting spot for an up cell (AUDIENCE is the cell nearest the audience wall). */
     public Pose shootSpot(Cell upCell, boolean backup) {
         Cell red = swapsEnds() ? other(upCell) : upCell;
         if (red == Cell.FAR) return pose(backup ? SHOOT_FAR_UP_BACKUP : SHOOT_FAR_UP);
         return pose(backup ? SHOOT_AUDIENCE_UP_BACKUP : SHOOT_AUDIENCE_UP);
     }
 
-    /** Robot pose to intake flower f: intake front FLOWER_REACH_IN past the flower tip. */
+    /** Robot pose to intake from flower f, with the intake front FLOWER_REACH_IN past the tip. */
     public Pose flower(AutoSettings.Flower f) {
         if (f == AutoSettings.Flower.GARDEN) return pose(GARDEN_SWEEP_END);
         double[] tip = f == AutoSettings.Flower.SCORING_SIDE ? FLOWER_SCORING_SIDE_TIP : FLOWER_ALLIANCE_WALL_TIP;
@@ -147,20 +146,20 @@ public class FieldMap {
     }
 
     public Zone hiveZone() { return rect(HIVE_RECT); }
-    /** Our side of the hive frame (foot bar + legs): always a no-go. */
+    /** Our side of the hive frame (foot bar and legs), always off limits. */
     public Zone frameZone() { return rect(FRAME_SIDE_RECT); }
-    /** Open floor under our hive: a shortcut, used only when it's clearly faster. */
+    /** Open floor under our hive, used only when it's clearly faster. */
     public Zone underHiveZone() { return rect(UNDER_HIVE_RECT); }
 
     // ---------- for picking a shooting spot anywhere ----------
-    /** Where the shot can come from: distance to the up cell, and how sideways to the tag face. */
+    /** Where a shot can come from: distance to the up cell, and how far to the side of the tag face. */
     public static double SHOT_MIN_RANGE_IN = 30, SHOT_MAX_RANGE_IN = 110, SHOT_IDEAL_RANGE_IN = 60;
     /** Tags are hard to read past this angle from straight in front of the hive face. */
     public static double MAX_TAG_ANGLE_DEG = 55;
     /** Keep the robot center this far from the field walls. */
     public static double WALL_MARGIN_IN = 10;
 
-    /** Field position of a PHYSICAL cell (AUDIENCE / FAR). */
+    /** Field position of a cell. */
     public double[] cellPosition(Cell physical) {
         Cell red = swapsEnds() ? other(physical) : physical;
         double[] c = red == Cell.FAR ? FAR_CELL : AUDIENCE_CELL;
@@ -181,7 +180,7 @@ public class FieldMap {
         return redX < 72 - ROBOT_WIDTH_IN / 2;
     }
 
-    /** The PHYSICAL half the partner said they use (null = none). */
+    /** The half the partner said they use, or null for none. */
     public Zone partnerZone(AutoSettings.PartnerSide side) {
         if (side == AutoSettings.PartnerSide.NONE) return null;
         boolean audience = side == AutoSettings.PartnerSide.AUDIENCE_HALF;
@@ -189,7 +188,7 @@ public class FieldMap {
         return rect(audience ? AUDIENCE_HALF : FAR_HALF);
     }
 
-    /** RED spot {x, y, headingDeg} -> Pedro pose for our alliance. */
+    /** Turns a red spot {x, y, headingDeg} into a Pedro pose for our alliance. */
     public Pose pose(double[] red) {
         double x = red[0], y = red[1], h = Math.toRadians(red[2]);
         if (alliance == Alliance.BLUE) {

@@ -12,13 +12,13 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 
 /**
- * Intake + feeder + launcher, same hardware and settings as drivetest.
+ * Intake, feeder and launcher, with the same hardware and settings as drivetest.
  *   "intake"   goBILDA 1150 RPM, reversed, 350 RPM
  *   "feeder"   goBILDA 1150 RPM, reversed, 150 RPM while intaking, full power while shooting
  *   "launcher" goBILDA 6000 RPM, reversed, PIDF velocity + full-power boost after each ball
  * All three need their encoder cables plugged in.
  *
- * The launcher RPM is set from outside every loop (from the shot table / distance).
+ * The launcher RPM is set from outside every loop, from the shot table.
  */
 public class Shooter {
 
@@ -40,7 +40,7 @@ public class Shooter {
     private boolean intaking = false, ejecting = false, spinning = false, feeding = false;
     private double targetRpm = 2450;
     private boolean boosting = false;
-    /** False = PRETEND: every motor stays at 0 power no matter what is asked. */
+    /** When false (pretend mode), every motor stays at 0 power. */
     private boolean outputsEnabled = true;
 
     public Shooter(HardwareMap hardwareMap) {
@@ -80,21 +80,21 @@ public class Shooter {
 
     public boolean isIntaking() { return intaking; }
 
-    /** Intake motor current, amps (a short spike = a ball was grabbed). */
+    /** Intake motor current in amps. A short spike means a ball was grabbed. */
     public double getIntakeAmps() { return intake.getCurrent(CurrentUnit.AMPS); }
 
-    /** Intake speed, RPM (dips briefly when a ball is grabbed). */
+    /** Intake speed in RPM. It dips briefly when a ball is grabbed. */
     public double getIntakeRpm() { return Math.abs(intake.getVelocity()) * 60.0 / INTAKE_TICKS_PER_REV; }
 
     public boolean isAtSpeed() {
         return spinning && Math.abs(getLauncherRpm() - targetRpm) < AT_SPEED_TOLERANCE_RPM;
     }
 
-    /** Turn off every motor output (pretend mode for testing paths). */
+    /** Turns every motor output off, for pretend mode. */
     public void setOutputsEnabled(boolean enabled) { outputsEnabled = enabled; }
     public boolean outputsEnabled() { return outputsEnabled; }
 
-    /** Call once per loop. Each motor gets exactly one command (no stutter). */
+    /** Call once per loop. Each motor gets one command per loop so it doesn't stutter. */
     public void update() {
         if (!outputsEnabled) {
             intake.setPower(0);
@@ -135,10 +135,10 @@ public class Shooter {
     }
 
     public void addTelemetry(Telemetry telemetry) {
-        telemetry.addData("Launcher", "%s  %.0f / %.0f RPM%s",
-                !spinning ? "OFF" : isAtSpeed() ? "AT SPEED" : "SPINNING UP",
-                getLauncherRpm(), targetRpm, boosting ? "  BOOST" : "");
-        telemetry.addData("Intake/feed", ejecting ? "EJECTING" : isFeeding() ? "FEEDING (shooting)"
+        telemetry.addData("Launcher", "%s, %.0f of %.0f RPM%s",
+                !spinning ? "off" : isAtSpeed() ? "at speed" : "spinning up",
+                getLauncherRpm(), targetRpm, boosting ? ", boost" : "");
+        telemetry.addData("Intake", ejecting ? "ejecting" : isFeeding() ? "feeding (shooting)"
                 : intaking ? "intaking" : "off");
     }
 }

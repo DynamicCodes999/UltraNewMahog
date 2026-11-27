@@ -13,24 +13,20 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Distance to the hive -> launcher RPM, for a FIXED-ANGLE shooter.
+ * Launcher RPM for each distance to the hive. The shooter angle is fixed, so ball speed is the
+ * only thing to change. Distances between points are interpolated in a straight line, and
+ * anything past the ends uses the end points.
  *
- * With a fixed angle the only thing we can change is ball speed, so each distance needs its
- * own launcher RPM. This is a lookup table of (distance, RPM) points; distances in between
- * are interpolated in a straight line, and anything past the ends uses the end points.
+ * It learns from practice shots. After a shot the operator presses "short" (RPM at that distance
+ * goes up by STEP_RPM) or "long" (it goes down). The change goes into the closest point, or a new
+ * point if none is close, so the table fills in as you shoot from different spots.
  *
- * It LEARNS from your shots: after a shot, the operator presses
- *     "short" (ball fell short)  -> RPM at this distance goes UP by STEP_RPM
- *     "long"  (ball went over)   -> RPM at this distance goes DOWN by STEP_RPM
- * The change goes into the closest point (or a new point if none is close), so the table
- * fills in as you practice from different spots. Save it and it loads every run after.
- *
- * Saved on the Control Hub at /sdcard/FIRST/data/shot_table.csv (one "distance,rpm" per line).
- * Once it's good, copy the numbers from telemetry into DEFAULT_POINTS so they're in the code.
+ * It's saved on the Control Hub at /sdcard/FIRST/data/shot_table.csv, one "distance,rpm" per
+ * line, and loads every run. Once it's good, copy the numbers into DEFAULT_POINTS.
  */
 public class ShotTable {
 
-    /** Starting guesses: {distance in inches, launcher RPM}. Tune these by shooting. */
+    /** Starting guesses: {distance in inches, launcher RPM}. */
     public static double[][] DEFAULT_POINTS = {
             {36, 2200},
             {60, 2450},
@@ -75,10 +71,10 @@ public class ShotTable {
         return last[1];
     }
 
-    /** Ball fell short at this distance: more speed. */
+    /** The ball fell short from this distance, so add speed. */
     public void shotWasShort(double distanceIn) { adjust(distanceIn, +STEP_RPM); }
 
-    /** Ball went long at this distance: less speed. */
+    /** The ball went long from this distance, so take speed off. */
     public void shotWasLong(double distanceIn) { adjust(distanceIn, -STEP_RPM); }
 
     private void adjust(double distanceIn, double deltaRpm) {
@@ -137,7 +133,7 @@ public class ShotTable {
 
     public boolean isLoadedFromFile() { return loadedFromFile; }
 
-    /** Table as text, e.g. "36:2200 60:2450 ..." for telemetry (copy into DEFAULT_POINTS). */
+    /** The table as text, like "36:2200 60:2450", to copy into DEFAULT_POINTS. */
     public String describe() {
         StringBuilder sb = new StringBuilder();
         for (double[] p : points) sb.append(String.format(Locale.US, "%.0f:%.0f  ", p[0], p[1]));

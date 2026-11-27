@@ -13,29 +13,28 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.Shooter;
 
 /**
- * How the robot knows if it SHOT a ball or GRABBED a ball.
+ * Counts balls shot and grabbed.
  *
- *  SHOT:    every ball through the launcher pulls its speed down for a moment.
- *           Launcher drops more than SHOT_DIP_RPM below target -> 1 shot.
+ * Shots: each ball through the launcher slows it for a moment. A drop of more than SHOT_DIP_RPM
+ * below the target counts as one shot.
  *
- *  GRABBED, best way: a distance sensor named "ballSensor" (REV 2m Distance or REV Color
- *           Sensor V3) where balls pass inside the intake. Something closer than
- *           BALL_SENSOR_IN = a ball. Each new ball = 1 grab. Very reliable.
- *  GRABBED, no sensor: the intake motor "feels" the ball. Either signal counts (forgiving):
- *           - current jumps GRAB_AMPS_ABOVE_BASE over normal, OR
- *           - intake speed drops more than GRAB_RPM_DROP_FRACTION below normal.
- *           Works, but less reliable (balls that slide in easily can be missed).
+ * Grabs, with a sensor: a distance sensor named "ballSensor" (REV 2m Distance or Color Sensor V3)
+ * where balls pass inside the intake. Anything closer than BALL_SENSOR_IN is a ball. This is the
+ * reliable way.
  *
- *  LOADED (REV Color Sensor V3 named "loadedSensor", where the next ball waits under the
- *           turret gate): a ball closer than LOADED_SENSOR_IN = loaded and ready to shoot.
- *           - While shooting, the spot staying EMPTY for EMPTY_CONFIRM_SEC = really out of balls
- *             (catches a missed shot count).
- *           - If it sees a ball but the count says 0, the count is fixed to 1.
+ * Grabs, without a sensor: the intake motor feels the ball. Either of these counts: the current
+ * jumps GRAB_AMPS_ABOVE_BASE over normal, or the intake slows more than GRAB_RPM_DROP_FRACTION.
+ * Balls that slide in easily can be missed.
  *
- * Thresholds are GUESSES until tested: run AutoTest -> "6 BALL COUNTING".
+ * Loaded: a Color Sensor V3 named "loadedSensor" where the next ball waits under the turret gate.
+ * A ball closer than LOADED_SENSOR_IN is ready to shoot. If that spot stays empty for
+ * EMPTY_CONFIRM_SEC while shooting, the robot is out (this catches a missed shot). If it sees a
+ * ball while the count is 0, the count goes to 1.
+ *
+ * The thresholds are guesses until tested with AutoTest 6 (ball counting).
  */
 public class BallCounter {
-    /** How many balls the robot can hold. The rules preload 4 (manual 10.3.4). SET to your robot. */
+    /** Balls the robot can hold. The rules preload 4 (manual 10.3.4). */
     public static int CAPACITY = 4;
     public static int PRELOADS = 4;
 
@@ -44,27 +43,27 @@ public class BallCounter {
     public static double GRAB_AMPS_ABOVE_BASE = 1.2;
     /** Ignore the intake's start-up current surge this long after it turns on. */
     public static double GRAB_IGNORE_AFTER_START_SEC = 0.4;
-    /** Min time between two counted grabs (one ball = one bump). */
+    /** Shortest time between two counted grabs, so one ball counts once. */
     public static double GRAB_MIN_GAP_SEC = 0.25;
-    /** No sensor: intake slowing this much (fraction of normal speed) also means a ball. */
+    /** Without a sensor, the intake slowing by this fraction of normal speed also counts as a ball. */
     public static double GRAB_RPM_DROP_FRACTION = 0.2;
-    /** With "ballSensor": closer than this = a ball is in front of the sensor. */
+    /** With "ballSensor", anything closer than this is a ball. */
     public static double BALL_SENSOR_IN = 2.5;
 
     private final DistanceSensor ballSensor;
     /** REV Color Sensor V3 at the waiting spot (it also works as a short-range distance sensor). */
     private final DistanceSensor loadedSensor;
     private final NormalizedColorSensor loadedColor;
-    /** With "loadedSensor": closer than this = a ball is waiting there. */
+    /** With "loadedSensor", anything closer than this is a ball waiting to shoot. */
     public static double LOADED_SENSOR_IN = 1.5;
-    /** Shooting + waiting spot empty this long = out of balls. */
+    /** Out of balls when the waiting spot stays empty this long while shooting. */
     public static double EMPTY_CONFIRM_SEC = 0.25;
     private boolean loaded = false;
     private final ElapsedTime sinceLoaded = new ElapsedTime();
     private boolean sensorSawBall = false;
     private double rpmBase = Double.NaN;
 
-    /** No sensor: counts from the motors only. */
+    /** Counts from the motors only. */
     public BallCounter() { ballSensor = null; loadedSensor = null; loadedColor = null; }
 
     /** Uses the "ballSensor" distance sensor if it's in the config, motors otherwise. */
@@ -88,7 +87,7 @@ public class BallCounter {
     /** Seconds the waiting spot has been empty (0 while a ball is there, or without the sensor). */
     public double secEmpty() { return loadedSensor == null || loaded ? 0 : sinceLoaded.seconds(); }
 
-    /** With the loaded sensor: shooting and the waiting spot has stayed empty -> out of balls. */
+    /** With the loaded sensor: true when shooting and the waiting spot has stayed empty. */
     public boolean confirmedEmptyWhileShooting(boolean feeding) {
         return loadedSensor != null && feeding && secEmpty() > EMPTY_CONFIRM_SEC;
     }
@@ -105,7 +104,7 @@ public class BallCounter {
     /** True if the sensor sees a ball right now (false without a sensor). */
     public boolean sensorSeesBall() { return sensorSawBall; }
 
-    public String grabMethod() { return hasSensor() ? "ball sensor" : "intake motor (current or slow-down)"; }
+    public String grabMethod() { return hasSensor() ? "ball sensor" : "intake motor"; }
 
     private int balls = PRELOADS;
     private int shotsTotal = 0, grabsTotal = 0;
@@ -125,7 +124,7 @@ public class BallCounter {
             loaded = loadedSensor.getDistance(DistanceUnit.INCH) < LOADED_SENSOR_IN;
             if (loaded) {
                 sinceLoaded.reset();
-                if (balls == 0) balls = 1;   // a ball IS there: fix an undercount
+                if (balls == 0) balls = 1;   // a ball is there, so the count was low
             }
         }
         // ---- shots ----
@@ -150,7 +149,7 @@ public class BallCounter {
         boolean intaking = shooter.isIntaking() && !shooter.isFeeding();
         if (ballSensor != null) {
             boolean see = ballSensor.getDistance(DistanceUnit.INCH) < BALL_SENSOR_IN;
-            if (see && !sensorSawBall && intaking) {   // a NEW ball arrived
+            if (see && !sensorSawBall && intaking) {   // a new ball arrived
                 grabsTotal++;
                 balls = Math.min(CAPACITY, balls + 1);
                 sinceGrab.reset();
@@ -172,7 +171,7 @@ public class BallCounter {
                     grabsTotal++;
                     balls = Math.min(CAPACITY, balls + 1);
                 }
-                sinceGrab.reset();   // stay "in the bump" until the current settles
+                sinceGrab.reset();   // wait for the current to settle before counting again
             } else {
                 ampsBase = 0.98 * ampsBase + 0.02 * amps;   // slowly follow normal running current
                 rpmBase = 0.98 * rpmBase + 0.02 * rpm;
@@ -190,17 +189,17 @@ public class BallCounter {
     public double lastDipMinRpm() { return minRpmInDip; }
     public double ampsBase() { return ampsBase; }
 
-    /** PRETEND mode: count a shot / a grab without any motor. */
+    /** Pretend mode: count a shot or a grab without the motors. */
     public void pretendShot() { if (balls > 0) { balls--; shotsTotal++; sinceShot.reset(); } }
     public void pretendGrab() { if (balls < CAPACITY) { balls++; grabsTotal++; sinceGrab.reset(); } }
 
-    /** Overwrite the count (e.g. assume empty after giving up on a shot). */
+    /** Set the count, for example to 0 after giving up on a shot. */
     public void set(int n) { balls = Math.max(0, Math.min(CAPACITY, n)); }
 
     public void resetGrabTimer() { sinceGrab.reset(); }
     public void resetShotTimer() { sinceShot.reset(); }
 
     public String describe() {
-        return String.format("%d/%d balls  (shots %d, grabs %d)", balls, CAPACITY, shotsTotal, grabsTotal);
+        return String.format(java.util.Locale.US, "%d of %d (%d shot, %d grabbed)", balls, CAPACITY, shotsTotal, grabsTotal);
     }
 }

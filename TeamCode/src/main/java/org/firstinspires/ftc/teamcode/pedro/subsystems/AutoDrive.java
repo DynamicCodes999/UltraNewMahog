@@ -25,45 +25,46 @@ import java.util.List;
 /**
  * Driving for the auto, on top of Pedro Pathing.
  *
- *  - Every drive is planned LIVE from where the robot is right now to the target, so it works
- *    no matter where a bump or a detour left us.
- *  - Marrow Weaver plans around obstacles: the hive, the partner's zone, and any spot where we
- *    got stuck this match. If Weaver can't, it falls back to a straight Pedro line.
- *  - SMOOTH: if the straight line is clear it's used as-is (no planning pause, no wiggles).
- *    Weaver only runs when something is in the way, and its paths are smooth curves.
- *  - SHORTCUT under the hive: the open floor under our hive is allowed only when that route
- *    saves at least SHORTCUT_MIN_GAIN_SEC and the auto says it's safe right now.
- *  - Stuck detection: the robot stops getting CLOSER to the target -> isStuck(). (Speed alone
- *    doesn't work: pushing on a box, the wheels and odometry jiggle and look like movement.)
- *  - Time estimates (for "is there time to do this and still park?") learn the robot's real
- *    average speed from every finished drive.
+ * Every drive is planned from where the robot is right now, so a bump or a detour doesn't
+ * matter. If the straight line is clear it's used as is. Otherwise Marrow Weaver plans a curve
+ * around the hive, the partner's zone and any spot where the robot got stuck this match, and if
+ * Weaver can't find one it drives the straight line anyway.
+ *
+ * The open floor under our hive is only used when it saves at least SHORTCUT_MIN_GAIN_SEC and
+ * the auto says it's safe right now.
+ *
+ * isStuck() is true when the robot stops getting closer to the target. Speed doesn't work for
+ * this, because when it pushes a box the wheels and odometry jiggle and look like movement.
+ *
+ * The time estimates (used to check there's time to do something and still park) learn the
+ * robot's real average speed from each finished drive.
  */
 public class AutoDrive {
 
-    /** Starting guess for average speed over a whole drive, in/s. Learned during the match. */
+    /** Starting guess for the average speed over a drive, in/s. It's learned during the match. */
     public static double START_AVG_SPEED_IN_PER_SEC = 30;
-    /** Extra time per drive for speeding up / slowing down / settling. */
+    /** Extra time per drive for speeding up, slowing down and settling. */
     public static double SETTLE_SEC = 0.4;
     /** Close enough to call it arrived even if Pedro is still correcting. */
     public static double ARRIVED_IN = 1.5;
-    /** For pass-through points: "arrived" this far out, so the next path starts while still rolling. */
+    /** Pass-through points count as reached this far out, so the next path starts while still rolling. */
     public static double PASS_THROUGH_IN = 6;
-    /** Pass-through points: false = slow down into the point and hand over early (smooth into a
-     *  slow creep). true = arrive at full speed (only good if the next leg is just as fast). */
+    /** For pass-through points, false slows down into the point (good before a slow creep), and
+     *  true arrives at full speed (only good if the next leg is just as fast). */
     public static boolean PASS_THROUGH_NO_BRAKE = false;
-    /** Only drive under the hive if it saves at least this many seconds (it's riskier: robots). */
+    /** Only drive under the hive if it saves this many seconds, since robots wait there. */
     public static double SHORTCUT_MIN_GAIN_SEC = 0.75;
-    /** Straight-line check: robot "radius" + margin, inches. */
+    /** Robot radius plus a margin, for checking whether the straight line is clear. */
     public static double STRAIGHT_CHECK_RADIUS_IN = 11;
     public static double ARRIVED_DEG = 5;
 
-    // Stuck = not getting at least STUCK_PROGRESS_IN closer to the target for STUCK_SEC
+    // Stuck means not getting STUCK_PROGRESS_IN closer to the target for STUCK_SEC.
     public static double STUCK_PROGRESS_IN = 1.0;
     public static double STUCK_SEC = 0.6;
     public static double STUCK_MIN_REMAINING_IN = 4;
-    /** Size of the no-go circle placed where we got stuck (about a robot's half-width). */
+    /** Size of the no-go circle placed where it got stuck (about half a robot width). */
     public static double STUCK_OBSTACLE_RADIUS_IN = 8;
-    /** Forget a "something was in the way here" spot after this long (robots move away). */
+    /** Forget a blocked spot after this long, since robots move. */
     public static double LEARNED_OBSTACLE_SEC = 6;
 
     private final Follower follower;
@@ -96,14 +97,14 @@ public class AutoDrive {
     }
 
     public void setMaxPower(double p) { maxPower = p; }
-    /** The open floor under our hive (a shortcut, not an obstacle, when allowed). */
+    /** The open floor under our hive, used as a shortcut when allowed. */
     public void setShortcutZone(Zone z) { shortcutZone = z; }
-    /** Call before each goTo: may this drive use the shortcut right now? */
+    /** Call before each goTo to say whether this drive can use the shortcut. */
     public void setShortcutAllowed(boolean allowed) { shortcutAllowed = allowed; }
     public Zone shortcutZone() { return shortcutZone; }
     public void addObstacle(Zone z) { if (z != null) fixedObstacles.add(z); }
     public List<Zone> obstacles() {
-        // forget old blocked spots (the robot that was there has probably moved)
+        // Drop old blocked spots. Whatever was there has probably moved.
         long now = System.nanoTime();
         for (int i = learnedObstacles.size() - 1; i >= 0; i--) {
             if ((now - learnedAt.get(i)) / 1e9 > LEARNED_OBSTACLE_SEC) { learnedObstacles.remove(i); learnedAt.remove(i); }
@@ -115,14 +116,14 @@ public class AutoDrive {
 
     public Pose pose() { return follower.pose(); }
 
-    /** Start driving to target from wherever we are now (stops there). */
+    /** Drive to the target from wherever the robot is now, and stop there. */
     public void goTo(Pose target) { goTo(target, maxPower, false); }
 
     public void goTo(Pose target, double power) { goTo(target, power, false); }
 
     /**
-     * passThrough = true: don't brake at the end. arrived() turns true PASS_THROUGH_IN early so the
-     * next path starts while the robot is still moving (no stop-and-go).
+     * With passThrough it doesn't brake at the end, and arrived() turns true PASS_THROUGH_IN early,
+     * so the next path starts while the robot is still moving.
      */
     public void goTo(Pose target, double power, boolean passThrough) {
         this.target = target;
@@ -144,7 +145,7 @@ public class AutoDrive {
             if (gainSec >= SHORTCUT_MIN_GAIN_SEC) {
                 pick = fast;
                 usedShortcut = true;
-                lastNote = safe == null ? "only way: under the hive"
+                lastNote = safe == null ? "under the hive (only way)"
                         : String.format(java.util.Locale.US, "under the hive saves %.1f s", gainSec);
             }
         } else if (pick == null && fast != null) {
@@ -154,10 +155,10 @@ public class AutoDrive {
         if (pick != null) {
             path = pick.path;
             usedWeaver = !pick.straight;
-            if (!usedShortcut) lastNote = pick.straight ? "straight line (clear)" : "curving around obstacles";
+            if (!usedShortcut) lastNote = pick.straight ? "straight line" : "curving around obstacles";
         } else {
             usedWeaver = false;
-            lastNote = "no clear route found: straight line";
+            lastNote = "no clear route, driving straight";
             path = line(from, target).linear(from.heading(), target.heading());
         }
         lastPlanMs = (System.nanoTime() - t0) / 1e6;
@@ -176,12 +177,12 @@ public class AutoDrive {
         bestDist = target == null ? Double.MAX_VALUE : follower.pose().distance(target);
     }
 
-    /** A planned route: the Pedro path, its length, and its sample points (for zone checks). */
+    /** A planned route: the Pedro path, its length, and points along it for zone checks. */
     private static class Route {
         Path path; double length; boolean straight; List<Point> samples = new ArrayList<>();
     }
 
-    /** Straight line if it's clear (no planning pause), otherwise Weaver. null = no route. */
+    /** The straight line if it's clear, otherwise a Weaver route, or null if there's no way. */
     private Route plan(Pose from, Pose to, List<Zone> obs) {
         Route r = new Route();
         if (lineClear(from, to, obs)) {
@@ -207,11 +208,11 @@ public class AutoDrive {
             r.straight = false;
             return r;
         } catch (Exception e) {
-            return null;   // no way around with these obstacles
+            return null;
         }
     }
 
-    /** Does the robot (as a circle) stay clear of every zone along the straight line? */
+    /** Does the robot, as a circle, stay clear of every zone along the straight line? */
     private boolean lineClear(Pose a, Pose b, List<Zone> obs) {
         if (obs.isEmpty()) return true;
         double len = a.distance(b);
@@ -244,7 +245,7 @@ public class AutoDrive {
     public void update() {
         if (target == null) { progressTimer.reset(); return; }
         double d = follower.pose().distance(target);
-        if (d < bestDist - STUCK_PROGRESS_IN) { bestDist = d; progressTimer.reset(); }   // made progress
+        if (d < bestDist - STUCK_PROGRESS_IN) { bestDist = d; progressTimer.reset(); }
     }
 
     public boolean isDriving() { return target != null && follower.isBusy(); }
@@ -256,10 +257,10 @@ public class AutoDrive {
         boolean close = passThrough
                 ? p.distance(target) < PASS_THROUGH_IN
                 : p.distance(target) < ARRIVED_IN && headingErr < ARRIVED_DEG;
-        // Pedro finished the path: only "arrived" if it actually got near (else it's stuck)
+        // Pedro finishing the path only counts if the robot actually got close. Otherwise it's stuck.
         boolean done = close || (!follower.isBusy() && p.distance(target) < STUCK_MIN_REMAINING_IN);
         if (done && driveStartDist > 12 && driveTimer.seconds() > SETTLE_SEC) {
-            // learn the real average speed (slow average so one weird drive doesn't wreck it)
+            // Learn the real average speed slowly, so one odd drive doesn't throw it off.
             double measured = driveStartDist / Math.max(0.1, driveTimer.seconds() - SETTLE_SEC);
             avgSpeed = 0.7 * avgSpeed + 0.3 * Math.max(5, Math.min(80, measured));
             driveStartDist = 0;
@@ -272,7 +273,7 @@ public class AutoDrive {
         return target == null ? 0 : follower.pose().distance(target);
     }
 
-    /** Trying to get somewhere but not getting closer for STUCK_SEC (and not already there). */
+    /** Not getting closer to the target for STUCK_SEC, and not there yet. */
     public boolean isStuck() {
         return target != null && progressTimer.seconds() > STUCK_SEC
                 && follower.pose().distance(target) > STUCK_MIN_REMAINING_IN
@@ -280,9 +281,9 @@ public class AutoDrive {
     }
 
     /**
-     * Remember "something is in the way here" so the next plan goes around it.
-     * Returns false (adds nothing) if the blockage is AT the target: there's nothing to go around,
-     * so the caller should just back off and try the same spot again.
+     * Marks the spot just ahead as blocked so the next plan goes around it. Returns false and marks
+     * nothing if the block is at the target, since there's nothing to go around. Then the caller
+     * should back off and try the same spot again.
      */
     public boolean markBlockedAhead() {
         Pose p = follower.pose();
@@ -314,14 +315,14 @@ public class AutoDrive {
     private Pose lastBlockedTarget = null;
     public Pose lastBlockedTarget() { return lastBlockedTarget; }
 
-    /** Estimated seconds to drive from a to b (learned speed + settle). */
+    /** Estimated seconds to drive from a to b, from the learned speed plus settling time. */
     public double estimateSec(Pose a, Pose b) {
-        return a.distance(b) * 1.15 / avgSpeed + SETTLE_SEC;   // 1.15: paths are rarely straight
+        return a.distance(b) * 1.15 / avgSpeed + SETTLE_SEC;   // paths are rarely straight
     }
 
     public double estimateFromHere(Pose b) { return estimateSec(follower.pose(), b); }
 
-    /** Stop and hold where we are. */
+    /** Stop and hold where the robot is. */
     public void holdHere() {
         target = null;
         passThrough = false;
@@ -331,11 +332,11 @@ public class AutoDrive {
     public double learnedAvgSpeed() { return avgSpeed; }
     public boolean lastUsedWeaver() { return usedWeaver; }
     public boolean lastUsedShortcut() { return usedShortcut; }
-    /** How long the last route took to plan, ms (big numbers = a pause before driving). */
+    /** How long the last route took to plan, in ms. A big number means a pause before it drives. */
     public double lastPlanMs() { return lastPlanMs; }
-    /** Goes up by one every goTo (so the auto can log each new route once). */
+    /** Goes up by one each goTo, so the auto can log each route once. */
     public int planCount() { return planCount; }
-    /** Is the robot (any part of it) under the hive right now? */
+    /** Is any part of the robot under the hive right now? */
     public boolean underHive() {
         if (shortcutZone == null) return false;
         Pose p = follower.pose();

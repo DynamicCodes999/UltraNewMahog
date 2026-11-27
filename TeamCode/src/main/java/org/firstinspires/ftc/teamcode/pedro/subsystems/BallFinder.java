@@ -13,46 +13,46 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import java.util.List;
 
 /**
- * Finds loose balls (pollen) on the floor with the Limelight's COLOR pipeline, and turns
- * "where is the blob in the picture" into "where is the ball on the field".
+ * Finds loose pollen on the floor with the Limelight's color pipeline, and works out where each
+ * ball is on the field from where its blob is in the picture.
  *
- * The Limelight can only do one job at a time, so it takes turns:
- *   lookAtHive()  -> pipeline 0 (AprilTags), tilt up   : aiming + tip watching
- *   lookAtFloor() -> BALL_PIPELINE (color), tilt down  : ball hunting
- * The auto never shoots without a fresh look at the hive, so looking away is safe.
+ * The Limelight does one job at a time, so it takes turns:
+ *   lookAtHive():  pipeline 0 (AprilTags), tilted up, for aiming and watching for tips
+ *   lookAtFloor(): BALL_PIPELINE (color), tilted down, for finding balls
+ * The auto always looks at the hive again before shooting, so looking away is safe.
  *
- * NEEDS: a color pipeline made in the Limelight web page (pick the pollen color) saved as
- * BALL_PIPELINE, and a way to see the floor. Two ways the camera can be mounted:
- *   - TEAM ROBOT: camera rides the turret, a tilt servo "cameraTilt" points it down for balls.
- *     Without the servo it points up at the hive and can't see the floor (ball hunting skipped).
- *   - FIXED_FLOOR_CAMERA = true (home robot): camera bolted to the robot body, always looking
- *     down at the floor. Uses the FIXED_* numbers below and ignores the turret angle.
+ * It needs a color pipeline tuned to the pollen in the Limelight web page, saved in slot
+ * BALL_PIPELINE. The camera can be mounted two ways:
+ *   - Team robot: the camera rides the turret and a tilt servo "cameraTilt" points it down.
+ *     Without the servo it can't see the floor, and ball hunting is skipped.
+ *   - FIXED_FLOOR_CAMERA = true (home robot): bolted to the body, always looking at the floor.
+ *     It uses the FIXED_* numbers and ignores the turret.
  */
 public class BallFinder {
     public static int HIVE_PIPELINE = 0;
     public static int BALL_PIPELINE = 1;
 
-    // Tilt servo (positional). MEASURE: servo positions and the camera pitch they give.
+    // Tilt servo positions and the camera pitch each one gives. Measure these.
     public static double TILT_UP_POS = 0.5, TILT_DOWN_POS = 0.2;
     public static double PITCH_UP_DEG = 25;      // same as HiveTracker.CAMERA_PITCH_DEG
     public static double PITCH_DOWN_DEG = -30;   // negative = looking down
-    public static double TILT_MOVE_SEC = 0.2;    // servo travel + a frame
+    public static double TILT_MOVE_SEC = 0.2;    // servo travel plus one frame
 
     public static double CAMERA_HEIGHT_IN = 12;
-    /** Camera position on the robot: forward / left of robot center (it rides the turret). */
+    /** Camera position forward and left of the robot center (it rides the turret). */
     public static double CAMERA_FORWARD_IN = 0, CAMERA_LEFT_IN = 5.5;
     public static double BALL_RADIUS_IN = 2.5;
     /** Limelight 3A vertical half field of view. */
     public static double HALF_VFOV_DEG = 21;
-    // ---- Fixed floor camera (bolted to the body, looking down). MEASURE these on the robot. ----
+    // ---- Fixed floor camera, bolted to the body looking down. Measure these on the robot. ----
     public static boolean FIXED_FLOOR_CAMERA = false;
-    public static double FIXED_PITCH_DEG = -30;     // negative = looking down (level = 0)
+    public static double FIXED_PITCH_DEG = -30;     // negative is looking down, 0 is level
     public static double FIXED_HEIGHT_IN = 8;       // floor to the camera lens
     public static double FIXED_FORWARD_IN = 6;      // lens forward of robot center
     public static double FIXED_LEFT_IN = 0;         // lens left of robot center
-    public static double FIXED_YAW_DEG = 0;         // + = camera turned left of straight ahead
+    public static double FIXED_YAW_DEG = 0;         // positive is turned left of straight ahead
 
-    public static double MIN_BLOB_AREA = 0.05;   // % of image, ignore specks
+    public static double MIN_BLOB_AREA = 0.05;   // percent of the image, smaller is a speck
     public static double MAX_BALL_DISTANCE_IN = 72;
 
     private final Limelight3A limelight;
@@ -107,12 +107,12 @@ public class BallFinder {
 
     public boolean isLookingAtFloor() { return floorMode; }
 
-    /** Camera has settled on the new job (servo moved, pipeline switched). */
+    /** True once the servo has moved and the pipeline has switched. */
     public boolean isSettled() { return sinceSwitch.seconds() > TILT_MOVE_SEC; }
 
     /**
-     * Call each loop in floor mode. robot = current field pose, turretDeg = turret angle
-     * (0 = forward, + = left). Returns the nearest ball on the field, or null.
+     * Call each loop in floor mode with the robot's field pose and the turret angle (0 is forward,
+     * positive is left). Returns the nearest ball on the field, or null.
      */
     public Pose update(Pose robot, double turretDeg) {
         lastBall = null;
@@ -122,16 +122,16 @@ public class BallFinder {
         if (!floorMode) { why = "not in floor mode"; return null; }
         if (!isSettled()) { why = "switching pipeline"; return null; }
         LLResult r = limelight.getLatestResult();
-        if (r == null) { why = "no result from the camera (not started / unplugged?)"; return null; }
+        if (r == null) { why = "nothing from the camera (unplugged or not started?)"; return null; }
         lastPipeline = r.getPipelineIndex();
         if (lastPipeline != BALL_PIPELINE) {
             why = "camera is on pipeline " + lastPipeline + ", want " + BALL_PIPELINE;
-            limelight.pipelineSwitch(BALL_PIPELINE);   // keep asking (a switch can get lost)
+            limelight.pipelineSwitch(BALL_PIPELINE);   // ask again, a switch can get lost
             return null;
         }
         List<LLResultTypes.ColorResult> blobs = r.getColorResults();
         if (blobs == null || blobs.isEmpty()) {
-            why = r.isValid() ? "pipeline found nothing (is it a COLOR pipeline?)" : "no blob (check the color range)";
+            why = r.isValid() ? "pipeline found nothing (is it a color pipeline?)" : "no blob (check the color range)";
             return null;
         }
         rawBlobs = blobs.size();
@@ -140,7 +140,7 @@ public class BallFinder {
         double camHeight = FIXED_FLOOR_CAMERA ? FIXED_HEIGHT_IN : CAMERA_HEIGHT_IN;
         double camFwd = FIXED_FLOOR_CAMERA ? FIXED_FORWARD_IN : CAMERA_FORWARD_IN;
         double camLeft = FIXED_FLOOR_CAMERA ? FIXED_LEFT_IN : CAMERA_LEFT_IN;
-        // which way the camera faces relative to the robot (fixed = body, else = turret)
+        // Which way the camera faces on the robot: the body for a fixed camera, else the turret.
         double camYawDeg = FIXED_FLOOR_CAMERA ? FIXED_YAW_DEG : turretDeg;
 
         double best = Double.MAX_VALUE;
@@ -148,18 +148,18 @@ public class BallFinder {
             lastTx = b.getTargetXDegrees();
             lastTy = b.getTargetYDegrees();
             lastArea = b.getTargetArea();
-            if (b.getTargetArea() < MIN_BLOB_AREA) { why = String.format("blob too small (%.2f%% < %.2f%%)", lastArea, MIN_BLOB_AREA); continue; }
+            if (b.getTargetArea() < MIN_BLOB_AREA) { why = String.format("blob too small (%.2f%%, need %.2f%%)", lastArea, MIN_BLOB_AREA); continue; }
             blobsSeen++;
             double down = -(pitch + b.getTargetYDegrees());       // degrees below horizontal
-            if (down < 2) { why = String.format("blob is at/above the horizon (pitch %.0f + ty %.1f)", pitch, lastTy); continue; }
+            if (down < 2) { why = String.format("blob is at or above the horizon (pitch %.0f, ty %.1f)", pitch, lastTy); continue; }
             double dist = (camHeight - BALL_RADIUS_IN) / Math.tan(Math.toRadians(down));
             if (dist > MAX_BALL_DISTANCE_IN) { why = String.format("blob too far (%.0f in)", dist); continue; }
             if (dist >= best) continue;
             best = dist;
-            double bearing = camYawDeg - b.getTargetXDegrees();   // tx + = right, angles + = left
+            double bearing = camYawDeg - b.getTargetXDegrees();   // tx is positive to the right, angles to the left
             lastDistance = dist;
             lastBearingDeg = bearing;
-            // camera position on the field
+            // Camera position on the field
             double h = robot.heading();
             double camX = robot.x() + camFwd * Math.cos(h) - camLeft * Math.sin(h);
             double camY = robot.y() + camFwd * Math.sin(h) + camLeft * Math.cos(h);
@@ -184,11 +184,11 @@ public class BallFinder {
 
     public String describe() {
         if (!canSeeFloor()) return FIXED_FLOOR_CAMERA
-                ? "FIXED_PITCH_DEG " + FIXED_PITCH_DEG + " doesn't point at the floor (make it more negative)"
-                : "camera can't see the floor (no tilt servo 'cameraTilt'; set FIXED_FLOOR_CAMERA if it's bolted looking down)";
+                ? "FIXED_PITCH_DEG " + FIXED_PITCH_DEG + " doesn't point at the floor, make it more negative"
+                : "can't see the floor: no tilt servo 'cameraTilt' (set FIXED_FLOOR_CAMERA if it's bolted looking down)";
         if (!floorMode) return "watching the hive";
-        if (lastBall == null) return "looking at the floor: " + blobsSeen + " blobs, no ball - " + why;
-        return String.format("ball %.0f in away, %.0f deg -> field (%.0f, %.0f)",
+        if (lastBall == null) return "no ball: " + why;
+        return String.format(java.util.Locale.US, "ball %.0f in away at %.0f deg, field (%.0f, %.0f)",
                 lastDistance, lastBearingDeg, lastBall.x(), lastBall.y());
     }
 }

@@ -38,20 +38,21 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * ONE auto for every match. Set it up in INIT with the menu, after talking to the partner.
+ * The one auto for every match. Set it up in INIT with the menu after talking to your partner.
  *
- * It does not play back a fixed list of moves. ~100 times a second it looks at the robot and the
- * field (position, time left, balls, hive tags, which cell is up, stuck or not) and decides.
+ * Instead of playing back a fixed list of moves, it checks the robot and the field every loop
+ * (position, time left, balls, hive tags, which cell is up, whether it's stuck) and picks what to
+ * do next. The usual order is:
  *
- *   DELAY -> SHOOT preloads -> [ DRIVE_TO_FLOWER -> INTAKE -> DRIVE_TO_SHOOT -> SHOOT ] x trips -> PARK
+ *   delay, shoot preloads, then per trip: drive to a flower, intake, drive to shoot, shoot. Then park.
  *
- * Always true, from any step:
- *   - Time left <= drive time to park + margin  ->  stop and PARK.
- *   - Before each new trip: is there time for flower + shoot + park? If not, PARK now.
- *   - Stuck (pushing but not moving) -> back off, mark that spot as blocked, re-plan around it.
- *   - Never shoots a down cell or a tipping hive.
+ * From any step:
+ *   - If the time left is about what it takes to drive to park, it parks.
+ *   - Before each trip it checks there's time for the flower, the shot and parking. If not, it parks.
+ *   - If it's pushing but not moving, it backs off, marks that spot blocked and plans around it.
+ *   - It never shoots at a down cell or a hive that's tipping.
  *
- * Pedro NOT tuned (Constants.create() == null): it only shoots the preloads from the start spot.
+ * Without Pedro (Constants.create() returns null) it only shoots the preloads from the start spot.
  */
 @Autonomous(name = "SmartAuto", group = "auto", preselectTeleOp = "TurretTrackTest")
 public class SmartAuto extends LinearOpMode {
@@ -59,81 +60,80 @@ public class SmartAuto extends LinearOpMode {
     public static double AUTO_LENGTH_SEC = 30;
 
     /**
-     * PRETEND MODE (on for now): intake, feeder, launcher and turret stay OFF. The robot drives
-     * the real paths and pretends, triggered by EVENTS, never by a timer:
-     *   shoot   = the moment the robot is at the shooting spot and has stopped -> all balls fired
-     *   grab    = the moment the robot reaches the flower -> takes what the flower has
-     *             (each flower starts with PRETEND_BALLS_PER_FLOWER, so a 2nd visit finds it empty)
-     *   tip     = right after the volley chosen in the menu (or a REAL tip seen by the camera)
-     * Set false when the mechanisms are ready.
+     * Pretend mode (on for now): intake, feeder, launcher and turret stay off. The robot drives
+     * the real paths and pretends the rest:
+     *   shot: once it's stopped at the shooting spot, every ball counts as fired
+     *   grab: once it reaches a flower, it takes what the flower has (each starts with
+     *         PRETEND_BALLS_PER_FLOWER, so a second visit finds it empty)
+     *   tip:  after the volley picked in the menu, or a real tip the camera sees
+     * Set it to false once the mechanisms work.
      */
     public static boolean PRETEND_MECHANISMS = true;
     public static int PRETEND_BALLS_PER_FLOWER = 4;   // flowers AND the garden start with 4 (manual 10.3.1)
-    /** REALISTIC pretend tip: it takes 8 pollen in the up cell to tip the hive, every time. */
+    /** Realistic pretend tip: 8 pollen in the up cell tips the hive, every time. */
     public static int PRETEND_FIRST_TIP_POLLEN = 8, PRETEND_NEXT_TIP_POLLEN = 8;
-    /** "Stopped" = slower than this (in/s). */
+    /** Counts as stopped below this speed (in/s). */
     public static double PRETEND_SETTLED_SPEED = 2;
 
-    // ---- RETRIES: don't give up after one failed attempt (like Marrow's RetryCommand idea) ----
-    /** Failed grab at a flower: back out, realign, and try again this many times. */
+    // ---- Retries ----
+    /** After a failed grab at a flower, back out and try again this many times. */
     public static int MAX_INTAKE_RETRIES = 2;
     /** Back out this far before re-trying a grab. */
     public static double RETRY_BACK_IN = 4;
     /**
-     * How each retry comes back in: {sideways inches (+ = left), turn degrees (+ = left),
-     * extra reach inches}. Default = straight back in to the SAME spot, no shift, no extra
-     * depth: back up RETRY_BACK_IN, then drive in again. If testing shows balls get missed
-     * off to one side, try e.g. {2, 10, 0} and {-2, -10, 0}.
+     * How each retry comes back in: {sideways in (+ = left), turn deg (+ = left), extra reach in}.
+     * All zeros means it backs up RETRY_BACK_IN and drives into the same spot again. If balls get
+     * missed off to one side, try {2, 10, 0} and {-2, -10, 0}.
      */
     public static double[][] RETRY_PATTERN = {
             {0, 0, 0},
             {0, 0, 0},
     };
-    /** Retries creep in a bit slower than the first try (fraction of INTAKE_POWER). */
+    /** Retries creep in slower than the first try (fraction of INTAKE_POWER). */
     public static double RETRY_CREEP_SCALE = 0.8;
-    /** Missed a loose ball: re-detect and chase again this many times. */
+    /** After missing a loose ball, look again and chase this many more times. */
     public static int MAX_CHASE_RETRIES = 2;
-    /** Jam while shooting: eject and re-try feeding this many times. */
+    /** On a jam while shooting, eject and feed again this many times. */
     public static int MAX_JAM_RETRIES = 2;
 
-    /** Ball hunting: look at the floor this long before giving up. */
+    /** How long to look at the floor for loose balls before giving up. */
     public static double SEARCH_LOOK_SEC = 1.0;
-    /** Chasing a ball: give up after this long without grabbing it. */
+    /** Give up on a loose ball after chasing it this long. */
     public static double CHASE_MAX_SEC = 2.5;
 
     /** Subclasses (ScrimmageAuto) override these. */
     protected boolean pretend() { return PRETEND_MECHANISMS; }
     protected boolean shortMenu() { return false; }
     protected String title() { return "SMART AUTO"; }
-    /** Planning estimates (only for "is there time?", never for deciding balls). */
+    /** Time estimates, only used to check whether there's time for something. */
     public static double INTAKE_EST_SEC = 1.5;
     public static double SHOOT_EST_SEC = 1.5;
     /** Creep speed into the flower. */
     public static double INTAKE_POWER = 0.35;
     /** Turn the intake on this far before reaching the flower. */
     public static double INTAKE_EARLY_IN = 14;
-    /** At the flower, no new ball for this long -> flower is out. */
+    /** At a flower, no new ball for this long means it's empty. */
     public static double FLOWER_EMPTY_SEC = 0.6;
-    /** An empty flower may be refilled: try it again after this long. */
-    public static double FLOWER_RETRY_SEC = 999;   // nothing refills during auto
-    /** While driving to a flower, switch to another one if it's now this much faster (s). */
+    /** Try an empty flower again after this long (nothing refills during auto). */
+    public static double FLOWER_RETRY_SEC = 999;
+    /** While driving to a flower, switch if another one is now this many seconds faster. */
     public static double SWITCH_GAIN_SEC = 1.0;
     /** No driving under the hive for this long after it tips (pollen raining down, G409). */
     public static double UNDER_HIVE_AFTER_TIP_SEC = 2.0;
-    /** How often the robot re-checks its choices while driving, s. */
+    /** How often it re-checks its choices while driving, s. */
     public static double REPLAN_EVERY_SEC = 0.2;
-    /** Feeding but no shot detected for this long -> jam or already empty. */
+    /** Feeding with no shot for this long means a jam or an empty robot. */
     public static double NO_SHOT_SEC = 0.8;
     public static double JAM_EJECT_SEC = 0.3;
-    /** Tags missing this long at the shooting spot -> treat the shot as blocked. */
+    /** Tags hidden this long at the shooting spot means the shot is blocked. */
     public static double BLOCKED_SEC = 0.35;
-    /** No new camera picture for this long (or unplugged) = camera LOST: blind shots. */
+    /** No new camera frame for this long (or unplugged) means the camera is lost. */
     public static double CAMERA_DEAD_SEC = 1.0;
-    /** Blind shot fires once the turret (or the robot) points within this of the cell. */
+    /** With the camera lost, fire once the turret (or robot) points within this of the cell. */
     public static double BLIND_AIM_TOL_DEG = 2.0;
-    /** Pollen into the up cell that tips it (manual: 8 every time). Used only when blind. */
+    /** Pollen that tips the up cell (8 every time per the manual). Only used with the camera lost. */
     public static int POLLEN_TO_TIP = 8;
-    /** Start shooting when this close to the shooting spot (if aimed + at speed). */
+    /** Start shooting this close to the spot if aimed and at speed. */
     public static double SHOOT_ON_ARRIVAL_IN = 6;
     public static double BACK_OFF_IN = 5;
     public static int MAX_STUCK_PER_TARGET = 2;
@@ -152,8 +152,8 @@ public class SmartAuto extends LinearOpMode {
     private BallFinder ballFinder;
     private final Map<Flower, Integer> pretendFlowerBalls = new EnumMap<>(Flower.class);
     private boolean pretendTipped = false;
-    private int intakeTry = 0;          // 0 = first attempt at this flower
-    private int attemptStartBalls = 0;  // balls when this attempt started
+    private int intakeTry = 0;          // 0 is the first try at this flower
+    private int attemptStartBalls = 0;  // balls when this try started
     private int chaseTries = 0;
     private int volleys = 0;
     private int pollenInUpCell = 0;
@@ -165,7 +165,7 @@ public class SmartAuto extends LinearOpMode {
     private AutoSettings settings = new AutoSettings();
     private FieldMap map;
     private Zone partnerZone;
-    /** Match clock (plain ElapsedTime: no library needed to know the time left). */
+    /** Starts when the match starts. */
     private ElapsedTime matchClock = null;
     private Pose lockedPark = null;
 
@@ -176,28 +176,28 @@ public class SmartAuto extends LinearOpMode {
     private int tripsDone = 0;
     private boolean shotIsFromTrip = false;
     private Flower currentFlower = null;
-    /** Flower -> match time it was found empty. */
+    /** Match time each flower was found empty. */
     private final Map<Flower, Double> emptyAt = new EnumMap<>(Flower.class);
     private final ElapsedTime replanTimer = new ElapsedTime();
     private final ElapsedTime sinceTipTimer = new ElapsedTime();
     private boolean tippedOnce = false;
-    private boolean shortcutBanned = false;   // got blocked under the hive once: never again this match
+    private boolean shortcutBanned = false;   // blocked under the hive once, so not again this match
     private int loggedPlan = 0;
     private Cell shootCell = Cell.AUDIENCE;
-    /** Where the preloads were shot from (used by "same spot every time"). */
+    /** Where the preloads were shot from (for the "same spot" menu choice). */
     private Pose homeSpot = null;
-    /** The shooting spot we're driving to right now (locked when chosen). */
+    /** The shooting spot it's driving to now. */
     private Pose shootTarget = null;
-    /** Spots where the shot was blocked: never pick near them again. */
+    /** Spots where the shot was blocked. It won't pick near them again. */
     private final List<Point> blockedShootSpots = new ArrayList<>();
     private int shotBlockedCount = 0;
 
-    /** Smart spot picker: grid spacing (in) and how much a less-than-ideal distance "costs" (s per in). */
+    /** Smart spot picker: grid spacing (in), and seconds of cost per inch off the ideal distance. */
     public static double SPOT_GRID_IN = 6;
     public static double RANGE_PENALTY_SEC_PER_IN = 0.01;
-    /** Shots from the side of the hive are riskier: each degree off straight-on costs this much. */
+    /** Seconds of cost per degree off straight-on (side shots miss more). */
     public static double ANGLE_PENALTY_SEC_PER_DEG = 0.01;
-    /** No shooting from within this distance of a flower / the garden (the robot would be against the wall). */
+    /** No shooting this close to a flower or the garden (the robot would be against the wall). */
     public static double NO_SHOOT_NEAR_PICKUP_IN = 18;
     /** Never pick a spot within this distance of one where the shot was blocked. */
     public static double BLOCKED_SPOT_RADIUS_IN = 14;
@@ -206,13 +206,13 @@ public class SmartAuto extends LinearOpMode {
     private boolean forceFire = false;
     private int jamRetries = 0;
 
-    // Camera-lost (blind) shots
+    // Camera lost
     private final ElapsedTime frameTimer = new ElapsedTime();
-    private boolean blind = false;          // camera lost: known spot + odometry aim
-    private boolean blindForcedTip = false; // we told the tracker which cell is up (a guess)
-    private boolean blindHolding = false;   // no turret encoder: robot turned to aim
-    private int volleyStartBalls = -1;      // balls when this volley started firing
-    private int pollenSinceTip = 0;         // pollen we shot into the current up cell
+    private boolean blind = false;          // aiming from odometry at a known spot
+    private boolean blindForcedTip = false; // the up cell is a guess we gave the tracker
+    private boolean blindHolding = false;   // no turret encoder, so the robot turns to aim
+    private int volleyStartBalls = -1;      // balls when this volley started
+    private int pollenSinceTip = 0;         // pollen shot into the current up cell
     private Cell lastUpCell = null;
     private final ElapsedTime noTagTimer = new ElapsedTime();
     private final ElapsedTime noGrabTimer = new ElapsedTime();
@@ -259,7 +259,7 @@ public class SmartAuto extends LinearOpMode {
                 try {
                     prompter.run();
                 } catch (Exception e) {
-                    menuFailed = true;   // menu broke: run on the defaults, the robot still works
+                    menuFailed = true;   // run on the defaults
                 }
                 continue;
             }
@@ -271,22 +271,23 @@ public class SmartAuto extends LinearOpMode {
             tracker.update();
             if (pedro) follower.update();
 
-            telemetry.addLine("=== " + title() + " READY ===");
-            if (pretend()) telemetry.addLine("PRETEND MODE: only the drive moves. Shots, grabs and the hive tip ("
-                    + settings.pretendTip + ") are pretend.");
-            if (menuFailed) telemetry.addLine("!! Menu failed: using DEFAULT settings !!");
-            telemetry.addData("PLAN", settings.plan());
-            telemetry.addData("Pedro", pedro ? "tuned, start pose set" : "NOT TUNED: will only shoot preloads from here");
+            telemetry.addLine(title() + " is ready.");
+            if (menuFailed) telemetry.addLine("The menu crashed, so it's using the default settings.");
+            if (pretend()) telemetry.addLine("Pretend mode: only the drive moves. Tip: " + settings.pretendTip);
+            telemetry.addLine();
+            telemetry.addData("Plan", settings.plan());
+            telemetry.addData("Pedro", pedro ? "ready, start spot set" : "not set up, will only shoot preloads from here");
             telemetry.addData("Camera", tracker.hasTarget()
-                    ? "sees our " + settings.alliance + " hive tags"
-                    : "does NOT see our hive tags (wrong alliance? not in view?)");
-            telemetry.addData("Start side check", startSideCheck());
-            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing (odometry aiming off)");
-            telemetry.addData("Shot table", (table.isLoadedFromFile() ? "saved: " : "defaults: ") + table.describe());
-            telemetry.addLine("Turret must face straight forward. Restart the OpMode to change the menu.");
+                    ? "sees the " + settings.alliance + " hive"
+                    : "can't see our hive (wrong alliance, or out of view?)");
+            telemetry.addData("Start side", startSideCheck());
+            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing, odometry aiming is off");
+            telemetry.addData("Shot table", (table.isLoadedFromFile() ? "saved, " : "defaults, ") + table.describe());
+            telemetry.addLine();
+            telemetry.addLine("Point the turret straight forward. Restart the OpMode to change the menu.");
             telemetry.update();
         }
-        if (!applied) {               // START pressed before finishing the menu: use what we have
+        if (!applied) {               // start was pressed before the menu was finished
             try { settings = AutoSettings.from(prompter); } catch (Exception e) { settings = new AutoSettings(); }
             applyPlan(pedro);
         }
@@ -294,7 +295,7 @@ public class SmartAuto extends LinearOpMode {
 
         // ================= RUN =================
         matchClock = new ElapsedTime();
-        shooter.setSpinning(true);    // launcher spins the whole time, so shots are instant
+        shooter.setSpinning(true);    // keep the launcher spinning so shots don't wait for it
         enter(Step.DELAY, settings.startDelaySec > 0 ? "start delay " + settings.startDelaySec + " s" : "go");
 
         while (opModeIsActive()) {
@@ -305,7 +306,7 @@ public class SmartAuto extends LinearOpMode {
             motion.update();
             tracker.update();
             if (pretend()) {
-                turret.stop();          // turret stays off in pretend mode
+                turret.stop();
             } else {
                 turret.update(tracker, motion, 0);
             }
@@ -316,19 +317,19 @@ public class SmartAuto extends LinearOpMode {
 
             // ---- decide ----
             if (pedro && mustParkNow()) {
-                enter(Step.PARK, String.format(Locale.US, "TIME: %.1f s left, park needs %.1f s",
+                enter(Step.PARK, String.format(Locale.US, "%.1f s left and parking takes %.1f s",
                         timeLeft(), parkCost()));
             }
             if (pedro) drive.setShortcutAllowed(shortcutOk());
             runStep(pedro);
-            if (pedro && drive.planCount() != loggedPlan) {   // log each new route once
+            if (pedro && drive.planCount() != loggedPlan) {   // log each route under the hive once
                 loggedPlan = drive.planCount();
                 if (drive.lastUsedShortcut()) note("route: " + drive.note());
             }
 
             // ---- act ----
             shooter.setFeeding(firing);
-            shooter.update();               // all motors stay at 0 in pretend mode
+            shooter.update();
             if (!pretend()) balls.update(shooter);
             if (pedro) PoseStorage.save(follower.pose(), turret.getAngleDeg());   // teleop starts here
 
@@ -338,7 +339,7 @@ public class SmartAuto extends LinearOpMode {
             }
         }
 
-        // ---- end: hand off to teleop, save the decision log ----
+        // ---- end: save the spot for teleop and write the log ----
         if (pedro) PoseStorage.save(follower.pose(), turret.getAngleDeg());
         turret.stop();
         shooter.stop();
@@ -346,19 +347,19 @@ public class SmartAuto extends LinearOpMode {
     }
 
     /**
-     * Uses the camera to double-check the start side: from the audience-side wall the AUDIENCE
-     * cell's tags are closer than the FAR cell's (and the other way from the rear wall).
+     * Double-checks the start spot with the camera: from the audience wall the audience cell's
+     * tags are closer than the far cell's, and from the rear wall it's the other way around.
      */
     private String startSideCheck() {
         HiveTracker.CellView a = tracker.view(Cell.AUDIENCE), f = tracker.view(Cell.FAR);
         if (Double.isNaN(a.rangeIn) || Double.isNaN(f.rangeIn)) {
-            return "camera can't see both cells (can't double-check)";
+            return "can't check (camera doesn't see both cells)";
         }
         boolean looksAudience = a.rangeIn < f.rangeIn;
         boolean chose = settings.start == AutoSettings.StartSpot.AUDIENCE_WALL;
-        String seen = looksAudience ? "AUDIENCE side" : "REAR side";
-        return looksAudience == chose ? "OK, camera agrees: " + seen
-                : "!! MISMATCH: camera thinks we're on the " + seen + " - check the START SPOT !!";
+        String seen = looksAudience ? "audience side" : "rear side";
+        return looksAudience == chose ? "OK, " + seen
+                : "WRONG? The camera thinks we're on the " + seen + ". Check the start spot in the menu.";
     }
 
     private void applyPlan(boolean pedro) {
@@ -370,8 +371,8 @@ public class SmartAuto extends LinearOpMode {
         if (pedro) {
             follower.setPose(map.start(settings.start));
             drive.setMaxPower(settings.speed.maxPower);
-            drive.addObstacle(map.frameZone());          // frame side: solid
-            drive.setShortcutZone(map.underHiveZone());  // under our hive: shortcut, only if faster
+            drive.addObstacle(map.frameZone());          // the solid side of the hive frame
+            drive.setShortcutZone(map.underHiveZone());  // under the hive is allowed only when it's faster
             drive.addObstacle(partnerZone);
         }
     }
@@ -383,29 +384,29 @@ public class SmartAuto extends LinearOpMode {
             case DELAY:
                 if (stepTimer.seconds() >= settings.startDelaySec) {
                     shootCell = upCell();
-                    // The start spot is chosen to be a good shot: stay still and shoot the preloads.
+                    // The start spot is already a good shot, so shoot the preloads without moving.
                     if (!pedro || settings.preloadShot == PreloadShot.FROM_START)
-                        enter(Step.SHOOT, "shoot preloads from the start spot (no driving)");
-                    else if (smartMode()) goShoot("preloads: picking the best spot");
-                    else goShoot("drive closer, then shoot preloads");
+                        enter(Step.SHOOT, "shooting preloads from the start spot");
+                    else if (smartMode()) goShoot("preloads, picking the best spot");
+                    else goShoot("preloads, driving closer first");
                 }
                 break;
 
             case DRIVE_TO_SHOOT:
-                // Hive tipped on the way: change to the new up cell's spot
+                // The hive tipped on the way, so head for the new up cell's spot.
                 if (tipMovesUs()) {
-                    goShoot("hive tipped: " + upCell() + " is up now, switching spots");
+                    goShoot("hive tipped, " + upCell() + " is up, switching spots");
                     break;
                 }
                 if (drive.isStuck()) { handleStuck(); break; }
-                // "shoots while still driving": fire as soon as we're anywhere with a good shot
+                // Shoot-on-the-move mode fires as soon as the robot is anywhere with a good shot.
                 if (settings.shootSpot == AutoSettings.ShootSpot.SMART_MOVING
                         && goodShotFrom(follower.pose().x(), follower.pose().y(), shootCell) && readyToFire()) {
-                    enter(Step.SHOOT, "in a good shooting area: firing on the move");
+                    enter(Step.SHOOT, "good shot from here, firing on the move");
                     break;
                 }
                 if (drive.distanceToTarget() < SHOOT_ON_ARRIVAL_IN && readyToFire()) {
-                    enter(Step.SHOOT, "aimed + at speed on arrival: firing");
+                    enter(Step.SHOOT, "aimed and at speed, firing as it arrives");
                 } else if (drive.arrived()) {
                     enter(Step.SHOOT, "at the shooting spot");
                 }
@@ -427,7 +428,7 @@ public class SmartAuto extends LinearOpMode {
 
             case DRIVE_TO_FLOWER:
                 if (drive.isStuck()) { handleStuck(); break; }
-                // Keep re-checking: hive tipped / time changed -> is another flower faster now?
+                // Re-check now and then: after a tip, another flower might be faster.
                 if (replanTimer.seconds() > REPLAN_EVERY_SEC && drive.distanceToTarget() > 18) {
                     replanTimer.reset();
                     Flower best = bestFlower();
@@ -436,7 +437,7 @@ public class SmartAuto extends LinearOpMode {
                         String from = String.valueOf(currentFlower);
                         currentFlower = best;
                         drive.goTo(map.flowerApproach(best), settings.speed.maxPower, true);
-                        note("switched " + from + " -> " + best + " (faster now, " + upCell() + " up)");
+                        note("switched from " + from + " to " + best + ", faster with " + upCell() + " up");
                     }
                 }
                 if (drive.distanceToTarget() < INTAKE_EARLY_IN) shooter.setIntaking(true);
@@ -452,12 +453,12 @@ public class SmartAuto extends LinearOpMode {
                 break;
 
             case RETRY_INTAKE:
-                // backed out: now realign (shift + angle) and creep in again
+                // Backed out. Now line up again and creep back in.
                 shooter.setIntaking(true);
-                // A ball can come in while backing out: that counts as success
+                // A ball can come in while backing out, which counts.
                 if (balls.balls() > attemptStartBalls) {
                     shotIsFromTrip = true;
-                    goShoot("got a ball while backing out (" + balls.balls() + "): going to shoot");
+                    goShoot("got a ball while backing out (" + balls.balls() + "), going to shoot");
                     break;
                 }
                 if (drive.isStuck()) { handleStuck(); break; }
@@ -466,7 +467,7 @@ public class SmartAuto extends LinearOpMode {
                     creepDone = false;
                     lastGrabs = balls.grabsTotal();
                     attemptStartBalls = balls.balls();
-                    enter(Step.INTAKE, "re-creeping into " + currentFlower + " (try " + (intakeTry + 1)
+                    enter(Step.INTAKE, "creeping into " + currentFlower + " again (try " + (intakeTry + 1)
                             + " of " + (MAX_INTAKE_RETRIES + 1) + ")");
                 }
                 break;
@@ -484,7 +485,7 @@ public class SmartAuto extends LinearOpMode {
                     if (resumeTarget != null) drive.goTo(resumeTarget);
                     step = resumeStep;
                     stepTimer.reset();
-                    note("re-planned around the blockage");
+                    note("planned a way around the block");
                 }
                 break;
 
@@ -492,7 +493,7 @@ public class SmartAuto extends LinearOpMode {
                 firing = false;
                 shooter.setIntaking(false);
                 shooter.setSpinning(false);
-                if (!pedro) { enter(Step.DONE, "no Pedro: can't drive to park"); break; }
+                if (!pedro) { enter(Step.DONE, "no Pedro, can't drive to park"); break; }
                 if (drive.isStuck()) { handleStuck(); break; }
                 if (drive.arrived()) {
                     drive.holdHere();
@@ -512,47 +513,47 @@ public class SmartAuto extends LinearOpMode {
         boolean hiveUnsafe = tracker.isTipUnsettled()
                 || (tracker.hasTarget() && tracker.getTargetCell() != tracker.getUpCell());
 
-        // Hive tipped while we're here
+        // The hive tipped while we're here.
         if (pedro && !firing && tipMovesUs()) {
-            goShoot("hive tipped: moving to the " + upCell() + " spot");
+            goShoot("hive tipped, moving to the " + upCell() + " spot");
             return;
         }
 
-        // Done: counter says empty, or the loaded sensor confirms nothing is left
+        // Done when the count hits zero or the loaded sensor sees nothing left.
         if (balls.isEmpty()) { shotDone("all balls shot"); return; }
         if (balls.confirmedEmptyWhileShooting(firing)) {
             balls.set(0);
-            shotDone("loaded sensor: nothing left to shoot");
+            shotDone("loaded sensor sees nothing left");
             return;
         }
 
-        // Tags hidden (robot in the way?)
+        // Tags hidden, maybe a robot in the way.
         if (tracker.hasTarget()) noTagTimer.reset();
         if (blind) {
-            if (!firing) runBlindAim();          // camera LOST: don't hunt for other spots
+            if (!firing) runBlindAim();          // camera lost: stay put, don't look for other spots
         } else if (!firing && noTagTimer.seconds() > BLOCKED_SEC) {
-            if (!pedro) { why = "can't see the hive tags, waiting"; return; }
+            if (!pedro) { why = "can't see the hive, waiting"; return; }
             IfShotBlocked plan = settings.ifShotBlocked;
             if (smartMode() && plan == IfShotBlocked.BACKUP_SPOT && shotBlockedCount < 2) {
                 shotBlockedCount++;
                 blockedShootSpots.add(new Point(follower.pose().x(), follower.pose().y()));
-                goShoot("shot blocked here: picking a different spot (" + shotBlockedCount + ")");
+                goShoot("shot blocked, picking another spot (" + shotBlockedCount + ")");
                 return;
             }
             if (plan == IfShotBlocked.BACKUP_SPOT && !useBackupSpot) {
                 useBackupSpot = true;
-                goShoot("shot blocked: trying the backup spot");
+                goShoot("shot blocked, trying the backup spot");
                 return;
             }
-            if (plan == IfShotBlocked.SKIP) { shotDone("shot blocked: skipping, keeping " + balls.balls() + " balls"); return; }
-            // SHOOT_ANYWAY (or backup also blocked): aim by odometry
+            if (plan == IfShotBlocked.SKIP) { shotDone("shot blocked, skipping it with " + balls.balls() + " balls"); return; }
+            // Shoot anyway (or the backup was blocked too): aim from odometry.
             if (turret.getState() == Turret.State.ODOMETRY && shooter.isAtSpeed()) {
                 forceFire = true;
-                why = "shot blocked: aiming by odometry and firing";
+                why = "shot blocked, aiming from odometry and firing";
             }
         }
 
-        // Fire: start only when everything is ready, then don't pause (except unsafe hive)
+        // Start firing only when everything is ready. Once started, only a tipping hive pauses it.
         if (!firing) {
             if (readyToFire() || (forceFire && shooter.isAtSpeed())) {
                 firing = true;
@@ -561,17 +562,17 @@ public class SmartAuto extends LinearOpMode {
             }
         } else if (hiveUnsafe && !forceFire) {
             firing = false;
-            why = "hive tipping: paused";
+            why = "hive is tipping, paused";
         }
 
-        // Feeding but nothing coming out
+        // Feeding but nothing is coming out.
         if (firing && balls.secSinceShot() > NO_SHOT_SEC) {
             if (jamRetries < MAX_JAM_RETRIES) {
                 jamRetries++;
-                enter(Step.JAM_CLEAR, "no shot detected: clearing a jam (retry " + jamRetries + " of " + MAX_JAM_RETRIES + ")");
+                enter(Step.JAM_CLEAR, "no shot, clearing a jam (" + jamRetries + " of " + MAX_JAM_RETRIES + ")");
             } else {
                 balls.set(0);
-                shotDone("no shots after " + MAX_JAM_RETRIES + " jam clears: assuming empty");
+                shotDone("still no shots after " + MAX_JAM_RETRIES + " jam clears, assuming empty");
             }
         }
     }
@@ -582,60 +583,60 @@ public class SmartAuto extends LinearOpMode {
         if (!creepDone && drive.arrived()) { creepDone = true; noGrabTimer.reset(); }
         if (balls.grabsTotal() != lastGrabs) { lastGrabs = balls.grabsTotal(); noGrabTimer.reset(); }
 
-        // Running out of time: shoot what we have instead of waiting for a full load
+        // Short on time: shoot what we have instead of waiting for a full load.
         if (balls.balls() > 0) {
             Pose spot = shootSpotFor(upCell(), false, follower.pose());
             double finish = drive.estimateFromHere(spot) + SHOOT_EST_SEC
                     + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
             if (timeLeft() < finish + 0.5) {
                 shotIsFromTrip = true;
-                goShoot(String.format(Locale.US, "time is short (%.1f s): shooting the %d we have", timeLeft(), balls.balls()));
+                goShoot(String.format(Locale.US, "only %.1f s left, shooting the %d we have", timeLeft(), balls.balls()));
                 return;
             }
         }
         if (balls.isFull()) {
-            markEmpty(currentFlower);   // we took a full load; assume it's spent for now
+            markEmpty(currentFlower);   // took a full load, so count it as used up
             shotIsFromTrip = true;
-            goShoot("full (" + balls.balls() + "): going to shoot");
+            goShoot("full (" + balls.balls() + "), going to shoot");
             return;
         }
         if (creepDone && noGrabTimer.seconds() > FLOWER_EMPTY_SEC) {
-            // Didn't work? Try again before deciding the flower is empty.
+            // Try again before deciding the flower is empty.
             boolean gotNothing = balls.balls() == attemptStartBalls;
-            if (gotNothing && retryIntake(currentFlower + ": grab didn't work")) return;
+            if (gotNothing && retryIntake("got nothing at " + currentFlower)) return;
             if (!gotNothing && intakeTry == 0 && !balls.isFull()
-                    && retryIntake(currentFlower + ": only got " + balls.balls() + ", trying for more")) return;
+                    && retryIntake("only got " + balls.balls() + " at " + currentFlower + ", trying for more")) return;
             markEmpty(currentFlower);
             if (balls.balls() > 0) {
                 shotIsFromTrip = true;
-                goShoot(currentFlower + " ran out, have " + balls.balls() + ": going to shoot");
+                goShoot(currentFlower + " ran out with " + balls.balls() + " in, going to shoot");
             } else if (settings.ifFlowerEmpty == IfFlowerEmpty.SEARCH_BALLS && !pretend() && ballFinder.canSeeFloor()) {
                 drive.holdHere();
                 ballFinder.lookAtFloor();
                 chaseTries = 0;
-                enter(Step.SEARCH, currentFlower + " empty: looking for loose balls");
+                enter(Step.SEARCH, currentFlower + " is empty, looking for loose balls");
             } else if (settings.ifFlowerEmpty == IfFlowerEmpty.PARK) {
-                goPark(currentFlower + " empty: parking (menu choice)");
+                goPark(currentFlower + " is empty, parking (menu choice)");
             } else {
-                nextTripOrPark(currentFlower + " empty");
+                nextTripOrPark(currentFlower + " is empty");
             }
         }
     }
 
-    /** PRETEND shooting: the moment the robot is at the spot and stopped, every ball is fired. */
+    /** Pretend shot: once the robot is stopped at the spot, every ball counts as fired. */
     private void runPretendShoot(boolean pedro) {
         if (pedro && tipMovesUs()) {
-            goShoot("hive tipped: moving to the " + upCell() + " spot");
+            goShoot("hive tipped, moving to the " + upCell() + " spot");
             return;
         }
-        if (!readyToFire()) { why = "PRETEND: settling at the shooting spot"; return; }
+        if (!readyToFire()) { why = "stopping at the shooting spot (pretend)"; return; }
         int n = balls.balls();
         while (!balls.isEmpty()) balls.pretendShot();
         volleys++;
         String tip = "";
         int tipAfter = settings.pretendTip.afterVolley;
         boolean tipNow;
-        if (tipAfter < 0) {                       // REALISTIC: count pollen in the up cell
+        if (tipAfter < 0) {                       // realistic: count pollen in the up cell
             pollenInUpCell += n;
             tipNow = pollenInUpCell >= pollenToTip;
         } else {
@@ -647,17 +648,17 @@ public class SmartAuto extends LinearOpMode {
             sinceTipTimer.reset();
             Cell now = upCell() == Cell.FAR ? Cell.AUDIENCE : Cell.FAR;
             tracker.forceUpCell(now);
-            tip = String.format(Locale.US, ". PRETEND: %d pollen in the cell TIPPED the hive (+20), %s cell is up now",
+            tip = String.format(Locale.US, ". %d pollen tipped the hive (+20), %s cell is up",
                     pollenInUpCell, now);
             pollenInUpCell = 0;
             pollenToTip = PRETEND_NEXT_TIP_POLLEN;
         } else if (tipAfter < 0) {
-            tip = String.format(Locale.US, " (%d/%d pollen to tip)", pollenInUpCell, pollenToTip);
+            tip = String.format(Locale.US, " (%d of %d pollen to tip)", pollenInUpCell, pollenToTip);
         }
-        shotDone("PRETEND fired " + n + " (volley " + volleys + ")" + tip);
+        shotDone("pretend shot " + n + " (volley " + volleys + ")" + tip);
     }
 
-    /** PRETEND intake: the moment the robot reaches the flower it takes what the flower has. */
+    /** Pretend intake: once the robot reaches the flower, it takes what the flower has. */
     private void runPretendIntake() {
         if (!drive.arrived()) { why = "creeping into " + currentFlower; return; }
         int left = pretendFlowerBalls.containsKey(currentFlower)
@@ -665,15 +666,15 @@ public class SmartAuto extends LinearOpMode {
         int took = 0;
         while (left > 0 && !balls.isFull()) { balls.pretendGrab(); left--; took++; }
         pretendFlowerBalls.put(currentFlower, left);
-        if (took == 0 && retryIntake("PRETEND: " + currentFlower + " grab didn't work")) return;
+        if (took == 0 && retryIntake("got nothing at " + currentFlower + " (pretend)")) return;
         if (left == 0) markEmpty(currentFlower);
         if (balls.balls() > 0) {
             shotIsFromTrip = true;
-            goShoot("PRETEND grabbed " + took + " from " + currentFlower + ", have " + balls.balls());
+            goShoot("pretend grabbed " + took + " at " + currentFlower + ", have " + balls.balls());
         } else {
             markEmpty(currentFlower);
-            if (settings.ifFlowerEmpty == IfFlowerEmpty.PARK) goPark(currentFlower + " is EMPTY: parking");
-            else nextTripOrPark(currentFlower + " is EMPTY");
+            if (settings.ifFlowerEmpty == IfFlowerEmpty.PARK) goPark(currentFlower + " is empty, parking");
+            else nextTripOrPark(currentFlower + " is empty");
         }
     }
 
@@ -686,14 +687,14 @@ public class SmartAuto extends LinearOpMode {
             chaseStartBalls = balls.balls();
             shooter.setIntaking(true);
             drive.goTo(intakePoseFor(ball), INTAKE_POWER * 1.5);
-            enter(Step.CHASE, String.format(Locale.US, "saw a ball at (%.0f, %.0f): chasing it", ball.x(), ball.y()));
+            enter(Step.CHASE, String.format(Locale.US, "saw a ball at (%.0f, %.0f), chasing it", ball.x(), ball.y()));
         } else if (stepTimer.seconds() > SEARCH_LOOK_SEC) {
             ballFinder.lookAtHive();
             nextTripOrPark("no loose balls seen");
         }
     }
 
-    /** Drive at the ball with the intake on, updating the target as the camera sees it better. */
+    /** Drive at the ball with the intake on, moving the target as the camera gets a better look. */
     private void runChase() {
         shooter.setIntaking(true);
         Pose ball = ballFinder.update(follower.pose(), turret.getAngleDeg());
@@ -704,25 +705,24 @@ public class SmartAuto extends LinearOpMode {
         if (drive.isStuck()) { handleStuck(); return; }
         boolean grabbed = balls.balls() > chaseStartBalls;
         if (grabbed && !balls.isFull()) {
-            // got one: look for another while there's time
+            // Got one. Look for another while there's time.
             chaseStartBalls = balls.balls();
             chaseTries = 0;
             drive.holdHere();
-            enter(Step.SEARCH, "grabbed a loose ball (" + balls.balls() + "), looking for more");
+            enter(Step.SEARCH, "grabbed a loose ball (" + balls.balls() + " in), looking for more");
         } else if (balls.isFull() || (drive.arrived() && stepTimer.seconds() > 0.5) || stepTimer.seconds() > CHASE_MAX_SEC) {
             if (balls.balls() > 0) { shotIsFromTrip = true; goShoot("done chasing, have " + balls.balls()); }
             else if (chaseTries < MAX_CHASE_RETRIES) {
                 chaseTries++;
                 drive.holdHere();
                 ballFinder.lookAtFloor();
-                enter(Step.SEARCH, "missed the ball: re-detecting and trying again (retry "
-                        + chaseTries + " of " + MAX_CHASE_RETRIES + ")");
+                enter(Step.SEARCH, "missed the ball, looking again (" + chaseTries + " of " + MAX_CHASE_RETRIES + ")");
             }
             else { ballFinder.lookAtHive(); nextTripOrPark("missed the loose ball " + (chaseTries + 1) + " times"); }
         }
     }
 
-    /** Where the robot center should be so the intake front lands on the ball. */
+    /** Where the robot center goes so the front of the intake lands on the ball. */
     private Pose intakePoseFor(Pose ball) {
         Pose here = follower.pose();
         double dir = Math.atan2(ball.y() - here.y(), ball.x() - here.x());
@@ -731,8 +731,8 @@ public class SmartAuto extends LinearOpMode {
     }
 
     /**
-     * Grab failed: if there are retries left AND time for a retry plus the rest of the trip and
-     * parking, back out and go again. Returns false if it's time to give up on this flower.
+     * After a failed grab: if there's a retry left and time for it plus the rest of the trip and
+     * parking, back out and go again. Returns false when it's time to give up on this flower.
      */
     private boolean retryIntake(String reason) {
         if (follower == null || intakeTry >= MAX_INTAKE_RETRIES) return false;
@@ -742,17 +742,16 @@ public class SmartAuto extends LinearOpMode {
                 + drive.estimateSec(map.flower(currentFlower), spot) + SHOOT_EST_SEC
                 + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
         if (timeLeft() < need) {
-            note(reason + ": no time for a retry");
+            note(reason + ", no time to retry");
             return false;
         }
         intakeTry++;
         drive.goTo(back, INTAKE_POWER * 1.5);
-        enter(Step.RETRY_INTAKE, reason + ". RETRY " + intakeTry + " of " + MAX_INTAKE_RETRIES
-                + ": backing out to realign");
+        enter(Step.RETRY_INTAKE, reason + ", backing out to try again (" + intakeTry + " of " + MAX_INTAKE_RETRIES + ")");
         return true;
     }
 
-    /** RETRY_BACK_IN straight back out of the flower. Garden: back to the sweep start, sweep again. */
+    /** RETRY_BACK_IN straight back out of the flower. For the garden, back to where the sweep starts. */
     private Pose backOutPose(Flower f) {
         if (f == Flower.GARDEN) {
             Pose st = map.flowerApproach(f);
@@ -763,7 +762,7 @@ public class SmartAuto extends LinearOpMode {
         return new Pose(p.x() - RETRY_BACK_IN * Math.cos(p.heading()), p.y() - RETRY_BACK_IN * Math.sin(p.heading()), p.heading());
     }
 
-    /** Retry k (1-based): the flower spot shifted / angled by RETRY_PATTERN[k-1]. */
+    /** Retry k (starting at 1): the flower spot shifted and turned by RETRY_PATTERN[k-1]. */
     private Pose retryPose(Flower f, int k) {
         Pose p = map.flower(f);
         double[] r = RETRY_PATTERN[Math.min(k, RETRY_PATTERN.length) - 1];
@@ -775,39 +774,39 @@ public class SmartAuto extends LinearOpMode {
 
     // ================= CAMERA LOST =================
 
-    /** Watch the camera: no pictures for CAMERA_DEAD_SEC (or unplugged) = blind. */
+    /** The camera counts as lost after CAMERA_DEAD_SEC with no frames, or when it's unplugged. */
     private void updateBlind() {
         boolean dead = !tracker.isConnected() || frameTimer.seconds() > CAMERA_DEAD_SEC;
         if (dead && !blind) {
             blind = true;
             aimBlindAt(upCell());
-            note("CAMERA LOST: shooting from known spots, aiming by odometry at the " + upCell() + " cell");
+            note("camera lost, aiming from odometry at the " + upCell() + " cell");
         } else if (!dead && blind) {
             blind = false;
             blindHolding = false;
             turret.setTrackingEnabled(true);
-            if (blindForcedTip) { tracker.forceUpCell(null); blindForcedTip = false; }  // camera decides again
-            note("camera back: normal aiming");
+            if (blindForcedTip) { tracker.forceUpCell(null); blindForcedTip = false; }  // let the camera decide again
+            note("camera is back, aiming normally");
         }
     }
 
-    /** Point the turret's odometry aiming at a cell (instead of the middle of the hive). */
+    /** Point the turret's odometry aim at one cell instead of the middle of the hive. */
     private void aimBlindAt(Cell cell) {
         double[] c = map.cellPosition(cell);
         turret.setHiveFieldPosition(c[0], c[1]);
     }
 
     /**
-     * Blind shot: the robot is at a known spot, so aim from odometry alone.
-     *   With the turret encoder: the turret aims at the up cell's field position.
-     *   Without it: the turret can't be trusted to move, so it stays still and the ROBOT turns.
+     * Aim with the camera lost. The robot is at a known spot, so odometry is enough.
+     * With the turret encoder, the turret aims at the up cell. Without it the turret's angle
+     * can't be trusted, so the turret stays still and the robot turns instead.
      */
     private void runBlindAim() {
         boolean aimed;
         if (turret.hasEncoder()) {
             turret.setTrackingEnabled(true);
             aimed = turret.getState() == Turret.State.ODOMETRY && Math.abs(turret.getErrorDeg()) < BLIND_AIM_TOL_DEG;
-            why = "CAMERA LOST: turret aiming by odometry at the " + upCell() + " cell";
+            why = "camera lost, turret aiming from odometry at the " + upCell() + " cell";
         } else {
             turret.setTrackingEnabled(false);
             Pose p = follower.pose();
@@ -816,11 +815,11 @@ public class SmartAuto extends LinearOpMode {
             if (!blindHolding) { follower.hold(new Pose(p.x(), p.y(), want)); blindHolding = true; }
             double err = Math.toDegrees(Math.atan2(Math.sin(want - p.heading()), Math.cos(want - p.heading())));
             aimed = Math.abs(err) < BLIND_AIM_TOL_DEG && Math.abs(follower.velocity().omega) < 0.15;
-            why = "CAMERA LOST, no turret encoder: turning the robot to face the " + upCell() + " cell";
+            why = "camera lost and no turret encoder, turning the robot to the " + upCell() + " cell";
         }
         if (aimed && shooter.isAtSpeed() && !forceFire) {
             forceFire = true;
-            note("CAMERA LOST: aimed by odometry, firing");
+            note("camera lost, aimed from odometry, firing");
         }
     }
 
@@ -834,7 +833,7 @@ public class SmartAuto extends LinearOpMode {
             volleyStartBalls = -1;
         }
         if (wasBlind && !pretend() && pollenSinceTip >= POLLEN_TO_TIP) {
-            // Can't see the hive: 8 in the up cell tips it, so GUESS the other cell is up now.
+            // Can't see the hive, but 8 pollen tips it, so guess the other cell is up now.
             Cell now = upCell() == Cell.FAR ? Cell.AUDIENCE : Cell.FAR;
             tracker.forceUpCell(now);
             blindForcedTip = true;
@@ -843,7 +842,7 @@ public class SmartAuto extends LinearOpMode {
             tippedOnce = true;
             sinceTipTimer.reset();
             aimBlindAt(now);
-            reason += String.format(Locale.US, ". CAMERA LOST: %d+ pollen shot in, GUESSING it tipped -> %s cell up",
+            reason += String.format(Locale.US, ". Camera lost, but %d pollen went in, so guessing the %s cell is up",
                     POLLEN_TO_TIP, now);
         }
         firing = false;
@@ -854,20 +853,20 @@ public class SmartAuto extends LinearOpMode {
         useBackupSpot = false;
         if (shotIsFromTrip) tripsDone++;
         shotIsFromTrip = false;
-        if (follower == null) { enter(Step.DONE, reason + ". No Pedro: done"); return; }
+        if (follower == null) { enter(Step.DONE, reason + ". No Pedro, so done"); return; }
         nextTripOrPark(reason);
     }
 
-    /** Pick the fastest flower if there's a trip left AND time for it; otherwise park. */
+    /** Go to the fastest flower if there's a trip left and time for it. Otherwise park. */
     private void nextTripOrPark(String reason) {
         if (tripsDone >= settings.trips.count) { goPark(reason + ". All " + tripsDone + " trips done"); return; }
         Flower f = bestFlower();
-        if (f == null) { goPark(reason + ". No usable flowers right now"); return; }
+        if (f == null) { goPark(reason + ". No flowers left to use"); return; }
 
         Pose spot = shootSpotFor(upCell(), false, follower.pose());
         double need = tripCost(f) + SHOOT_EST_SEC + drive.estimateSec(spot, parkPose()) + settings.parkMarginSec;
         if (timeLeft() < need) {
-            goPark(String.format(Locale.US, "%s. Trip to %s needs %.1f s, only %.1f s left",
+            goPark(String.format(Locale.US, "%s. A trip to %s takes %.1f s, only %.1f s left",
                     reason, f, need, timeLeft()));
             return;
         }
@@ -876,14 +875,14 @@ public class SmartAuto extends LinearOpMode {
         intakeTry = 0;
         lastGrabs = balls.grabsTotal();
         replanTimer.reset();
-        drive.goTo(map.flowerApproach(f), settings.speed.maxPower, true);   // roll through, no stop
-        enter(Step.DRIVE_TO_FLOWER, String.format(Locale.US, "%s. Trip %d: %s%s (%.1f s needed, %.1f s left)",
+        drive.goTo(map.flowerApproach(f), settings.speed.maxPower, true);   // roll through without stopping
+        enter(Step.DRIVE_TO_FLOWER, String.format(Locale.US, "%s. Trip %d to %s%s, takes %.1f s, %.1f s left",
                 reason, tripsDone + 1, f,
-                f == Flower.GARDEN && settings.gardenFirst && tripsDone == 0 ? " (garden first)" : " is fastest",
+                f == Flower.GARDEN && settings.gardenFirst && tripsDone == 0 ? " (garden first)" : " (fastest)",
                 need, timeLeft()));
     }
 
-    /** Seconds: here -> flower -> grab -> the shooting spot for the cell that's up RIGHT NOW. */
+    /** Seconds to drive to the flower, grab, and drive to the shooting spot for the current up cell. */
     private double tripCost(Flower f) {
         return drive.estimateFromHere(map.flowerApproach(f)) + INTAKE_EST_SEC
                 + drive.estimateSec(map.flower(f), shootSpotFor(upCell(), false, map.flower(f)));
@@ -903,7 +902,7 @@ public class SmartAuto extends LinearOpMode {
         return best;
     }
 
-    /** Allowed in the menu, not the partner's, and not found empty. */
+    /** Picked in the menu, not in the partner's zone, and not found empty. */
     private boolean usable(Flower f, double now) {
         if (!settings.flowers.contains(f)) return false;
         Double empty = emptyAt.get(f);
@@ -917,29 +916,29 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private void goShoot(String reason) {
-        ballFinder.lookAtHive();        // shooting needs a fresh look at the hive
+        ballFinder.lookAtHive();        // shooting needs the camera on the hive
         shootCell = upCell();
         if (follower == null) { enter(Step.SHOOT, reason); return; }
         Pose here = follower.pose();
-        shootTarget = smartMode() && !useBackupSpot && !blind   // blind: the known, planned spot
+        shootTarget = smartMode() && !useBackupSpot && !blind   // with the camera lost, use the planned spot
                 ? smartSpot(shootCell, here, nextAfterShot())
                 : shootSpotFor(shootCell, useBackupSpot, here);
         if (shootTarget.distance(here) < 1) {
-            enter(Step.SHOOT, reason + " (" + shootCell + " up): shooting right here");
+            enter(Step.SHOOT, reason + ", " + shootCell + " up, shooting from here");
             return;
         }
         drive.goTo(shootTarget);
         double[] c = map.cellPosition(shootCell);
-        enter(Step.DRIVE_TO_SHOOT, String.format(Locale.US, "%s (%s up) -> shooting spot (%.0f, %.0f), %.0f in from the cell",
+        enter(Step.DRIVE_TO_SHOOT, String.format(Locale.US, "%s, %s up, driving to (%.0f, %.0f), %.0f in from the cell",
                 reason, shootCell, shootTarget.x(), shootTarget.y(),
                 Math.hypot(c[0] - shootTarget.x(), c[1] - shootTarget.y())));
     }
 
     private void goPark(String reason) {
         ballFinder.lookAtHive();
-        lockedPark = parkPose();     // decide once, then commit (no flip-flopping)
+        lockedPark = parkPose();     // pick once so it doesn't switch back and forth
         drive.goTo(lockedPark);
-        enter(Step.PARK, reason + String.format(Locale.US, " -> park at (%.0f, %.0f)", lockedPark.x(), lockedPark.y()));
+        enter(Step.PARK, reason + String.format(Locale.US, ", parking at (%.0f, %.0f)", lockedPark.x(), lockedPark.y()));
     }
 
     private boolean mustParkNow() {
@@ -951,7 +950,7 @@ public class SmartAuto extends LinearOpMode {
 
     private double parkCost() { return drive.estimateFromHere(parkPose()) + settings.parkMarginSec; }
 
-    /** NEAREST = whichever park spot is closer from where the robot is right now. */
+    /** For NEAREST, whichever park spot is closer to the robot right now. */
     private Pose parkPose() {
         if (lockedPark != null) return lockedPark;
         if (settings.park != AutoSettings.ParkSpot.NEAREST || follower == null) return map.park(settings.park);
@@ -966,8 +965,8 @@ public class SmartAuto extends LinearOpMode {
 
     private void handleStuck() {
         if (drive.underHive() && !shortcutBanned) {
-            shortcutBanned = true;   // robots park/wait under there: don't risk it again
-            note("blocked UNDER THE HIVE: going around it for the rest of auto");
+            shortcutBanned = true;   // robots wait under there, so don't risk it again
+            note("blocked under the hive, going around it for the rest of auto");
         }
         drive.markBlockedAhead();
         Pose goingTo = currentTarget();
@@ -975,19 +974,19 @@ public class SmartAuto extends LinearOpMode {
         else { stuckTarget = goingTo; stuckOnTarget = 1; }
 
         if (stuckOnTarget > MAX_STUCK_PER_TARGET && step != Step.PARK) {
-            // Give up on this target
+            // Give up on this target.
             if (step == Step.DRIVE_TO_FLOWER && currentFlower != null) {
                 markEmpty(currentFlower);
                 nextTripOrPark("blocked from " + currentFlower + " twice");
             } else if (step == Step.DRIVE_TO_SHOOT) {
-                enter(Step.SHOOT, "blocked from the shooting spot twice: shooting from here");
+                enter(Step.SHOOT, "blocked from the shooting spot twice, shooting from here");
             }
             return;
         }
         resumeStep = step;
         resumeTarget = goingTo;
         drive.backOff(BACK_OFF_IN);
-        enter(Step.BACK_OFF, "STUCK (robot in the way?): backing off and re-planning");
+        enter(Step.BACK_OFF, "stuck, maybe a robot in the way. Backing off to go around.");
     }
 
     private Pose currentTarget() {
@@ -1000,12 +999,12 @@ public class SmartAuto extends LinearOpMode {
     }
 
     /**
-     * Where to shoot from, per the menu's SHOOTING SPOT choice. The turret aims at whichever
-     * cell is up, so one spot can work for both cells.
-     *   SAME_SPOT   the spot the preloads were shot from, every time
-     *   NEAREST     whichever shooting spot is closest to 'from'
-     *   UP_CELL     the spot in front of the up cell
-     * backup = the backup spot when the shot is blocked.
+     * Where to shoot from, per the menu. The turret aims at whichever cell is up, so one spot can
+     * work for both cells.
+     *   SAME_SPOT: where the preloads were shot from, every time
+     *   NEAREST:   whichever shooting spot is closest to 'from'
+     *   UP_CELL:   the spot in front of the up cell
+     * backup picks the backup spot, used when the shot is blocked.
      */
     private Pose shootSpotFor(Cell cell, boolean backup, Pose from) {
         if (backup) return map.shootSpot(cell, true);
@@ -1025,16 +1024,11 @@ public class SmartAuto extends LinearOpMode {
     }
 
     /**
-     * Pick a shooting spot ANYWHERE on our side (the turret aims and the launcher speed follows
-     * the distance, so no fixed spot is needed). Every candidate on a grid is checked:
-     *   - on our half, away from walls, not touching the hive / partner zone / places we got stuck
-     *   - not near a spot where a robot blocked our shot
-     *   - distance to the up cell within the shot table's range
-     *   - in front of the tag face (camera can read the tags)
-     * and scored: time to get there + time from there to where we go NEXT
-     *             + a small penalty for being far from the ideal shooting distance.
-     * "Right where we are" is a candidate too, so if the robot is already in a good spot it
-     * shoots without moving.
+     * Picks a shooting spot anywhere on our side. The turret aims and the launcher speed follows
+     * the distance, so any spot in range works. It checks every point on a grid (see goodShotFrom)
+     * and scores each by the time to get there, plus the time from there to wherever it goes next,
+     * plus a small penalty for a worse shot. The robot's current spot is checked too, so if it's
+     * already somewhere good it shoots without moving.
      */
     private Pose smartSpot(Cell cell, Pose from, Pose next) {
         double[] c = map.cellPosition(cell);
@@ -1058,7 +1052,7 @@ public class SmartAuto extends LinearOpMode {
         return best != null ? best : map.shootSpot(cell, false);
     }
 
-    /** Worse shots cost "pretend seconds": far from the ideal distance, or from the side of the hive. */
+    /** Extra cost in seconds for a worse shot: off the ideal distance, or from the side of the hive. */
     private double shotPenalty(double x, double y, double[] cell) {
         double r = Math.hypot(cell[0] - x, cell[1] - y);
         double[] n = map.faceNormal();
@@ -1068,7 +1062,11 @@ public class SmartAuto extends LinearOpMode {
                 + angleDeg * ANGLE_PENALTY_SEC_PER_DEG;
     }
 
-    /** Can the robot shoot at this cell from (x, y)? */
+    /**
+     * Can the robot shoot at this cell from (x, y)? It has to be on our half, in range, in front of
+     * the tags, not under the hive, not at a pickup spot, not near a blocked spot, and clear of
+     * obstacles.
+     */
     private boolean goodShotFrom(double x, double y, Cell cell) {
         if (!map.onOurSide(x, y)) return false;
         double[] c = map.cellPosition(cell);
@@ -1078,10 +1076,10 @@ public class SmartAuto extends LinearOpMode {
         double[] n = map.faceNormal();
         if ((dx * n[0] + dy * n[1]) / r < Math.cos(Math.toRadians(FieldMap.MAX_TAG_ANGLE_DEG))) return false;
         Point pt = new Point(x, y);
-        // Never stop under the hive (robots, falling pollen; G409 says don't wait there).
+        // Never stop under the hive (robots and falling pollen, and G409 says don't wait there).
         if (drive != null && drive.shortcutZone() != null
                 && new CircleZone(pt, FieldMap.ROBOT_WIDTH_IN / 2).isInside(drive.shortcutZone())) return false;
-        // Never shoot while sitting at a pickup spot (against the wall, turret aiming backwards).
+        // Never shoot from a pickup spot (against the wall with the turret aiming backwards).
         for (Flower f : Flower.values()) {
             Pose fp = map.flower(f);
             if (Math.hypot(fp.x() - x, fp.y() - y) < NO_SHOOT_NEAR_PICKUP_IN) return false;
@@ -1094,7 +1092,7 @@ public class SmartAuto extends LinearOpMode {
         return true;
     }
 
-    /** Where we go right after this shot: the next pickup, or park. */
+    /** Where it goes after this shot: the next pickup, or park. */
     private Pose nextAfterShot() {
         int afterThis = tripsDone + (shotIsFromTrip ? 1 : 0);
         if (afterThis >= settings.trips.count) return parkPose();
@@ -1108,10 +1106,10 @@ public class SmartAuto extends LinearOpMode {
         return best != null ? best : parkPose();
     }
 
-    /** May the next drive go under the hive? Menu says yes, not blocked there before, not tipping. */
+    /** Can the next drive go under the hive? The menu has to allow it, it can't have been blocked there, and the hive can't be tipping. */
     private boolean shortcutOk() {
         if (!settings.underHive || shortcutBanned) return false;
-        if (tracker.isTipUnsettled()) return false;                              // tipping right now
+        if (tracker.isTipUnsettled()) return false;
         if (tippedOnce && sinceTipTimer.seconds() < UNDER_HIVE_AFTER_TIP_SEC) return false;
         return true;
     }
@@ -1121,16 +1119,15 @@ public class SmartAuto extends LinearOpMode {
     }
 
     /**
-     * The hive tipped: does that mean DRIVING somewhere? Only if the menu says follow the up cell
-     * AND the new cell's shooting spot is a different place. Otherwise the turret just aims at
-     * the new up cell from where we are.
+     * After a tip, does the robot need to drive somewhere? Only if the menu says to follow the up
+     * cell and the new cell's spot is somewhere else. Otherwise the turret just aims at the new cell.
      */
     private boolean tipMovesUs() {
         Cell u = upCell();
         if (u == shootCell || !tracker.isTipConfirmed() || settings.ifHiveTips != IfHiveTips.GO_TO_UP_SIDE) return false;
         Pose here = follower.pose();
         boolean moves = shootSpotFor(u, useBackupSpot, here).distance(shootSpotFor(shootCell, useBackupSpot, here)) > 2;
-        if (!moves) { shootCell = u; note("hive tipped: " + u + " is up, aiming at it from the same spot"); }
+        if (!moves) { shootCell = u; note("hive tipped, " + u + " is up, aiming at it from here"); }
         return moves;
     }
 
@@ -1166,45 +1163,48 @@ public class SmartAuto extends LinearOpMode {
     // ================= SCREEN / LOG =================
 
     private void showTelemetry(boolean pedro) {
-        if (pretend()) telemetry.addLine("PRETEND MODE: mechanisms off");
-        telemetry.addData("STEP", "%s  (%.1f s)", step, stepTimer.seconds());
-        telemetry.addData("WHY", why);
-        telemetry.addData("TIME LEFT", pedro
-                ? String.format(Locale.US, "%.1f s   (park needs %.1f s)", timeLeft(), parkCost())
+        telemetry.addData("Doing", why);
+        telemetry.addData("Step", "%s for %.1f s", step, stepTimer.seconds());
+        telemetry.addData("Time left", pedro
+                ? String.format(Locale.US, "%.1f s (parking takes %.1f s)", timeLeft(), parkCost())
                 : String.format(Locale.US, "%.1f s", timeLeft()));
-        telemetry.addData("BALLS", balls.describe() + (pretend() ? "  (pretend)" : "  via " + balls.grabMethod()));
-        if (balls.hasLoadedSensor()) telemetry.addData("LOADED", balls.isLoaded() ? "ball waiting at the launcher" : "empty");
+        if (pretend()) telemetry.addLine("Pretend mode: mechanisms are off.");
+        if (blind) telemetry.addLine("CAMERA LOST. Aiming from odometry at known spots.");
+        if (pedro && partnerZone != null && drive.robotZone().isInside(partnerZone)) {
+            telemetry.addLine("IN THE PARTNER'S ZONE.");
+        }
+        telemetry.addLine();
+
+        telemetry.addData("Balls", balls.describe() + (pretend() ? " (pretend)" : ", counted by " + balls.grabMethod()));
+        if (balls.hasLoadedSensor()) telemetry.addData("Launcher", balls.isLoaded() ? "ball waiting" : "empty");
+        telemetry.addData("Trips", "%d of %s, now %s, empty: %s", tripsDone,
+                settings.trips.count == 99 ? "max" : String.valueOf(settings.trips.count),
+                currentFlower == null ? "-" : currentFlower, emptyAt.isEmpty() ? "none" : emptyAt.keySet());
         if (intakeTry > 0 || chaseTries > 0 || jamRetries > 0) {
-            telemetry.addData("RETRIES", "grab %d/%d  chase %d/%d  jam %d/%d", intakeTry, MAX_INTAKE_RETRIES,
+            telemetry.addData("Retries", "grab %d of %d, chase %d of %d, jam %d of %d", intakeTry, MAX_INTAKE_RETRIES,
                     chaseTries, MAX_CHASE_RETRIES, jamRetries, MAX_JAM_RETRIES);
         }
-        telemetry.addData("TRIPS", "%d / %s   flower %s   empty %s", tripsDone,
-                settings.trips.count == 99 ? "max" : String.valueOf(settings.trips.count),
-                currentFlower == null ? "-" : currentFlower, emptyAt.keySet());
-        telemetry.addData("SHOT", (readyToFire() ? "READY  " : "not ready  ") + solver.describe()
-                + (firing ? "  FIRING" : ""));
-        telemetry.addData("HIVE", "%s up%s, aiming at %s", upCell(), tracker.isTipUnsettled() ? " (TIPPING)" : "",
+        telemetry.addLine();
+
+        telemetry.addData("Shot", (firing ? "firing, " : readyToFire() ? "ready, " : "not ready, ") + solver.describe());
+        telemetry.addData("Hive", "%s up%s, camera on %s", upCell(), tracker.isTipUnsettled() ? ", tipping" : "",
                 tracker.hasTarget() ? tracker.getTargetCell() : "nothing");
         if (pedro) {
             Pose p = follower.pose();
-            telemetry.addData("POSE", "x %.1f  y %.1f  h %.0f", p.x(), p.y(), Math.toDegrees(p.heading()));
-            telemetry.addData("DRIVE", "%s, planned in %.0f ms, learned speed %.0f in/s",
+            telemetry.addData("Robot", "x %.1f, y %.1f, %.0f deg", p.x(), p.y(), Math.toDegrees(p.heading()));
+            telemetry.addData("Path", "%s (%.0f ms to plan, average %.0f in/s)",
                     drive.note(), drive.lastPlanMs(), drive.learnedAvgSpeed());
-            telemetry.addData("UNDER HIVE", "%s%s", shortcutOk() ? "allowed if faster" : "not now",
-                    drive.underHive() ? "  (UNDER IT NOW)" : "");
-            if (blind) telemetry.addLine("!! CAMERA LOST: shooting from known spots, aiming by odometry !!");
-            if (partnerZone != null && drive.robotZone().isInside(partnerZone)) {
-                telemetry.addLine("!! INSIDE THE PARTNER'S ZONE !!");
-            }
+            telemetry.addData("Under the hive", "%s%s", shortcutOk() ? "allowed if faster" : "not now",
+                    drive.underHive() ? ", under it now" : "");
         }
-        telemetry.addData("CAMERA", ballFinder.describe());
+        telemetry.addData("Floor camera", ballFinder.describe());
         shooter.addTelemetry(telemetry);
         telemetry.update();
     }
 
     private void saveLog() {
         try {
-            StringBuilder sb = new StringBuilder("PLAN: " + settings.plan() + "\n");
+            StringBuilder sb = new StringBuilder("Plan: " + settings.plan() + "\n");
             for (String line : log) sb.append(line).append('\n');
             File f = new File(AppUtil.ROBOT_DATA_DIR, "auto_log.txt");
             //noinspection ResultOfMethodCallIgnored

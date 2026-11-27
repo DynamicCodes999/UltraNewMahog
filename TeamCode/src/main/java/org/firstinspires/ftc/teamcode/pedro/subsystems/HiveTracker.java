@@ -16,38 +16,36 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Reads the Limelight and tracks OUR alliance's HIVE (BIOBUZZ).
+ * Reads the Limelight and tracks our alliance's hive.
  *
- * FIELD (Competition Manual section 9 + FTC SDK 12 tag library)
- *   Each alliance HIVE has two CELLS: audience side and far side. The HIVE tips so only one
- *   CELL faces up; we only ever shoot at the UP cell. Each CELL has 4 AprilTags (36h11,
- *   3.25 in) on its bottom, facing the floor, in a row at -6.5, -2.75, +2.75, +6.5 in:
- *       RED  far 30-33   RED  audience 34-37   BLUE audience 38-41   BLUE far 42-45
- *   Other teams measured up-cell tags ~49.7 in and down-cell tags ~35.5 in above the tiles.
+ * The field (manual section 9 and the SDK 12 tag library): each hive has two cells, audience side
+ * and far side. The hive tips so only one cell faces up, and we only shoot at the up cell. Each
+ * cell has 4 AprilTags (36h11, 3.25 in) on its bottom facing the floor, in a row at -6.5, -2.75,
+ * +2.75 and +6.5 in:
+ *     red far 30-33, red audience 34-37, blue audience 38-41, blue far 42-45
+ * Other teams measured up-cell tags at about 49.7 in and down-cell tags at 35.5 in above the tiles.
  *
- * WHAT THIS CLASS DOES EACH LOOP
- *   1. Keeps only our alliance's tags, and throws out bad ones (glare / blur):
- *        tiny tags, impossible heights, tags far from the rest of their cell.
- *   2. Finds each cell's CENTER. With 3D on, uses each tag's known spot in the row, so the
- *      aim point is the middle of the cell even when only 1-3 tags are visible.
- *   3. Decides which cell is UP from tag heights (3D). It must see the same answer
- *      FRAMES_TO_CONFIRM times in a row. Up/down heights self-calibrate on each field.
- *   4. Picks the cell to aim at (the UP cell; never switches cells on a single bad frame).
- *   5. Smooths the aim angle and ignores one-frame jumps.
- *   6. Decides whether a shot is SAFE:
- *        - must be aiming at a cell we know is up,
- *        - the up/down answer must be fresh (seen recently), not just remembered,
- *        - no tip in progress: blocks while the cell is moving or the answer is flipping,
- *          and for TIP_SETTLE_SEC after.
- *   The operator can force which cell is up if the camera gets it wrong.
+ * Each loop it:
+ *   1. keeps our alliance's tags and drops bad ones from glare or blur (tiny tags, impossible
+ *      heights, tags far from the rest of their cell),
+ *   2. finds each cell's center from each tag's known place in the row, so it aims at the middle
+ *      of the cell even with only 1 to 3 tags in view,
+ *   3. works out which cell is up from the tag heights, once it gets the same answer
+ *      FRAMES_TO_CONFIRM times in a row (the up and down heights calibrate on each field),
+ *   4. picks the up cell to aim at, never switching on a single bad frame,
+ *   5. smooths the aim angle and ignores one-frame jumps,
+ *   6. decides whether a shot is safe. It has to be aiming at a cell known to be up, the up/down
+ *      answer has to be recent, and no tip can be happening (it blocks while a cell moves or the
+ *      answer flips, and for TIP_SETTLE_SEC after).
+ * The operator can force which cell is up if the camera gets it wrong.
  *
- * LIMELIGHT SETTINGS FOR BLUR + GLARE (web UI, pipeline 0, AprilTag):
- *   - Exposure LOW (start ~1500 us, lower if tags smear while driving), raise Gain to make
- *     up for the dark image. Short exposure is what kills motion blur.
- *   - Black level offset up a little if field lights wash out the tags.
- *   - Family 36h11, tag size 82.55 mm, ID filter 30-45, Full 3D ON.
- *   - Detector downscale 1 (or 1.5) so small/far tags still read; turn the LEDs OFF.
- *   - Re-check exposure at each event under its lights.
+ * Limelight settings for blur and glare (web page, pipeline 0, AprilTag):
+ *   - Low exposure (start at about 1500 us, lower if tags smear while driving), with the gain
+ *     raised to make up for the dark image. Short exposure is what stops motion blur.
+ *   - Black level offset up a little if the field lights wash out the tags.
+ *   - Family 36h11, tag size 82.55 mm, ID filter 30-45, Full 3D on.
+ *   - Detector downscale 1 (or 1.5) so small, far tags still read. LEDs off.
+ *   - Check the exposure again at each event, under its lights.
  */
 public class HiveTracker {
 
@@ -73,7 +71,7 @@ public class HiveTracker {
     /** Two visible cells must differ by at least this much to say which is up. */
     public static double MIN_HEIGHT_DIFF_IN = 4.0;
     public static int FRAMES_TO_CONFIRM = 3;
-    /** Up/down answer is "fresh" for this long after it was last seen; after that, no shots. */
+    /** The up/down answer counts as recent for this long after it was seen. After that, no shots. */
     public static double TIP_STALE_SEC = 3.0;
     /** A cell moving this much (height) between frames means the HIVE is tipping. */
     public static double TIP_MOTION_IN = 5.0;
@@ -86,11 +84,11 @@ public class HiveTracker {
     public static long MAX_STALENESS_MS = 250;
     /** Tags smaller than this (% of image) are ignored as noise. */
     public static double MIN_TAG_AREA = 0.003;
-    /** Tag heights outside this range are impossible -> bad pose (glare/blur). */
+    /** Tag heights outside this range are impossible, so the pose is bad (glare or blur). */
     public static double MIN_VALID_HEIGHT_IN = 15, MAX_VALID_HEIGHT_IN = 80;
     /** A tag this far from the middle of its cell's other tags is thrown out. */
     public static double MAX_TAG_FROM_CELL_IN = 18;
-    /** 0..1, higher = smoother aim but more lag. */
+    /** 0 to 1. Higher is smoother aim but more lag. */
     public static double AIM_SMOOTHING = 0.25;
     /** One-frame aim jumps bigger than this are ignored unless they repeat. */
     public static double JUMP_REJECT_DEG = 15;
@@ -148,8 +146,8 @@ public class HiveTracker {
     private int jumpFrames = 0;
     private long resultAgeMs = -1;
 
-    // Camera frames: the loop runs faster than the camera, so the same frame comes back many
-    // loops in a row. Each frame is used ONCE (re-using a stale tx is what made the turret hunt).
+    // The loop runs faster than the camera, so the same frame comes back many loops in a row.
+    // Each frame is used once. Reusing an old tx is what made the turret hunt back and forth.
     private double lastFrameTs = Double.NaN;
     private boolean newFrame = false;
     private double frameAgeMs = 0;            // how old the picture is: staleness + capture + processing
@@ -168,7 +166,7 @@ public class HiveTracker {
     public void setAlliance(Alliance newAlliance) {
         if (newAlliance == alliance) return;
         alliance = newAlliance;
-        // different HIVE: start from the field-setup start state, nothing confirmed yet
+        // A different hive: start from the field setup state with nothing confirmed.
         tipState = (alliance == Alliance.RED) ? START_TIP_RED : START_TIP_BLUE;
         candidate = TipState.UNKNOWN;
         candidateFrames = 0;
@@ -180,7 +178,7 @@ public class HiveTracker {
 
     public Alliance getAlliance() { return alliance; }
 
-    /** Operator fix if the camera has the wrong cell: force which cell is up (null = back to auto). */
+    /** For the operator when the camera has the wrong cell: force which cell is up (null lets the camera decide). */
     public void forceUpCell(Cell cell) {
         forcedUp = cell;
         if (cell != null) {
@@ -225,7 +223,7 @@ public class HiveTracker {
                 if (f.getTargetArea() < MIN_TAG_AREA) continue;     // too small to trust
                 Tag t = makeTag(f, id - firstIdOf(cell));
                 if (t.has3d && (t.height < MIN_VALID_HEIGHT_IN || t.height > MAX_VALID_HEIGHT_IN)) {
-                    t.has3d = false;   // bad 3D (glare/blur): still use the tag to aim, just not its height
+                    t.has3d = false;   // bad 3D from glare or blur: still aim with the tag, but ignore its height
                 }
                 (cell == Cell.AUDIENCE ? audienceTags : farTags).add(t);
             }
@@ -278,7 +276,7 @@ public class HiveTracker {
         return t;
     }
 
-    /** Throw out a tag sitting far away from the middle of its cell's other tags (bad pose). */
+    /** Drop a tag that sits far from the middle of its cell's other tags (a bad pose). */
     private List<Tag> rejectOutliers(List<Tag> tags) {
         if (tags.size() < 3) return tags;
         List<Double> rs = new ArrayList<>(), fs = new ArrayList<>();
@@ -357,7 +355,7 @@ public class HiveTracker {
         return (upHeightCal + downHeightCal) / 2.0;
     }
 
-    /** A cell suddenly changing height, or the tags we were aiming at vanishing, = tipping. */
+    /** A cell suddenly changing height, or the target tags vanishing, means it's tipping. */
     private void detectTipMotion() {
         for (Cell c : Cell.values()) {
             CellView v = view(c);
@@ -393,10 +391,10 @@ public class HiveTracker {
             vote = audience.ty > far.ty ? TipState.AUDIENCE_UP : TipState.FAR_UP;
         }
 
-        if (vote == TipState.UNKNOWN) return; // nothing new: keep last state (it goes stale on its own)
+        if (vote == TipState.UNKNOWN) return; // nothing new, keep the last answer (it goes stale on its own)
 
         if (forcedUp != null) {
-            // operator decides; still watch for disagreement as a tip warning
+            // The operator decides, but a disagreement still counts as a tip warning.
             if (vote != tipState) markTipMotion("camera disagrees with forced cell");
             tipConfirmedTimer.reset();
             tipEverConfirmed = true;
@@ -510,33 +508,33 @@ public class HiveTracker {
     public String shotBlockReason() {
         if (targetCell == null) return "no tags";
         if (getUpCell() == null) return "don't know which cell is up";
-        if (targetCell != getUpCell()) return "aiming at DOWN cell";
+        if (targetCell != getUpCell()) return "aiming at the down cell";
         if (!isTipConfirmed()) return "up/down not seen recently";
-        if (isTipUnsettled()) return "hive tipping (" + tipMotionReason + ")";
+        if (isTipUnsettled()) return "hive is tipping (" + tipMotionReason + ")";
         return null;
     }
 
     public boolean isConnected() { return limelight.isConnected(); }
 
-    /** For BallFinder: it borrows the camera (switches to the ball pipeline, then back to 0). */
+    /** BallFinder borrows the camera, switching to the ball pipeline and back to 0. */
     public Limelight3A getLimelight() { return limelight; }
 
-    /** True on the loop a NEW camera picture arrived (the turret only updates its aim then). */
+    /** True on the loop a new camera frame arrived. The turret only updates its aim then. */
     public boolean isNewFrame() { return newFrame; }
-    /** How old the newest picture was when it arrived, ms (staleness + capture + processing). */
+    /** How old the newest frame was when it arrived, in ms (capture plus processing plus waiting). */
     public double getFrameAgeMs() { return frameAgeMs; }
-    /** Camera pictures per second actually received. */
+    /** Camera frames received per second. */
     public int getFps() { return fps; }
 
     public void addTelemetry(Telemetry telemetry) {
-        telemetry.addData("Limelight", "%s  %d fps  picture %.0f ms old", isConnected() ? "connected" : "NOT CONNECTED",
-                fps, frameAgeMs);
-        telemetry.addData("Aim tx", hasTarget() ? String.format("%.1f deg (%s cell, %d tags)", aimTx, targetCell,
+        telemetry.addData("Limelight", isConnected()
+                ? String.format(java.util.Locale.US, "%d fps, frames %.0f ms old", fps, frameAgeMs) : "NOT PLUGGED IN");
+        telemetry.addData("Aim", hasTarget() ? String.format(java.util.Locale.US, "%.1f deg off, %s cell, %d tags", aimTx, targetCell,
                 view(targetCell).tagCount) : "no target");
-        telemetry.addData("Tip state", "%s %s%s", tipState,
-                forcedUp != null ? "(FORCED)" : isTipConfirmed() ? "(fresh)" : "(stale/unconfirmed)",
-                isTipUnsettled() ? "  TIPPING" : "");
-        telemetry.addData("Up/down cal", "up %.1f  down %.1f  cutoff %.1f in", upHeightCal, downHeightCal, upThreshold());
+        telemetry.addData("Up cell", "%s, %s%s", tipState,
+                forcedUp != null ? "forced by the operator" : isTipConfirmed() ? "seen just now" : "not seen recently",
+                isTipUnsettled() ? ", TIPPING" : "");
+        telemetry.addData("Cell heights", "up %.1f, down %.1f, cutoff %.1f in", upHeightCal, downHeightCal, upThreshold());
         addCell(telemetry, "Audience cell", audience);
         addCell(telemetry, "Far cell", far);
     }
@@ -545,10 +543,10 @@ public class HiveTracker {
         if (!v.seen()) {
             telemetry.addData(name, "not seen");
         } else {
-            telemetry.addData(name, "%d tags  tx %.1f  h %s  range %s%s", v.tagCount, v.tx,
-                    Double.isNaN(v.heightIn) ? "--" : String.format("%.1f", v.heightIn),
-                    Double.isNaN(v.rangeIn) ? "--" : String.format("%.0f", v.rangeIn),
-                    v.centerFrom3d ? "" : "  (no 3D)");
+            telemetry.addData(name, "%d tags, %.1f deg, %s in up, %s in away%s", v.tagCount, v.tx,
+                    Double.isNaN(v.heightIn) ? "?" : String.format(java.util.Locale.US, "%.1f", v.heightIn),
+                    Double.isNaN(v.rangeIn) ? "?" : String.format(java.util.Locale.US, "%.0f", v.rangeIn),
+                    v.centerFrom3d ? "" : " (no 3D)");
         }
     }
 

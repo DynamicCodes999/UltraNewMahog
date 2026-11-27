@@ -17,31 +17,31 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
 import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
 
 /**
- * Test: drive around, the turret locks onto our alliance's HIVE, and shoot.
- * Everything is on GAMEPAD 1.
+ * Drive around while the turret locks onto our hive, and shoot. Everything is on gamepad 1.
  *
- * INIT:  X = BLUE, B = RED. Turret must face straight forward when you press INIT.
+ * In INIT: X for blue, B for red. The turret has to face straight forward when you press INIT,
+ * unless an auto just ran.
  *
- *   Left stick       drive / strafe          Right stick X   turn
- *   Dpad L/R (hold)  move turret by hand (auto-tracking takes over when you let go)
+ *   Left stick       drive and strafe       Right stick X   turn
+ *   Dpad left/right  move the turret by hand (tracking takes over when you let go)
  *   Right bumper     intake on/off
- *   Left bumper      hold = eject
- *   Left trigger     launcher spin-up on/off (speed set automatically from distance)
- *   Right trigger    hold = SHOOT (waits until OK to shoot + at speed, then fires everything)
- *   Y                hold = FORCE shoot (skips the safety checks)
- *   Dpad UP / DOWN   last shot was SHORT / LONG (adjusts RPM at that distance)
+ *   Left bumper      hold to eject
+ *   Left trigger     launcher on/off (speed follows the distance)
+ *   Right trigger    hold to shoot (waits until it's safe and at speed, then fires everything)
+ *   Y                hold to force a shot (skips the safety checks)
+ *   Dpad up/down     last shot was short/long (changes the RPM at that distance)
  *   A                save the shot table
  *
- * Light: GREEN = OK to shoot and at speed, YELLOW = sees our hive, RED = no tags
+ * Gamepad light: green is ready to shoot, yellow sees our hive, red sees no tags.
  */
 @TeleOp(name = "TurretTrackTest", group = "test")
 public class TurretTrackTest extends LinearOpMode {
 
     static final double MANUAL_TURRET_POWER = 0.5;
 
-    /** Time the ball is in the air, seconds. Used to correct distance while driving toward/away. */
+    /** Seconds the ball is in the air, to correct the distance while driving toward or away. */
     static final double BALL_FLIGHT_SEC = 0.35;
-    /** RPM to use when we have no idea how far the hive is. */
+    /** RPM when the distance to the hive is unknown. */
     static final double NO_DISTANCE_RPM = 2450;
     /** Keep using the last camera distance this long after the tags drop out. */
     static final double HOLD_DISTANCE_SEC = 2.0;
@@ -65,11 +65,11 @@ public class TurretTrackTest extends LinearOpMode {
         Shooter shooter = new Shooter(hardwareMap);
         ShotTable table = new ShotTable();
 
-        // Start where the auto ended (not 0,0,0) if an auto just ran. Used once, then forgotten.
+        // If an auto just ran, start where it ended instead of at (0, 0, 0). This is used once.
         boolean fromAuto = PoseStorage.isFresh();
         double autoAgeSec = PoseStorage.ageSec();
         if (fromAuto) {
-            turret.startFrom(PoseStorage.turretAngleDeg);   // turret is NOT forward after an auto
+            turret.startFrom(PoseStorage.turretAngleDeg);   // the turret isn't forward after an auto
             motion.setPose(PoseStorage.lastPose);
             PoseStorage.consume();
         }
@@ -81,25 +81,27 @@ public class TurretTrackTest extends LinearOpMode {
             tracker.update();
             motion.update();
 
+            telemetry.addLine("X for blue, B for red.");
             telemetry.addLine(fromAuto
-                    ? "Press X for BLUE, B for RED. Picked up from the auto: don't move the turret by hand."
-                    : "Press X for BLUE, B for RED. Turret must face straight forward.");
-            telemetry.addData("Start position", fromAuto
-                    ? String.format("from the AUTO (%.0f s ago): x %.1f y %.1f h %.0f", autoAgeSec,
+                    ? "Starting where the auto ended, so don't move the turret by hand."
+                    : "Point the turret straight forward.");
+            telemetry.addLine();
+            telemetry.addData("Alliance", "%s (tags %s)", alliance, alliance == Alliance.RED ? "30-37" : "38-45");
+            telemetry.addData("Start", fromAuto
+                    ? String.format(java.util.Locale.US, "from the auto %.0f s ago: x %.1f, y %.1f, %.0f deg", autoAgeSec,
                         PoseStorage.lastPose.x(), PoseStorage.lastPose.y(), Math.toDegrees(PoseStorage.lastPose.heading()))
-                    : "no auto just ran: starting at 0,0 (odometry aiming waits for the camera)");
-            telemetry.addData("ALLIANCE", "%s (tags %s)", alliance, alliance == Alliance.RED ? "30-37" : "38-45");
+                    : "no auto just ran, starting at (0, 0). Odometry aiming waits for the camera.");
             telemetry.addData("Turret encoder", turret.hasEncoder()
-                    ? "found" : "not found: using ESTIMATED angle for wire protection");
+                    ? "found" : "not found, wire limits use an estimated angle");
             turret.addTelemetry(telemetry);
             tracker.addTelemetry(telemetry);
             motion.addTelemetry(telemetry);
-            telemetry.addData("Shot table", (table.isLoadedFromFile() ? "(saved) " : "(defaults) ") + table.describe());
+            telemetry.addData("Shot table", (table.isLoadedFromFile() ? "saved, " : "defaults, ") + table.describe());
             telemetry.update();
         }
 
         FieldMap map = new FieldMap(alliance);
-        // Field-correct pose from the auto: the turret can aim at our hive by odometry right away
+        // With the auto's field position, the turret can aim at our hive from odometry right away.
         if (fromAuto && motion.hasOdometry()) {
             double[] hive = map.hiveCenter();
             turret.setHiveFieldPosition(hive[0], hive[1]);
@@ -152,7 +154,7 @@ public class TurretTrackTest extends LinearOpMode {
                 distance = Double.NaN;
                 distanceSource = "none";
             }
-            // Driving toward the hive while the ball flies = it lands as if we were closer
+            // Driving toward the hive while the ball is in the air makes it land as if shot from closer.
             double shotDistance = Double.isNaN(distance) ? Double.NaN
                     : Math.max(12, distance - turret.getSpeedTowardTarget(motion) * BALL_FLIGHT_SEC);
             double targetRpm = Double.isNaN(shotDistance) ? NO_DISTANCE_RPM : table.rpmFor(shotDistance);
@@ -174,8 +176,8 @@ public class TurretTrackTest extends LinearOpMode {
             } else if (!shooting) {
                 shooting = okToShoot && shooter.isAtSpeed();   // start only when everything is ready
             } else if (hiveUnsafe) {
-                shooting = false;                              // hive tipping / aiming at down cell
-            }                                                  // otherwise keep firing, no pausing
+                shooting = false;                              // tipping, or aiming at the down cell
+            }                                                  // otherwise keep firing without pausing
             if (shooting && !shooter.isFeeding()) lastShotDistance = shotDistance;
             shooter.setFeeding(shooting);
             shooter.setTargetRpm(targetRpm);
@@ -185,13 +187,13 @@ public class TurretTrackTest extends LinearOpMode {
             double learnAt = Double.isNaN(lastShotDistance) ? shotDistance : lastShotDistance;
             if (gamepad1.dpadUpWasPressed() && !Double.isNaN(learnAt)) {
                 table.shotWasShort(learnAt);
-                lastLearn = String.format("SHORT at %.0f in -> +%.0f RPM", learnAt, ShotTable.STEP_RPM);
+                lastLearn = String.format(java.util.Locale.US, "short from %.0f in, added %.0f RPM", learnAt, ShotTable.STEP_RPM);
             }
             if (gamepad1.dpadDownWasPressed() && !Double.isNaN(learnAt)) {
                 table.shotWasLong(learnAt);
-                lastLearn = String.format("LONG at %.0f in -> -%.0f RPM", learnAt, ShotTable.STEP_RPM);
+                lastLearn = String.format(java.util.Locale.US, "long from %.0f in, took off %.0f RPM", learnAt, ShotTable.STEP_RPM);
             }
-            if (gamepad1.aWasPressed()) { table.save(); lastLearn = "table SAVED"; gamepad1.rumble(300); }
+            if (gamepad1.aWasPressed()) { table.save(); lastLearn = "table saved"; gamepad1.rumble(300); }
 
             if (locked && !wasLocked) gamepad1.rumble(150);
             if (!locked && wasLocked) gamepad1.rumble(600);
@@ -203,19 +205,22 @@ public class TurretTrackTest extends LinearOpMode {
 
             // ---- Telemetry ----
             String block = tracker.shotBlockReason();
-            if (block == null && !turret.isSteadyOnTarget()) block = "not centered/steady yet";
+            if (block == null && !turret.isSteadyOnTarget()) block = "not centered and steady yet";
             if (block == null && shooter.isSpinning() && !shooter.isAtSpeed()) block = "launcher spinning up";
             if (block == null && !shooter.isSpinning()) block = "launcher off (LT)";
-            telemetry.addData("ALLIANCE", alliance);
-            telemetry.addData("OK TO SHOOT", (okToShoot && shooter.isAtSpeed()) ? "YES" : "no - " + block);
-            telemetry.addData("Shooting", shooting ? (force ? "FORCED" : "FIRING") : "no");
-            telemetry.addData("Distance", Double.isNaN(distance) ? "unknown -> " + NO_DISTANCE_RPM + " RPM"
-                    : String.format("%.0f in (%s)  shot dist %.0f  -> %.0f RPM", distance, distanceSource, shotDistance, targetRpm));
+            telemetry.addData("Shoot", shooting ? (force ? "FORCED" : "FIRING")
+                    : (okToShoot && shooter.isAtSpeed()) ? "READY" : "not ready, " + block);
+            telemetry.addData("Distance", Double.isNaN(distance) ? "unknown, using " + (int) NO_DISTANCE_RPM + " RPM"
+                    : String.format(java.util.Locale.US, "%.0f in from %s (aiming for %.0f), %.0f RPM",
+                        distance, distanceSource, shotDistance, targetRpm));
+            telemetry.addData("Hive", "%s up, aiming at %s", tracker.getUpCell(),
+                    tracker.hasTarget() ? tracker.getTargetCell() + " cell" : "nothing");
+            telemetry.addLine();
             shooter.addTelemetry(telemetry);
             telemetry.addData("Shot table", table.describe());
             if (!lastLearn.isEmpty()) telemetry.addData("Last change", lastLearn);
-            telemetry.addData("Aiming at", tracker.hasTarget() ? tracker.getTargetCell() + " cell" : "nothing");
-            telemetry.addData("Up cell", tracker.getUpCell());
+            telemetry.addData("Alliance", alliance);
+            telemetry.addLine();
             turret.addTelemetry(telemetry);
             tracker.addTelemetry(telemetry);
             motion.addTelemetry(telemetry);

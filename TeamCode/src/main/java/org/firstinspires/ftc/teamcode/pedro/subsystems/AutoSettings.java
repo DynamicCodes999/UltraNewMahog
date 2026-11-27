@@ -14,8 +14,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The INIT menu (Marrow Prompter). Dpad up/down = pick, A = confirm, B = go back on the summary.
- * Set it AFTER talking to the alliance partner.
+ * The INIT menu (Marrow Prompter). Dpad up and down to pick, A to confirm, B to go back from the
+ * summary. Fill it in after talking to your alliance partner.
  */
 public class AutoSettings {
 
@@ -42,7 +42,7 @@ public class AutoSettings {
     }
 
     public enum Trips {
-        ZERO("0 - just shoot the preloads, then park", 0),
+        ZERO("0: just shoot the preloads, then park", 0),
         ONE("1 pickup", 1),
         TWO("2 pickups", 2),
         THREE("3 pickups", 3),
@@ -101,10 +101,10 @@ public class AutoSettings {
         @Override public String toString() { return label; }
     }
 
-    /** Pretend mode only: when the hive "tips" (an event, not a time). */
+    /** Pretend mode only: whether the hive pretends to tip. */
     public enum PretendTip {
-        REALISTIC("Yes - it tips every 8 pollen, like the real hive", -1),
-        NEVER("No - it never tips", 0);
+        REALISTIC("Yes, every 8 pollen like the real hive", -1),
+        NEVER("No, it never tips", 0);
         public final String label; public final int afterVolley;
         PretendTip(String l, int v) { label = l; afterVolley = v; }
         @Override public String toString() { return label; }
@@ -136,54 +136,54 @@ public class AutoSettings {
     public int parkMarginSec = 2;
     public Speed speed = Speed.SAFE;
     public PretendTip pretendTip = PretendTip.REALISTIC;
-    /** Go to the garden on the first trip (it's right by the audience-wall start), then fastest. */
     public ShootSpot shootSpot = ShootSpot.SMART;
-    public boolean gardenFirst = false;   // our 3 in intake can only reach ~1-2 garden balls
-    /** May drive under our hive when that's clearly faster (never stops there). */
+    /** Go to the garden on the first trip (it's next to the audience-wall start). Off because our 3 in intake only reaches 1 or 2 garden balls. */
+    public boolean gardenFirst = false;
+    /** Allowed to drive under our hive when that's clearly faster. It never stops there. */
     public boolean underHive = true;
 
-    /** Queue every question. Call prompter.run() every INIT loop until it's done. */
+    /** Adds every question. Call prompter.run() every INIT loop until it's done. */
     public static void addPrompts(Prompter p) { addPrompts(p, false); }
 
-    /** shortMenu = only the essentials (scrimmage): alliance, start, delay, trips, speed. */
+    /** shortMenu leaves out the match-strategy questions (for the scrimmage). */
     public static void addPrompts(Prompter p, boolean shortMenu) {
         if (shortMenu) {
-            p.prompt("alliance", new OptionPrompt<>("OUR ALLIANCE COLOR?", Alliance.RED, Alliance.BLUE))
-             .prompt("start", new OptionPrompt<>("WHERE IS THE ROBOT PLACED?", StartSpot.class))
-             .prompt("delay", new ValuePrompt<>("WAIT BEFORE STARTING? (seconds)", Integer.class, 0, 10, 0, 1))
-             .prompt("trips", new OptionPrompt<>("HOW MANY PICKUPS? (go get balls, come back, shoot)", Trips.class))
-             .prompt("gardenFirst", new BooleanPrompt("USE THE GARDEN FIRST? (our intake reaches only 1-2 of its balls)", false))
-             .prompt("shootSpot", new OptionPrompt<>("WHERE TO SHOOT FROM?", ShootSpot.class))
-             .prompt("underHive", new BooleanPrompt("DRIVE UNDER OUR HIVE WHEN IT'S FASTER? (never stops there)", true))
-             .prompt("pretendTip", new OptionPrompt<>("PRETEND THE HIVE TIPS? (nothing is really shot)", PretendTip.class))
-             .prompt("speed", new OptionPrompt<>("HOW FAST?", Speed.class))
+            p.prompt("alliance", new OptionPrompt<>("Alliance color?", Alliance.RED, Alliance.BLUE))
+             .prompt("start", new OptionPrompt<>("Where is the robot?", StartSpot.class))
+             .prompt("delay", new ValuePrompt<>("Wait before starting (seconds)?", Integer.class, 0, 10, 0, 1))
+             .prompt("trips", new OptionPrompt<>("How many pickups? (get balls, come back, shoot)", Trips.class))
+             .prompt("gardenFirst", new BooleanPrompt("Garden first? (our intake only reaches 1 or 2 of its balls)", false))
+             .prompt("shootSpot", new OptionPrompt<>("Where to shoot from?", ShootSpot.class))
+             .prompt("underHive", new BooleanPrompt("Drive under our hive when it's faster? (never stops there)", true))
+             .prompt("pretendTip", new OptionPrompt<>("Pretend the hive tips?", PretendTip.class))
+             .prompt("speed", new OptionPrompt<>("How fast?", Speed.class))
              .showSummary();
             return;
         }
-        p.prompt("alliance", new OptionPrompt<>("OUR ALLIANCE COLOR?", Alliance.RED, Alliance.BLUE))
-         .prompt("start", new OptionPrompt<>("WHERE IS THE ROBOT PLACED?", StartSpot.class))
-         .prompt("delay", new ValuePrompt<>("WAIT BEFORE STARTING? (seconds, so the partner can go first)", Integer.class, 0, 10, 0, 1))
-         .prompt("preload", new OptionPrompt<>("SHOOT THE 4 PRELOADS FROM...", PreloadShot.class))
-         .prompt("trips", new OptionPrompt<>("HOW MANY PICKUPS? (go get balls, come back, shoot)", Trips.class))
-         .prompt("flowers", new MultiOptionPrompt<>("WHERE MAY IT GET BALLS? (skip your partner's)",
+        p.prompt("alliance", new OptionPrompt<>("Alliance color?", Alliance.RED, Alliance.BLUE))
+         .prompt("start", new OptionPrompt<>("Where is the robot?", StartSpot.class))
+         .prompt("delay", new ValuePrompt<>("Wait before starting (seconds)? Lets the partner go first.", Integer.class, 0, 10, 0, 1))
+         .prompt("preload", new OptionPrompt<>("Shoot the 4 preloads from", PreloadShot.class))
+         .prompt("trips", new OptionPrompt<>("How many pickups? (get balls, come back, shoot)", Trips.class))
+         .prompt("flowers", new MultiOptionPrompt<>("Where can it get balls? (leave out your partner's)",
                  true, false, 3, Flower.GARDEN, Flower.ALLIANCE_WALL, Flower.SCORING_SIDE))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
-         .prompt("gardenFirst", new BooleanPrompt("USE THE GARDEN FIRST? (our intake reaches only 1-2 of its balls)", false))
+         .prompt("gardenFirst", new BooleanPrompt("Garden first? (our intake only reaches 1 or 2 of its balls)", false))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
-         .prompt("flowerEmpty", new OptionPrompt<>("IF A PICKUP SPOT IS EMPTY?", IfFlowerEmpty.class))
+         .prompt("flowerEmpty", new OptionPrompt<>("If a pickup spot is empty?", IfFlowerEmpty.class))
                 .showIf(() -> ((Trips) p.getOrDefault("trips", Trips.ONE)).count > 0)
-         .prompt("shootSpot", new OptionPrompt<>("WHERE TO SHOOT FROM?", ShootSpot.class))
-         .prompt("underHive", new BooleanPrompt("DRIVE UNDER OUR HIVE WHEN IT'S FASTER? (never stops there)", true))
-         .prompt("blocked", new OptionPrompt<>("IF A ROBOT BLOCKS OUR SHOT?", IfShotBlocked.class))
-         .prompt("tips", new OptionPrompt<>("WHEN THE HIVE TIPS?", IfHiveTips.class))
-         .prompt("partner", new OptionPrompt<>("WHERE DOES OUR PARTNER DRIVE? (we stay out)", PartnerSide.class))
-         .prompt("park", new OptionPrompt<>("WHERE TO PARK AT THE END?", ParkSpot.class))
-         .prompt("parkMargin", new ValuePrompt<>("EXTRA SECONDS TO SAVE FOR PARKING?", Integer.class, 0, 6, 2, 1))
-         .prompt("speed", new OptionPrompt<>("HOW FAST?", Speed.class))
+         .prompt("shootSpot", new OptionPrompt<>("Where to shoot from?", ShootSpot.class))
+         .prompt("underHive", new BooleanPrompt("Drive under our hive when it's faster? (never stops there)", true))
+         .prompt("blocked", new OptionPrompt<>("If a robot blocks our shot?", IfShotBlocked.class))
+         .prompt("tips", new OptionPrompt<>("When the hive tips?", IfHiveTips.class))
+         .prompt("partner", new OptionPrompt<>("Where does our partner drive? (we stay out)", PartnerSide.class))
+         .prompt("park", new OptionPrompt<>("Where to park at the end?", ParkSpot.class))
+         .prompt("parkMargin", new ValuePrompt<>("Extra seconds to save for parking?", Integer.class, 0, 6, 2, 1))
+         .prompt("speed", new OptionPrompt<>("How fast?", Speed.class))
          .showSummary();
     }
 
-    /** Read the answers (call once prompter.isCompleted()). */
+    /** Reads the answers. Call it once prompter.isCompleted(). */
     public static AutoSettings from(Prompter p) {
         AutoSettings s = new AutoSettings();
         s.alliance = p.getOrDefault("alliance", s.alliance);
@@ -204,23 +204,24 @@ public class AutoSettings {
         s.gardenFirst = p.getOrDefault("gardenFirst", s.gardenFirst);
         s.shootSpot = p.getOrDefault("shootSpot", s.shootSpot);
         s.underHive = p.getOrDefault("underHive", s.underHive);
-        // Short menu has no "where may it get balls" question: the garden is only used if chosen.
+        // The short menu doesn't ask where to get balls, so the garden is only used if picked.
         if (f == null && !s.gardenFirst) s.flowers.remove(Flower.GARDEN);
         if (s.trips.count == 0) s.flowers.clear();
         return s;
     }
 
-    /** One line in plain words, e.g. "RED, audience wall start: shoot preloads -> 2 trips -> park nearest". */
+    /** The plan in one line, like "RED, audience wall. Shoot preloads, 2 pickups, park at the nearest end." */
     public String plan() {
         StringBuilder sb = new StringBuilder();
-        sb.append(alliance).append(", ").append(start).append(" start");
-        if (startDelaySec > 0) sb.append(", wait ").append(startDelaySec).append("s");
-        sb.append(": shoot preloads");
+        sb.append(alliance).append(", ").append(start == StartSpot.AUDIENCE_WALL ? "audience wall" : "far wall");
+        if (startDelaySec > 0) sb.append(", wait ").append(startDelaySec).append(" s");
+        sb.append(". Shoot preloads");
         if (trips.count > 0) {
-            sb.append(" -> ").append(trips == Trips.MAX ? "max" : String.valueOf(trips.count))
-              .append(" trip(s), flowers ").append(flowers).append(" (fastest first, follows the up cell)");
+            sb.append(", ").append(trips == Trips.MAX ? "as many pickups as time allows"
+                    : trips.count + (trips.count == 1 ? " pickup" : " pickups"));
+            if (flowers.size() < Flower.values().length) sb.append(" from ").append(flowers);
         }
-        sb.append(" -> park ").append(park == ParkSpot.NEAREST ? "nearest" : park.name());
-        return sb.toString();
+        sb.append(", park at the ").append(park == ParkSpot.NEAREST ? "nearest end" : park == ParkSpot.A ? "crowd end" : "far end");
+        return sb.append('.').toString();
     }
 }
