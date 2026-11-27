@@ -500,6 +500,12 @@ public class HiveTracker {
     /** Smoothed angle to the target cell's center, deg (+ = right of camera center). */
     public double getAimTx() { return targetCell == null ? 0 : aimTx; }
 
+    /** This frame's angle to the target cell before smoothing, deg (NaN with no target). */
+    public double getRawTx() { return targetCell == null ? Double.NaN : view(targetCell).tx; }
+
+    /** Tags seen on the target cell this frame. */
+    public int getTargetTagCount() { return targetCell == null ? 0 : view(targetCell).tagCount; }
+
     /** Horizontal distance to the target cell center, inches (NaN without 3D). */
     public double getTargetRangeIn() { return targetCell == null ? Double.NaN : view(targetCell).rangeIn; }
 

@@ -459,6 +459,8 @@ public class Turret {
 
     /** Aiming error right now, degrees (+ = target is to the right). */
     public double getErrorDeg() { return error; }
+    /** Power sent to the turret servo this loop (-1 to 1). */
+    public double getPower() { return power; }
 
     /** Robot speed toward the hive along the turret's aim, in/s (positive is closing in). 0 without Pedro. */
     public double getSpeedTowardTarget(RobotMotion motion) {

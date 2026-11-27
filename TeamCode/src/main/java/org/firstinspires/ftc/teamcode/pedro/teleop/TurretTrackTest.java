@@ -219,6 +219,10 @@ public class TurretTrackTest extends LinearOpMode {
             telemetry.addData("Turret", "%s, at %.0f deg, %.1f deg off", turretWord(turret.getState()),
                     turret.getAngleDeg(), turret.getErrorDeg());
             telemetry.addData("Camera", tracker.hasTarget() ? tracker.getTargetCell() + " cell (" + tracker.getUpCell() + " is up)" : "no tags");
+            telemetry.addData("Aim", tracker.hasTarget()
+                    ? String.format(java.util.Locale.US, "camera %.1f deg (this frame %.1f), %d tags, turret power %.2f",
+                        tracker.getAimTx(), tracker.getRawTx(), tracker.getTargetTagCount(), turret.getPower())
+                    : String.format(java.util.Locale.US, "no tags, turret power %.2f", turret.getPower()));
             telemetry.addData("Robot turning", "%.0f deg/s (%s)", motion.getYawRateDegPerSec(), motion.headingSource());
             telemetry.addLine();
             telemetry.addData("Shoot", shooting ? (force ? "forced" : "firing")
