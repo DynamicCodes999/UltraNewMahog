@@ -50,6 +50,11 @@ public class AutoDrive {
     public static double ARRIVED_IN = 1.5;
     /** Pass-through points count as reached this far out, so the next path starts while still rolling. */
     public static double PASS_THROUGH_IN = 6;
+    /** Rolling through only counts once the heading is this close, so it doesn't cut a turn short. */
+    public static double PASS_THROUGH_DEG = 15;
+    /** Pushing into something: slower than this (in/s) for STOPPED_SEC means the robot stopped short. */
+    public static double STOPPED_SPEED = 1.5;
+    public static double STOPPED_SEC = 0.4;
     /** For pass-through points, false slows down into the point (good before a slow creep), and
      *  true arrives at full speed (only good if the next leg is just as fast). */
     public static boolean PASS_THROUGH_NO_BRAKE = false;
@@ -60,7 +65,7 @@ public class AutoDrive {
     public static double ARRIVED_DEG = 5;
     /** Robot center this far from every wall can turn without a corner hitting it (half the
      *  diagonal of an 18 in robot is 12.7 in). */
-    public static double TURN_CLEAR_IN = 14;
+    public static double TURN_CLEAR_IN = 16;
     /** Turns smaller than this can happen anywhere, even next to a wall. */
     public static double TURN_NEAR_WALL_MAX_DEG = 20;
 
@@ -84,6 +89,7 @@ public class AutoDrive {
     private double driveStartDist = 0;
     private final ElapsedTime driveTimer = new ElapsedTime();
     private final ElapsedTime progressTimer = new ElapsedTime();
+    private final ElapsedTime movingTimer = new ElapsedTime();
     private double bestDist = Double.MAX_VALUE;
     private boolean usedWeaver = false;
     private Zone shortcutZone = null;
@@ -193,12 +199,25 @@ public class AutoDrive {
     private Path straightPath(Pose from, Pose to) {
         double h0 = from.heading();
         double turn = angleWrap(to.heading() - h0);
-        double h1 = h0 + turn;
-        if (Math.abs(Math.toDegrees(turn)) < TURN_NEAR_WALL_MAX_DEG) return line(from, to).linear(h0, h1);
+        if (Math.abs(Math.toDegrees(turn)) < TURN_NEAR_WALL_MAX_DEG) return line(from, to).linear(h0, h0 + turn);
         Pose a = offWall(from), b = offWall(to);
+        // A turn of about 180 degrees is just as short either way, so turn toward where it's driving
+        // (halfway through the turn the front points along the drive).
+        if (Math.abs(Math.toDegrees(turn)) > 150 && b.distance(a) > 2) {
+            double travel = Math.atan2(b.y() - a.y(), b.x() - a.x());
+            double other = turn - Math.signum(turn) * 2 * Math.PI;
+            if (Math.abs(angleWrap(h0 + other / 2 - travel)) < Math.abs(angleWrap(h0 + turn / 2 - travel))) turn = other;
+        }
+        double h1 = h0 + turn;
         List<Path> parts = new ArrayList<>();
         if (a.distance(from) > 0.5) parts.add(line(from, a).constant(h0));          // straight out from the wall
-        if (b.distance(a) > 2) parts.add(line(a, b).linear(h0, h1));                // turn in open floor
+        if (b.distance(a) > 2) {                                                   // turn in open floor
+            // Two halves, each well under 180 degrees, because Pedro always turns the short way
+            // between two headings and would ignore the direction picked above.
+            Pose mid = new Pose((a.x() + b.x()) / 2, (a.y() + b.y()) / 2, h0 + turn / 2);
+            parts.add(line(a, mid).linear(h0, h0 + turn / 2));
+            parts.add(line(mid, b).linear(h0 + turn / 2, h1));
+        }
         else if (b.distance(to) > 0.5) parts.add(line(a, to).linear(h0, h1, 0.05)); // turn right away, then go in
         if (b.distance(a) > 2 && b.distance(to) > 0.5) parts.add(line(b, to).constant(h1));  // straight in to the wall
         if (parts.isEmpty()) return line(from, to).linear(h0, h1);
@@ -278,6 +297,7 @@ public class AutoDrive {
 
     /** Call once per loop after follower.update(). */
     public void update() {
+        if (follower.velocity().linSpeed() > STOPPED_SPEED || Math.abs(follower.velocity().omega) > 0.3) movingTimer.reset();
         if (target == null) { progressTimer.reset(); return; }
         double d = follower.pose().distance(target);
         if (d < bestDist - STUCK_PROGRESS_IN) { bestDist = d; progressTimer.reset(); }
@@ -290,7 +310,7 @@ public class AutoDrive {
         Pose p = follower.pose();
         double headingErr = Math.abs(Math.toDegrees(angleWrap(p.heading() - target.heading())));
         boolean close = passThrough
-                ? p.distance(target) < PASS_THROUGH_IN
+                ? p.distance(target) < PASS_THROUGH_IN && headingErr < PASS_THROUGH_DEG
                 : p.distance(target) < ARRIVED_IN && headingErr < ARRIVED_DEG;
         // Pedro finishing the path only counts if the robot actually got close. Otherwise it's stuck.
         boolean done = close || (!follower.isBusy() && p.distance(target) < STUCK_MIN_REMAINING_IN);
@@ -301,6 +321,15 @@ public class AutoDrive {
             driveStartDist = 0;
         }
         return done;
+    }
+
+    /**
+     * Driving but not moving, and not there yet: pushed against a wall or a game element a little
+     * short of the target. isStuck() misses this when it's within STUCK_MIN_REMAINING_IN.
+     */
+    public boolean stoppedShort() {
+        return target != null && driveTimer.seconds() > 0.7 && movingTimer.seconds() > STOPPED_SEC
+                && !arrived();
     }
 
     /** Distance from the robot to the current target. */

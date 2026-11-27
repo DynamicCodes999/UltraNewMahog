@@ -189,20 +189,31 @@ public class AutoTest extends LinearOpMode {
         ElapsedTime clock = new ElapsedTime();
         int i = 0;
         boolean stopped = false;
+        String note = "";
         if (legs[0].pose != null) drive.goTo(legs[0].pose, legs[0].power, legs[0].rollThrough); else stopped = true;
         while (opModeIsActive() && i < legs.length) {
             for (LynxModule hub : hubs) hub.clearBulkCache();
             follower.update();
             drive.update();
             Leg leg = legs[i];
-            if (!stopped && (leg.pose == null || drive.arrived())) {
-                stopped = true;
-                if (!leg.rollThrough) drive.holdHere();
+            boolean aPressed = gamepad1.aWasPressed();
+            if (!stopped) {
+                // Against the wall or the garden a little short of the spot counts as there,
+                // and A skips the rest of a drive that isn't finishing.
+                boolean shortStop = drive.stoppedShort() || drive.isStuck();
+                if (leg.pose == null || drive.arrived() || shortStop || aPressed) {
+                    stopped = true;
+                    if (shortStop) note = "stopped " + inchesFrom(follower.pose(), leg.pose) + " short, counting it as there";
+                    else if (aPressed && leg.pose != null && !drive.arrived()) note = "skipped with A";
+                    else note = "";
+                    if (!leg.rollThrough || shortStop || aPressed) drive.holdHere();
+                    aPressed = false;
+                }
             }
             // A pretend shot or grab is done once the robot has come to a stop.
             boolean still = follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED;
             boolean waitingForA = stopped && leg.stopHere && still && stepMode;
-            boolean legDone = !leg.stopHere || (still && (!stepMode || gamepad1.aWasPressed()));
+            boolean legDone = !leg.stopHere || (still && (!stepMode || aPressed));
             if (stopped && legDone) {
                 i++;
                 stopped = false;
@@ -213,6 +224,8 @@ public class AutoTest extends LinearOpMode {
             }
 
             if (waitingForA) telemetry.addLine("Done. Press A for the next step.");
+            else if (!stopped) telemetry.addLine("Driving. A skips this step.");
+            if (!note.isEmpty()) telemetry.addData("Last step", note);
             telemetry.addData("Step", "%d of %d: %s", Math.min(i + 1, legs.length), legs.length,
                     i < legs.length ? legs[i].name : "finished");
             telemetry.addData("Time", "%.1f s", clock.seconds());
@@ -229,7 +242,11 @@ public class AutoTest extends LinearOpMode {
         follower.stop();
     }
 
-    // ================= 7 CAMERA BALLS =================
+    private static String inchesFrom(Pose p, Pose target) {
+        return target == null ? "0 in" : String.format(Locale.US, "%.1f in", p.distance(target));
+    }
+
+        // ================= 7 CAMERA BALLS =================
 
     private void runCameraBalls() {
         Limelight3A limelight = hardwareMap.get(Limelight3A.class, "limelight");
