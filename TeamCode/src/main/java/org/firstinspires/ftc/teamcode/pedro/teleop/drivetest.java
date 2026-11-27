@@ -48,10 +48,15 @@ public class drivetest extends LinearOpMode {
     // Without it, it sends "stop" + TURRET_STOP_TRIM (tune trim if the turret creeps).
     private AnalogInput turretEncoder;                   // null if not plugged in/configured
     private static final double TURRET_STOP_TRIM = 0.0;  // tiny +/- power to cancel creep (no encoder)
-    private static final double TURRET_HOLD_KP = 0.01;   // hold strength, power per degree
-    private static final double TURRET_HOLD_KS = 0.04;   // min power to move
+    private static final double TURRET_HOLD_KP = 0.02;   // hold strength, power per degree (was 0.01, too weak)
+    private static final double TURRET_HOLD_KS = 0.05;   // min power to move
     private static final double TURRET_HOLD_DEADBAND = 1.0; // degrees
-    private static final double TURRET_HOLD_MAX = 0.4;
+    private static final double TURRET_HOLD_MAX = 0.7;
+    // The hold only gives up if pushing for half a second makes it this much further off (pushing
+    // the wrong way). Being knocked far off by turning is fine, it pushes back.
+    private static final double TURRET_WRONG_WAY_DEG = 20;
+    private final ElapsedTime holdCheckTimer = new ElapsedTime();
+    private double holdCheckErr = 0;
     private static final double TURRET_HOLD_DIRECTION = 1.0; // flip to -1 if the hold pushes the wrong way
     private double turretAngle = 0, turretLastRaw = Double.NaN, turretHoldAngle = 0;
     private boolean turretHoldBroken = false;
@@ -109,6 +114,8 @@ public class drivetest extends LinearOpMode {
     private double gateClosedPos = GATE_CLOSED_POS, gateOpenPos = GATE_OPEN_POS;   // live-tuned copies
     private boolean lastDpadUp = false, lastDpadDown = false;
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
+    private static final double GATE_EXTRA_WAIT_SEC = 1.0;     // ...then stay at speed this much longer before the gate opens
+    private final ElapsedTime atSpeedTimer = new ElapsedTime();
     private boolean gateOpen = false;
     private boolean gateOpenedThisLaunch = false;              // auto-open happens once per launch
     private int atSpeedLoops = 0;
@@ -216,18 +223,27 @@ public class drivetest extends LinearOpMode {
                 turretPower = turretDirection * TURRET_POWER;   // dpad step
                 turretHoldAngle = turretAngle;                  // hold wherever the step ends
                 turretHoldBroken = false;
+                holdCheckTimer.reset();
+                holdCheckErr = 0;
             } else if (turretEncoder != null && !turretHoldBroken) {
                 // Locked: push back toward the hold angle if driving knocks it
                 double err = turretHoldAngle - turretAngle;
-                if (Math.abs(err) > 30) {
-                    turretHoldBroken = true;                    // wrong direction: stop, don't spin away
+                if (Math.abs(err) <= TURRET_HOLD_DEADBAND) {
                     turretPower = 0;
-                } else if (Math.abs(err) <= TURRET_HOLD_DEADBAND) {
-                    turretPower = 0;
+                    holdCheckTimer.reset();
+                    holdCheckErr = Math.abs(err);
                 } else {
                     turretPower = TURRET_HOLD_DIRECTION * Range.clip(
                             TURRET_HOLD_KP * err + TURRET_HOLD_KS * Math.signum(err),
                             -TURRET_HOLD_MAX, TURRET_HOLD_MAX);
+                    if (holdCheckTimer.seconds() > 0.5) {
+                        if (Math.abs(err) > holdCheckErr + TURRET_WRONG_WAY_DEG) {
+                            turretHoldBroken = true;            // pushing made it worse: wrong direction
+                            turretPower = 0;
+                        }
+                        holdCheckTimer.reset();
+                        holdCheckErr = Math.abs(err);
+                    }
                 }
             } else {
                 turretPower = TURRET_STOP_TRIM;                 // no encoder: just stop
@@ -263,7 +279,9 @@ public class drivetest extends LinearOpMode {
             // It then STAYS open for the rest of the launch (the boost refills the speed between
             // balls), and closes again when the launch is turned off.
             atSpeedLoops = (launching && launcherAtSpeed) ? atSpeedLoops + 1 : 0;
-            if (launching && !gateOpenedThisLaunch && atSpeedLoops >= GATE_AT_SPEED_LOOPS) {
+            if (atSpeedLoops == 1) atSpeedTimer.reset();             // just got to speed
+            if (launching && !gateOpenedThisLaunch && atSpeedLoops >= GATE_AT_SPEED_LOOPS
+                    && atSpeedTimer.seconds() >= GATE_EXTRA_WAIT_SEC) {
                 gateOpen = true;
                 gateOpenedThisLaunch = true;
                 gamepad1.rumble(100);
@@ -344,7 +362,7 @@ public class drivetest extends LinearOpMode {
 
             String doing;
             if (ejecting) doing = "spitting balls out";
-            else if (launching) doing = launcherAtSpeed ? "shooting" : "spinning up the launcher";
+            else if (launching) doing = gateOpen ? "shooting" : "spinning up the launcher";
             else if (intaking) doing = "intaking";
             else doing = "driving";
             String testing = (gamepad1.a ? "launcher " : "") + (gamepad1.b ? "feeder " : "") + (gamepad1.x ? "intake" : "");

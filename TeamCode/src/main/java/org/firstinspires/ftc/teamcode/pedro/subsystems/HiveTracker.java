@@ -90,6 +90,9 @@ public class HiveTracker {
     public static double MAX_TAG_FROM_CELL_IN = 18;
     /** 0 to 1. Higher is smoother aim but more lag. */
     public static double AIM_SMOOTHING = 0.25;
+    /** Frames in a row the other cell must win before the aim switches to it. */
+    public static int SWITCH_FRAMES = 5;
+    private int switchVotes = 0;
     /** One-frame aim jumps bigger than this are ignored unless they repeat. */
     public static double JUMP_REJECT_DEG = 15;
 
@@ -444,6 +447,15 @@ public class HiveTracker {
         } else if (audience.seen() || far.seen()) {
             pick = audience.tagCount >= far.tagCount ? Cell.AUDIENCE : Cell.FAR;
             if (!audience.seen()) pick = Cell.FAR;
+        }
+        // Stick with the current cell while it's still in view, unless the other one wins
+        // SWITCH_FRAMES frames in a row. Otherwise noise flips the target and the turret jerks.
+        if (pick != null && targetCell != null && pick != targetCell && view(targetCell).seen()) {
+            switchVotes++;
+            if (switchVotes < SWITCH_FRAMES) pick = targetCell;
+            else switchVotes = 0;
+        } else {
+            switchVotes = 0;
         }
         if (pick != targetCell) aimValid = false;                 // new cell: don't smooth across
         targetCell = pick;

@@ -36,7 +36,7 @@ public class BallFinder {
     // Tilt servo ("cameraTilt") positions, found with the CameraTiltTune TeleOp. Until both are
     // filled in, the servo is left alone and the camera counts as fixed looking at the tags, so a
     // guess can't drive the camera into the frame. The up position must give HiveTracker.CAMERA_PITCH_DEG.
-    public static double TILT_UP_POS = Double.NaN, TILT_DOWN_POS = Double.NaN;
+    public static double TILT_UP_POS = 0.450, TILT_DOWN_POS = 0.260;
     public static double PITCH_DOWN_DEG = -30;   // negative = looking down
     public static double TILT_MOVE_SEC = 0.2;    // servo travel plus one frame
 
