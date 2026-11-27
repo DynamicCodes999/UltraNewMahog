@@ -46,6 +46,18 @@ public class TurretTrackTest extends LinearOpMode {
     /** Keep using the last camera distance this long after the tags drop out. */
     static final double HOLD_DISTANCE_SEC = 2.0;
 
+    private static String turretWord(Turret.State s) {
+        switch (s) {
+            case LOCKED: return "locked on";
+            case COAST: return "lost the tags, coasting";
+            case ODOMETRY: return "aiming from odometry";
+            case HOLD: return "holding";
+            case SEARCH: return "searching";
+            case MANUAL: return "moved by hand";
+            default: return "off";
+        }
+    }
+
     @Override
     public void runOpMode() {
         DcMotor leftFront = hardwareMap.get(DcMotor.class, "leftFront");
@@ -82,22 +94,15 @@ public class TurretTrackTest extends LinearOpMode {
             tracker.update();
             motion.update();
 
-            telemetry.addLine("X for blue, B for red.");
-            telemetry.addLine(fromAuto
-                    ? "Starting where the auto ended, so don't move the turret by hand."
+            telemetry.addLine("Turret track test is ready. X for blue, B for red.");
+            telemetry.addLine(fromAuto ? "Starting where the auto ended. Don't move the turret by hand."
                     : "Point the turret straight forward.");
             telemetry.addLine();
-            telemetry.addData("Alliance", "%s (tags %s)", alliance, alliance == Alliance.RED ? "30-37" : "38-45");
-            telemetry.addData("Start", fromAuto
-                    ? String.format(java.util.Locale.US, "from the auto %.0f s ago: x %.1f, y %.1f, %.0f deg", autoAgeSec,
-                        PoseStorage.lastPose.x(), PoseStorage.lastPose.y(), Math.toDegrees(PoseStorage.lastPose.heading()))
-                    : "no auto just ran, starting at (0, 0). Odometry aiming waits for the camera.");
-            telemetry.addData("Turret encoder", turret.hasEncoder()
-                    ? "found" : "not found, wire limits use an estimated angle");
-            turret.addTelemetry(telemetry);
-            tracker.addTelemetry(telemetry);
-            motion.addTelemetry(telemetry);
-            telemetry.addData("Shot table", (table.isLoadedFromFile() ? "saved, " : "defaults, ") + table.describe());
+            telemetry.addData("Alliance", alliance);
+            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "NOT FOUND, angles are guesses");
+            telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED"
+                    : tracker.hasTarget() ? "sees the " + tracker.getTargetCell() + " cell" : "no tags in view");
+            telemetry.addData("Heading from", motion.headingSource());
             telemetry.update();
         }
 
@@ -209,22 +214,19 @@ public class TurretTrackTest extends LinearOpMode {
             if (block == null && !turret.isSteadyOnTarget()) block = "not centered and steady yet";
             if (block == null && shooter.isSpinning() && !shooter.isAtSpeed()) block = "launcher spinning up";
             if (block == null && !shooter.isSpinning()) block = "launcher off (LT)";
-            telemetry.addData("Shoot", shooting ? (force ? "FORCED" : "FIRING")
-                    : (okToShoot && shooter.isAtSpeed()) ? "READY" : "not ready, " + block);
-            telemetry.addData("Distance", Double.isNaN(distance) ? "unknown, using " + (int) NO_DISTANCE_RPM + " RPM"
-                    : String.format(java.util.Locale.US, "%.0f in from %s (aiming for %.0f), %.0f RPM",
-                        distance, distanceSource, shotDistance, targetRpm));
-            telemetry.addData("Hive", "%s up, aiming at %s", tracker.getUpCell(),
-                    tracker.hasTarget() ? tracker.getTargetCell() + " cell" : "nothing");
+            if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED: " + turret.safetyStop());
+            else if (turret.atRangeLimit()) telemetry.addLine("Turret is at the end of its range.");
+            telemetry.addData("Turret", "%s, at %.0f deg, %.1f deg off", turretWord(turret.getState()),
+                    turret.getAngleDeg(), turret.getErrorDeg());
+            telemetry.addData("Camera", tracker.hasTarget() ? tracker.getTargetCell() + " cell (" + tracker.getUpCell() + " is up)" : "no tags");
+            telemetry.addData("Robot turning", "%.0f deg/s (%s)", motion.getYawRateDegPerSec(), motion.headingSource());
             telemetry.addLine();
-            shooter.addTelemetry(telemetry);
-            telemetry.addData("Shot table", table.describe());
+            telemetry.addData("Shoot", shooting ? (force ? "forced" : "firing")
+                    : (okToShoot && shooter.isAtSpeed()) ? "ready" : "not ready, " + block);
+            telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !shooter.isSpinning() ? "off (LT)" : shooter.isAtSpeed() ? "at speed" : "spinning up",
+                    shooter.getLauncherRpm(), targetRpm);
+            telemetry.addData("Distance", Double.isNaN(distance) ? "unknown" : String.format(java.util.Locale.US, "%.0f in", distance));
             if (!lastLearn.isEmpty()) telemetry.addData("Last change", lastLearn);
-            telemetry.addData("Alliance", alliance);
-            telemetry.addLine();
-            turret.addTelemetry(telemetry);
-            tracker.addTelemetry(telemetry);
-            motion.addTelemetry(telemetry);
             telemetry.update();
         }
 

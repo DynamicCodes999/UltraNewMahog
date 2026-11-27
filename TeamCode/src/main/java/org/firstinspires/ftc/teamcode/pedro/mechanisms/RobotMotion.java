@@ -17,8 +17,11 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 /**
  * Where the robot is and how it is moving, for the turret.
  *
- * The Control Hub IMU ("imu") is always used. Its heading and turn rate let the turret turn
- * against the robot's spin and keep aiming through short camera dropouts.
+ * Heading and turn rate let the turret turn against the robot's spin and keep aiming through
+ * short camera dropouts. They come from the Pinpoint (Pedro's localizer) when it's set up, since
+ * that's tuned for each robot. The Control Hub IMU ("imu") is only the backup: its mounting
+ * direction (HUB_LOGO, HUB_USB) has to match the robot, or the turret turns the wrong way when
+ * the robot turns.
  *
  * Once Constants.create() returns a Follower, the Pedro localizer adds field position and
  * speed, which the turret needs to shoot while moving and to aim at the remembered hive when
@@ -38,8 +41,13 @@ public class RobotMotion {
     /** False when an auto's Follower owns the localizer, since Follower.update() already updates it. */
     private boolean updateLocalizer = true;
 
+    /** Use the Pinpoint's heading for the turret when Pedro is set up (otherwise the IMU). */
+    public static boolean USE_PINPOINT_HEADING = true;
+
     private double imuHeadingDeg = 0;
     private double yawRateDegPerSec = 0;
+    private double headingDeg = 0, lastRawHeadingDeg = Double.NaN;   // continuous, no jump at 180
+    private boolean headingFromPinpoint = false;
 
     private double x = 0, y = 0, headingRad = 0;   // Pedro field pose (inches, radians)
     private double fieldVx = 0, fieldVy = 0;       // Pedro field velocity (in/s)
@@ -76,6 +84,8 @@ public class RobotMotion {
     public void update() {
         imuHeadingDeg = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
         yawRateDegPerSec = imu.getRobotAngularVelocity(AngleUnit.DEGREES).zRotationRate;
+        double rawHeading = imuHeadingDeg;
+        headingFromPinpoint = false;
 
         if (localizer != null) {
             if (updateLocalizer) localizer.update();
@@ -89,8 +99,26 @@ public class RobotMotion {
             double c = Math.cos(headingRad), s = Math.sin(headingRad);
             robotVx = fieldVx * c + fieldVy * s;   // forward
             robotVy = -fieldVx * s + fieldVy * c;  // left
+            if (USE_PINPOINT_HEADING) {
+                rawHeading = Math.toDegrees(headingRad);
+                yawRateDegPerSec = Math.toDegrees(v.omega);
+                headingFromPinpoint = true;
+            }
         }
+        // Keep the heading continuous so a step from 179 to -179 counts as 2 degrees.
+        if (!Double.isNaN(lastRawHeadingDeg)) {
+            double d = rawHeading - lastRawHeadingDeg;
+            while (d > 180) d -= 360;
+            while (d < -180) d += 360;
+            headingDeg += d;
+        } else {
+            headingDeg = rawHeading;
+        }
+        lastRawHeadingDeg = rawHeading;
     }
+
+    /** "Pinpoint" or "Control Hub IMU", for telemetry. */
+    public String headingSource() { return headingFromPinpoint ? "Pinpoint" : "Control Hub IMU"; }
 
     /**
      * Tells Pedro where the robot is, for starting teleop at the auto's end spot. Only works when
@@ -107,10 +135,10 @@ public class RobotMotion {
     /** True once Pedro is set up and giving a field position. */
     public boolean hasOdometry() { return localizer != null; }
 
-    /** IMU heading for the turret's short-term prediction, degrees, counter-clockwise positive. */
-    public double getHeadingDeg() { return imuHeadingDeg; }
+    /** Heading for the turret's short-term prediction, degrees, counter-clockwise positive, continuous. */
+    public double getHeadingDeg() { return headingDeg; }
 
-    /** Robot turn rate from the IMU, deg/s, counter-clockwise positive. */
+    /** Robot turn rate, deg/s, counter-clockwise positive. */
     public double getYawRateDegPerSec() { return yawRateDegPerSec; }
 
     // Pedro field pose (only valid when hasOdometry())
@@ -129,6 +157,6 @@ public class RobotMotion {
         } else {
             telemetry.addData("Robot", "no position (Pedro isn't set up)");
         }
-        telemetry.addData("IMU", "%.1f deg, turning %.0f deg/s", imuHeadingDeg, yawRateDegPerSec);
+        telemetry.addData("Heading", "%.1f deg, turning %.0f deg/s (from the %s)", headingDeg, yawRateDegPerSec, headingSource());
     }
 }
