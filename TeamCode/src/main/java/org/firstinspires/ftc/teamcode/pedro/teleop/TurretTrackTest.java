@@ -60,6 +60,7 @@ public class TurretTrackTest extends LinearOpMode {
 
         Alliance alliance = Alliance.RED;
         HiveTracker tracker = new HiveTracker(hardwareMap, alliance);
+        new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags, if the tilt is set up
         RobotMotion motion = new RobotMotion(hardwareMap);
         Turret turret = new Turret(hardwareMap, "axon");
         Shooter shooter = new Shooter(hardwareMap);

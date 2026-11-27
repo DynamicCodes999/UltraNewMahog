@@ -294,6 +294,7 @@ public class SmartAuto extends LinearOpMode {
                     : "can't see our hive (wrong alliance, or out of view?)");
             telemetry.addData("Start side", startSideCheck());
             telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing, odometry aiming is off");
+            telemetry.addData("Camera tilt", ballFinder.tiltStatus() + (ballFinder.canSeeFloor() ? ", can look for loose balls" : ", no loose-ball search"));
             telemetry.addData("Shot table", (table.isLoadedFromFile() ? "saved, " : "defaults, ") + table.describe());
             telemetry.addLine();
             telemetry.addLine("Point the turret straight forward. Restart the OpMode to change the menu.");

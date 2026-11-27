@@ -33,8 +33,10 @@ public class BallFinder {
     public static int HIVE_PIPELINE = 0;
     public static int BALL_PIPELINE = 1;
 
-    // Tilt servo positions and the camera pitch each one gives. Measure these.
-    public static double TILT_UP_POS = 0.5, TILT_DOWN_POS = 0.2;
+    // Tilt servo ("cameraTilt") positions, found with the CameraTiltTune TeleOp. Until both are
+    // filled in, the servo is left alone and the camera counts as fixed looking at the tags, so a
+    // guess can't drive the camera into the frame. The up position must give HiveTracker.CAMERA_PITCH_DEG.
+    public static double TILT_UP_POS = Double.NaN, TILT_DOWN_POS = Double.NaN;
     public static double PITCH_DOWN_DEG = -30;   // negative = looking down
     public static double TILT_MOVE_SEC = 0.2;    // servo travel plus one frame
 
@@ -74,8 +76,21 @@ public class BallFinder {
         this.limelight = limelight;
         Servo t;
         try { t = hardwareMap.get(Servo.class, "cameraTilt"); } catch (Exception e) { t = null; }
-        tilt = t;
-        if (tilt != null) tilt.setPosition(TILT_UP_POS);
+        tiltFound = t != null;
+        tilt = tiltPositionsSet() ? t : null;   // not used until CameraTiltTune numbers are in
+        if (tilt != null && !FIXED_FLOOR_CAMERA) tilt.setPosition(TILT_UP_POS);   // start looking at the tags
+    }
+
+    private final boolean tiltFound;
+
+    private static boolean tiltPositionsSet() { return !Double.isNaN(TILT_UP_POS) && !Double.isNaN(TILT_DOWN_POS); }
+
+    /** For telemetry: whether the tilt servo is in use and why not. */
+    public String tiltStatus() {
+        if (FIXED_FLOOR_CAMERA) return "fixed floor camera, no tilt";
+        if (!tiltFound) return "no \"cameraTilt\" servo in the config";
+        if (tilt == null) return "servo found, but TILT_UP_POS and TILT_DOWN_POS aren't set (run CameraTiltTune)";
+        return String.format(java.util.Locale.US, "up %.3f, down %.3f", TILT_UP_POS, TILT_DOWN_POS);
     }
 
     public boolean hasTilt() { return tilt != null; }
@@ -217,7 +232,7 @@ public class BallFinder {
     public String describe() {
         if (!canSeeFloor()) return FIXED_FLOOR_CAMERA
                 ? "FIXED_PITCH_DEG " + FIXED_PITCH_DEG + " doesn't point at the floor, make it more negative"
-                : "can't see the floor: no tilt servo 'cameraTilt' (set FIXED_FLOOR_CAMERA if it's bolted looking down)";
+                : "can't see the floor: camera tilt " + tiltStatus();
         if (!floorMode) return "watching the hive";
         if (lastBall == null) return "no ball: " + why;
         return String.format(java.util.Locale.US, "ball %.0f in away at %.0f deg, field (%.0f, %.0f)",

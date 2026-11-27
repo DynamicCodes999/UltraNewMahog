@@ -303,6 +303,7 @@ public class AutoTest extends LinearOpMode {
         Shooter shooter = new Shooter(hardwareMap);
         BallCounter counter = new BallCounter();
         HiveTracker tracker = new HiveTracker(hardwareMap, alliance);
+        BallFinder camera = new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags
         Turret turret = new Turret(hardwareMap, "axon");
         turret.setRange(TURRET_LEFT_LIMIT_DEG, TURRET_RIGHT_LIMIT_DEG);
         RobotMotion motion = new RobotMotion(hardwareMap, follower);
@@ -343,6 +344,7 @@ public class AutoTest extends LinearOpMode {
             telemetry.addData("Turret", "%.0f deg left to %.0f deg right of forward, %s", TURRET_LEFT_LIMIT_DEG, TURRET_RIGHT_LIMIT_DEG,
                     turret.hasEncoder() ? "encoder found" : "NO ENCODER, the angle is only a guess");
             telemetry.addData("Camera", tracker.hasTarget() ? "sees the hive" : "can't see the hive yet");
+            telemetry.addData("Camera tilt", camera.tiltStatus());
             telemetry.addData("Wait for A at each stop", stepMode ? "yes" : "no");
             telemetry.addLine();
             for (int n = 0; n < steps.length; n++) telemetry.addLine((n + 1) + ". " + steps[n].name);
@@ -548,7 +550,7 @@ public class AutoTest extends LinearOpMode {
             telemetry.addData("Camera mount", finder.isFixed()
                     ? String.format(Locale.US, "fixed, looking down %.0f deg, %.1f in up, %.1f in forward, %.1f in left",
                         -BallFinder.FIXED_PITCH_DEG, BallFinder.FIXED_HEIGHT_IN, BallFinder.FIXED_FORWARD_IN, BallFinder.FIXED_LEFT_IN)
-                    : "on the turret, " + (finder.hasTilt() ? "tilt servo found" : "no tilt servo"));
+                    : "on the turret, tilt " + finder.tiltStatus());
             telemetry.addData("Sees the floor", finder.canSeeFloor() ? "yes" : "no, " + finder.describe());
             telemetry.addData("Camera plugged in", limelight.isConnected() ? "yes" : "NO");
             telemetry.addData("Ball pipeline", "%d (a color pipeline tuned to pollen)", BallFinder.BALL_PIPELINE);

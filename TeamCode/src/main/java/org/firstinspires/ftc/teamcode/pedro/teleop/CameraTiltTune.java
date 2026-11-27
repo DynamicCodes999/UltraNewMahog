@@ -37,7 +37,7 @@ public class CameraTiltTune extends LinearOpMode {
         Limelight3A limelight;
         try { limelight = hardwareMap.get(Limelight3A.class, "limelight"); } catch (Exception e) { limelight = null; }
 
-        double pos = BallFinder.TILT_UP_POS;
+        double pos = Double.isNaN(BallFinder.TILT_UP_POS) ? 0.5 : BallFinder.TILT_UP_POS;
         double upPos = Double.NaN, downPos = Double.NaN;
         int pipeline = BallFinder.HIVE_PIPELINE;
         if (limelight != null) {
@@ -54,7 +54,7 @@ public class CameraTiltTune extends LinearOpMode {
         telemetry.addLine("X: save as looking at the tags. B: save as looking at the floor.");
         telemetry.addLine("Y: switch between the tag and pollen pipelines.");
         telemetry.addLine();
-        telemetry.addData("Starts at", "%.3f (TILT_UP_POS)", pos);
+        telemetry.addData("Starts at", "%.3f. Watch the camera when you press start, and stop if it hits anything.", pos);
         telemetry.update();
 
         waitForStart();
