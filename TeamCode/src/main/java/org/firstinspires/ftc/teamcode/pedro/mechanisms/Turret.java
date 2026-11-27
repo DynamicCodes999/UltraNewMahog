@@ -90,17 +90,26 @@ public class Turret {
     public static double SERVO_TURNS_PER_TURRET_TURN = 1.0;
     /** Flip so the angle goes up when the turret turns left (counter-clockwise from above). */
     public static double ENCODER_DIRECTION = 1.0;
-    /** Wire limits in degrees from straight forward. Plus or minus 200 reaches every direction
-     *  with 40 degrees of overlap, so it doesn't flip back and forth at the limit. Set these to
-     *  what the wires can take, and only use huge numbers with a slip ring. */
-    public static double MIN_ANGLE_DEG = -200, MAX_ANGLE_DEG = 200;
+    /** Wire limits in degrees from straight forward (+ is left). Small for now: the cables
+     *  came unplugged at about 180. Left has more room than right. Only go big with a slip ring. */
+    public static double MIN_ANGLE_DEG = -25, MAX_ANGLE_DEG = 45;
+    /**
+     * Safety: if the turret moves this many degrees the opposite way from the way it's being
+     * pushed, the encoder and the servo disagree (ENCODER_DIRECTION or TRACK_DIRECTION is wrong).
+     * Then the limits can't work, so the turret turns itself off until the OpMode restarts.
+     */
+    public static double WRONG_WAY_DEG = 10;
+    /** ...after being pushed the same way at least this long (so coasting doesn't count). */
+    public static double WRONG_WAY_MIN_PUSH_SEC = 0.3;
+    /** Also off if it ever gets this far past a limit. */
+    public static double PAST_LIMIT_STOP_DEG = 10;
 
     // ---- Wire protection without the encoder (backup only) ----
     /** Turret speed at full power, deg/s. Time one full turn at power 1. Setting it a little high
      *  makes the estimate reach the limits early, which is safer. */
     public static double EST_DEG_PER_SEC_AT_FULL = 400;
     /** Tighter limits for the estimate, since it drifts. */
-    public static double EST_MIN_ANGLE_DEG = -160, EST_MAX_ANGLE_DEG = 160;
+    public static double EST_MIN_ANGLE_DEG = -25, EST_MAX_ANGLE_DEG = 45;
 
     private final CRServo servo;
     private final AnalogInput encoder;   // null if it's not in the config
@@ -229,6 +238,8 @@ public class Turret {
         boolean turningLeft = TRACK_DIRECTION * power < 0;
         atWireLimit = (turningLeft && angleDeg >= maxAngle()) || (!turningLeft && angleDeg <= minAngle());
         if (atWireLimit && state != State.MANUAL) power = 0;
+        checkSafety();
+        if (safetyStop != null && state != State.MANUAL) { power = 0; state = State.OFF; }
         servo.setPower(power);
 
         if (!hasEncoder()) {
@@ -361,6 +372,38 @@ public class Turret {
 
     private double leftLimitDeg = Double.NaN, rightLimitDeg = Double.NaN;
 
+    // ---- safety stop ----
+    private String safetyStop = null;
+    private double pushStartAngle = 0, pushSign = 0;
+    private final ElapsedTime pushTimer = new ElapsedTime();
+
+    /** Why the turret turned itself off, or null if it's fine. */
+    public String safetyStop() { return safetyStop; }
+
+    /**
+     * Watches the encoder against the push. Pushing left should make the angle go up. If it goes
+     * the other way, or the turret ends up well past a limit, stop for good (this OpMode).
+     */
+    private void checkSafety() {
+        if (safetyStop != null || !hasEncoder() || state == State.MANUAL) { pushSign = 0; return; }
+        if (angleDeg > maxAngle() + PAST_LIMIT_STOP_DEG || angleDeg < minAngle() - PAST_LIMIT_STOP_DEG) {
+            safetyStop = String.format(java.util.Locale.US,
+                    "%.0f deg is past its limits (%.0f to %.0f). Check ENCODER_DIRECTION and the gear ratio.",
+                    angleDeg, minAngle(), maxAngle());
+            return;
+        }
+        double expected = -Math.signum(TRACK_DIRECTION * power);   // +1 = angle should go up (left)
+        if (Math.abs(power) < 0.12) { pushSign = 0; return; }
+        if (expected != pushSign) { pushSign = expected; pushStartAngle = angleDeg; pushTimer.reset(); return; }
+        double moved = (angleDeg - pushStartAngle) * expected;
+        if (moved < -WRONG_WAY_DEG && pushTimer.seconds() > WRONG_WAY_MIN_PUSH_SEC) {
+            safetyStop = "it moved the opposite way from the push, so the encoder and the servo disagree. "
+                    + "Flip ENCODER_DIRECTION in Turret.java.";
+        } else if (moved > WRONG_WAY_DEG) {
+            pushStartAngle = angleDeg;   // moving the right way, keep checking from here
+        }
+    }
+
     /**
      * Keeps the turret within leftDeg to the left and rightDeg to the right of straight forward,
      * on top of the wire limits, for when the cables can't take much turning. Tracking, search and
@@ -449,6 +492,7 @@ public class Turret {
     }
 
     public void addTelemetry(Telemetry telemetry) {
+        if (safetyStop != null) telemetry.addLine("TURRET STOPPED FOR SAFETY: " + safetyStop);
         if (atWireLimit) telemetry.addLine("TURRET AT THE WIRE LIMIT. Unwind with the dpad, face it forward, press A to zero.");
         telemetry.addData("Turret", "%s, %.1f deg off, power %.2f%s", state, error, power, settled ? ", settled" : "");
         telemetry.addData("Turret angle", hasEncoder()

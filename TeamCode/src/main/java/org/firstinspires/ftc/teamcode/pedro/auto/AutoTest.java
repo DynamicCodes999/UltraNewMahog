@@ -519,6 +519,7 @@ public class AutoTest extends LinearOpMode {
             telemetry.addData("Intake", feeding ? "on, feeding the launcher (gate open)" : intakeOn ? "on, holding balls (gate closed)" : "off");
             telemetry.addData("Turret", "%s at %.0f deg (+ is left), %.1f deg off%s", turret.getState(), turret.getAngleDeg(),
                     turret.getErrorDeg(), turret.atRangeLimit() ? ", at the end of its range" : "");
+            if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED FOR SAFETY: " + turret.safetyStop());
             telemetry.addData("Camera", tracker.hasTarget() ? "sees the hive" : "can't see the hive");
             telemetry.addLine();
             telemetry.addData("Robot", inches(follower.pose()));

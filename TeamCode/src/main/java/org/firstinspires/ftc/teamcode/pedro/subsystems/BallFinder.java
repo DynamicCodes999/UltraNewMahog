@@ -36,8 +36,10 @@ public class BallFinder {
     // Tilt servo ("cameraTilt") positions, found with the CameraTiltTune TeleOp. Until both are
     // filled in, the servo is left alone and the camera counts as fixed looking at the tags, so a
     // guess can't drive the camera into the frame. The up position must give HiveTracker.CAMERA_PITCH_DEG.
-    public static double TILT_UP_POS = 0.450, TILT_DOWN_POS = 0.260;
-    public static double PITCH_DOWN_DEG = -30;   // negative = looking down
+    public static double TILT_UP_POS = 0.450, TILT_DOWN_POS = 0.330;
+    // 0.260 measured about 74 deg down, which only sees the floor under the robot. 0.330 should
+    // be about 30 deg down (worked out between 0.450 = 45 up and 0.260 = 74 down). Check it.
+    public static double PITCH_DOWN_DEG = -30;   // at TILT_DOWN_POS, negative = looking down. Measure with a phone level
     public static double TILT_MOVE_SEC = 0.2;    // servo travel plus one frame
 
     // ---- Camera on the turret (team robot). Height and tilt are in HiveTracker, and how far the
