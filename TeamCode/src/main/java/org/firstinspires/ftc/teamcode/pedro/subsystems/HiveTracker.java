@@ -54,8 +54,8 @@ public class HiveTracker {
     public enum TipState { UNKNOWN, AUDIENCE_UP, FAR_UP }
 
     // ---------- Measure these on the robot ----------
-    /** Limelight lens height above the tiles, inches. */
-    public static double CAMERA_HEIGHT_IN = 13.0;
+    /** Limelight lens height above the tiles with the camera tilted up at the tags, inches. */
+    public static double CAMERA_HEIGHT_IN = 13.75;
     /** Limelight tilt up from level, degrees. */
     public static double CAMERA_PITCH_DEG = 49.0;
 
