@@ -230,21 +230,36 @@ public class AutoTest extends LinearOpMode {
         limelight.pipelineSwitch(BallFinder.HIVE_PIPELINE);
         limelight.start();
         BallFinder finder = new BallFinder(hardwareMap, limelight);
+        if (finder.isFixed()) finder.lookAtFloor();   // bolted looking down: always ball pipeline
         while (opModeInInit()) {
             telemetry.addLine("BALL FINDER: camera only, no motors. Robot is treated as sitting at (0,0) facing +x.");
-            telemetry.addData("Tilt servo 'cameraTilt'", finder.hasTilt() ? "found" : "not found (fixed camera)");
-            telemetry.addData("Can see the floor", finder.canSeeFloor() ? "yes" : "NO: the camera points up at the hive");
-            telemetry.addLine("Dpad UP = look at floor (ball pipeline " + BallFinder.BALL_PIPELINE + "), DOWN = look at hive.");
+            telemetry.addData("Camera mount", finder.isFixed()
+                    ? String.format("FIXED looking at the floor (pitch %.0f, %.1f in up, %.1f in fwd, %.1f in left)",
+                        BallFinder.FIXED_PITCH_DEG, BallFinder.FIXED_HEIGHT_IN, BallFinder.FIXED_FORWARD_IN, BallFinder.FIXED_LEFT_IN)
+                    : "on the turret" + (finder.hasTilt() ? ", tilt servo 'cameraTilt' found" : ", no tilt servo"));
+            telemetry.addData("Can see the floor", finder.canSeeFloor() ? "yes" : "NO - " + finder.describe());
+            telemetry.addData("Camera connected", limelight.isConnected() ? "yes" : "NO");
+            telemetry.addLine("Ball pipeline = " + BallFinder.BALL_PIPELINE + " (must be a COLOR pipeline tuned to pollen in the Limelight web page).");
+            if (!finder.isFixed()) telemetry.addLine("Dpad UP = look at floor, DOWN = look at hive.");
             telemetry.update();
         }
         while (opModeIsActive()) {
-            if (gamepad1.dpadUpWasPressed()) finder.lookAtFloor();
-            if (gamepad1.dpadDownWasPressed()) finder.lookAtHive();
+            if (!finder.isFixed()) {
+                if (gamepad1.dpadUpWasPressed()) finder.lookAtFloor();
+                if (gamepad1.dpadDownWasPressed()) finder.lookAtHive();
+            }
             Pose ball = finder.update(new Pose(0, 0, 0), 0);
             telemetry.addData("Mode", finder.isLookingAtFloor() ? "FLOOR (balls)" : "HIVE (tags)");
+            telemetry.addData("Camera connected", limelight.isConnected() ? "yes" : "NO");
+            telemetry.addData("Camera pipeline", "%d (want %d)", finder.lastPipeline(),
+                    finder.isLookingAtFloor() ? BallFinder.BALL_PIPELINE : BallFinder.HIVE_PIPELINE);
+            telemetry.addData("Blobs", "%d from camera, %d big enough", finder.rawBlobs(), finder.blobsSeen());
+            telemetry.addData("Last blob", finder.rawBlob());
             telemetry.addData("Result", finder.describe());
             if (ball != null) telemetry.addData("Ball (robot frame)", "%.1f in ahead, %.1f in left", ball.x(), ball.y());
-            telemetry.addLine("Put a ball at a known distance and check the numbers. If off, fix CAMERA_HEIGHT_IN / PITCH_DOWN_DEG.");
+            telemetry.addLine("Put a ball at a known distance and check 'ahead'. Too short/long: fix "
+                    + (finder.isFixed() ? "FIXED_HEIGHT_IN / FIXED_PITCH_DEG." : "CAMERA_HEIGHT_IN / PITCH_DOWN_DEG."));
+            telemetry.addLine("Ball dead ahead should say ~0 in left; if not, fix " + (finder.isFixed() ? "FIXED_YAW_DEG." : "the turret angle."));
             telemetry.update();
         }
         limelight.stop();
