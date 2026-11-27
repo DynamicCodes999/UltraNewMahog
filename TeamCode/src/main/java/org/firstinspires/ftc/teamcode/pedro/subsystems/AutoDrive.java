@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.pedro.subsystems;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
 import static com.pedropathing.api.Paths.line;
+import static com.pedropathing.api.Paths.path;
 
 import com.pedropathing.algorithm.Foresight;
 import com.pedropathing.follower.Follower;
@@ -57,6 +58,11 @@ public class AutoDrive {
     /** Robot radius plus a margin, for checking whether the straight line is clear. */
     public static double STRAIGHT_CHECK_RADIUS_IN = 11;
     public static double ARRIVED_DEG = 5;
+    /** Robot center this far from every wall can turn without a corner hitting it (half the
+     *  diagonal of an 18 in robot is 12.7 in). */
+    public static double TURN_CLEAR_IN = 14;
+    /** Turns smaller than this can happen anywhere, even next to a wall. */
+    public static double TURN_NEAR_WALL_MAX_DEG = 20;
 
     // Stuck means not getting STUCK_PROGRESS_IN closer to the target for STUCK_SEC.
     public static double STUCK_PROGRESS_IN = 1.0;
@@ -159,7 +165,7 @@ public class AutoDrive {
         } else {
             usedWeaver = false;
             lastNote = "no clear route, driving straight";
-            path = line(from, target).linear(from.heading(), target.heading());
+            path = straightPath(from, target);
         }
         lastPlanMs = (System.nanoTime() - t0) / 1e6;
         planCount++;
@@ -177,6 +183,35 @@ public class AutoDrive {
         bestDist = target == null ? Double.MAX_VALUE : follower.pose().distance(target);
     }
 
+    /**
+     * A straight drive that turns the short way round, and never turns next to a wall. An 18 in
+     * robot sweeps its corners about 12.7 in out from its center when it turns, so with its back
+     * against the wall (center 9 in out) any turn hits the wall. If the start or the end is
+     * closer than TURN_CLEAR_IN to a wall, it first moves straight out, turns in open floor,
+     * then moves straight in to the end, holding its heading near the wall.
+     */
+    private Path straightPath(Pose from, Pose to) {
+        double h0 = from.heading();
+        double turn = angleWrap(to.heading() - h0);
+        double h1 = h0 + turn;
+        if (Math.abs(Math.toDegrees(turn)) < TURN_NEAR_WALL_MAX_DEG) return line(from, to).linear(h0, h1);
+        Pose a = offWall(from), b = offWall(to);
+        List<Path> parts = new ArrayList<>();
+        if (a.distance(from) > 0.5) parts.add(line(from, a).constant(h0));          // straight out from the wall
+        if (b.distance(a) > 2) parts.add(line(a, b).linear(h0, h1));                // turn in open floor
+        else if (b.distance(to) > 0.5) parts.add(line(a, to).linear(h0, h1, 0.05)); // turn right away, then go in
+        if (b.distance(a) > 2 && b.distance(to) > 0.5) parts.add(line(b, to).constant(h1));  // straight in to the wall
+        if (parts.isEmpty()) return line(from, to).linear(h0, h1);
+        return parts.size() == 1 ? parts.get(0) : path(parts.toArray(new Path[0]));
+    }
+
+    /** The nearest spot at least TURN_CLEAR_IN from every wall. */
+    private static Pose offWall(Pose p) {
+        double lo = TURN_CLEAR_IN, hi = 144 - TURN_CLEAR_IN;
+        double x = Math.max(lo, Math.min(hi, p.x())), y = Math.max(lo, Math.min(hi, p.y()));
+        return (x == p.x() && y == p.y()) ? p : new Pose(x, y, p.heading());
+    }
+
     /** A planned route: the Pedro path, its length, and points along it for zone checks. */
     private static class Route {
         Path path; double length; boolean straight; List<Point> samples = new ArrayList<>();
@@ -186,7 +221,7 @@ public class AutoDrive {
     private Route plan(Pose from, Pose to, List<Zone> obs) {
         Route r = new Route();
         if (lineClear(from, to, obs)) {
-            r.path = line(from, to).linear(from.heading(), to.heading());
+            r.path = straightPath(from, to);
             r.length = from.distance(to);
             r.straight = true;
             int n = Math.max(2, (int) (r.length / 2));
