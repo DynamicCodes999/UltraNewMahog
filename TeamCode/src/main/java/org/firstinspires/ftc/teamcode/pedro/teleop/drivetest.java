@@ -20,9 +20,9 @@ import com.qualcomm.robotcore.util.Range;
  *   Sticks             drive / strafe / turn
  *   Dpad L/R (tap)     turret small step; turret stays locked otherwise
  *   Right bumper       intake toggle (feeder runs slow to stage balls)
- *   Left trigger       launch sequence toggle: gate closed, launcher spins up, gate opens
- *                      2 s after the launcher is at speed. Pressing it again keeps the gate
- *                      open 1 more second (so the last ball gets out), then closes it and stops.
+ *   Left trigger       press ONCE to shoot: launcher spins up, gate opens 2 s after it's at
+ *                      speed, stays open until no ball has gone out for 1 s (2 to 5 s in all),
+ *                      then closes and everything stops. Press again to stop early.
  *   Y (tap)            gate open / closed (manual test)
  *   Hold X             intake only
  *   Hold B             feeder only
@@ -89,7 +89,7 @@ public class drivetest extends LinearOpMode {
     // PIDF for the launcher velocity loop. F = 32767 / max ticks/sec (6000 RPM = 2800 t/s) ~= 11.7
     // P was 10: too weak, launcher recovered slowly after each ball. Raise if still slow,
     // lower if the RPM oscillates/overshoots.
-    private static final double LAUNCHER_P = 12.0; // 65.0 : 11/27/26
+    private static final double LAUNCHER_P = 14.0; // 65.0 : 11/27/26
     private static final double LAUNCHER_I = 0.0;
     private static final double LAUNCHER_D = 0.0;
     private static final double LAUNCHER_F = 11.7; // 11.7 : 11/27/26
@@ -108,10 +108,15 @@ public class drivetest extends LinearOpMode {
     private static final double GATE_OPEN_POS = 0.09;         // 0.09
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
     private static final double GATE_EXTRA_WAIT_SEC = 2.0;     // ...then this much longer before the gate opens (was 1.0)
-    private static final double GATE_CLOSE_DELAY_SEC = 1.0;    // after the launch is turned off, stay open this long
+    private static final double GATE_CLOSE_DELAY_SEC = 1.0;    // close once no ball has gone out for this long
+    private static final double GATE_MIN_OPEN_SEC = 2.0;       // always stay open at least this long
+    private static final double GATE_MAX_OPEN_SEC = 5.0;       // never stay open longer than this
+    private static final double BALL_DIP_RPM = 150;            // launcher this far below target = a ball went out
     private final ElapsedTime atSpeedTimer = new ElapsedTime();
-    private final ElapsedTime stopTimer = new ElapsedTime();
-    private boolean stopping = false;                          // launch turned off, gate still open for the last ball
+    private final ElapsedTime openTimer = new ElapsedTime();
+    private final ElapsedTime lastBallTimer = new ElapsedTime();
+    private boolean wasDip = false;
+    private int ballsOut = 0;
     private boolean gateOpen = false;
     private boolean gateOpenedThisLaunch = false;              // auto-open happens once per launch
     private int atSpeedLoops = 0;
@@ -166,7 +171,7 @@ public class drivetest extends LinearOpMode {
         if (turretEncoder == null) telemetry.addLine("No \"turretEncoder\" in the config, so the turret can't hold its angle.");
         telemetry.addLine();
         telemetry.addLine("Left stick drives, right stick turns.");
-        telemetry.addLine("Left trigger: shoot on/off. Right bumper: intake on/off.");
+        telemetry.addLine("Left trigger once: shoot (stops by itself). Right bumper: intake on/off.");
         telemetry.addLine("Hold left bumper to spit balls out.");
         telemetry.addLine("Dpad left/right: nudge the turret.");
         telemetry.addLine("Y: open/close the gate.");
@@ -253,31 +258,18 @@ public class drivetest extends LinearOpMode {
             }
             lastRightBumper = gamepad1.right_bumper;
 
-            // Launcher spin-up: press left trigger to toggle
+            // Launch: press left trigger ONCE. It spins up, opens the gate 2 s after reaching speed,
+            // shoots until no ball has gone out for 1 s, then closes the gate and stops by itself.
+            // Pressing it again in the middle stops right away.
             boolean leftTrigger = gamepad1.left_trigger > 0.5;
             if (leftTrigger && !lastLeftTrigger) {
                 gamepad1.rumble(200);
-                if (!launching) {                // start: gate closed, spin up
-                    launching = true;
-                    stopping = false;
-                    gateOpen = false;
-                    gateOpenedThisLaunch = false;
-                    atSpeedLoops = 0;
-                } else if (gateOpen && !stopping) {
-                    stopping = true;             // stop: keep shooting 1 more second, then close
-                    stopTimer.reset();
-                } else if (!gateOpen) {
-                    launching = false;           // stopped before the gate ever opened
-                }
-            }
-            lastLeftTrigger = leftTrigger;
-            if (stopping && stopTimer.seconds() >= GATE_CLOSE_DELAY_SEC) {
-                stopping = false;
-                launching = false;
+                launching = !launching;
                 gateOpen = false;
                 gateOpenedThisLaunch = false;
                 atSpeedLoops = 0;
             }
+            lastLeftTrigger = leftTrigger;
 
             double launcherRpm = Math.abs(launcherMotor.getVelocity()) * 60.0 / LAUNCHER_TICKS_PER_REV;
             boolean launcherAtSpeed = Math.abs(launcherRpm - LAUNCHER_TARGET_RPM) < LAUNCHER_TOLERANCE_RPM;
@@ -286,16 +278,33 @@ public class drivetest extends LinearOpMode {
             if (gamepad1.y && !lastY) gateOpen = !gateOpen;
             lastY = gamepad1.y;
 
-            // Gate, launch sequence: open once the launcher has been at speed for a few loops.
-            // It then STAYS open for the rest of the launch (the boost refills the speed between
-            // balls), and closes again when the launch is turned off.
+            // Open once the launcher has been at speed for GATE_EXTRA_WAIT_SEC.
             atSpeedLoops = (launching && launcherAtSpeed) ? atSpeedLoops + 1 : 0;
             if (atSpeedLoops == 1) atSpeedTimer.reset();             // just got to speed
             if (launching && !gateOpenedThisLaunch && atSpeedLoops >= GATE_AT_SPEED_LOOPS
                     && atSpeedTimer.seconds() >= GATE_EXTRA_WAIT_SEC) {
                 gateOpen = true;
                 gateOpenedThisLaunch = true;
+                openTimer.reset();
+                lastBallTimer.reset();
+                ballsOut = 0;
+                wasDip = false;
                 gamepad1.rumble(100);
+            }
+            // While open: each ball makes the launcher dip. Close once none has gone out for a while.
+            if (launching && gateOpenedThisLaunch) {
+                boolean dip = launcherRpm < LAUNCHER_TARGET_RPM - BALL_DIP_RPM;
+                if (dip && !wasDip) { ballsOut++; lastBallTimer.reset(); }
+                wasDip = dip;
+                boolean noMoreBalls = openTimer.seconds() >= GATE_MIN_OPEN_SEC
+                        && lastBallTimer.seconds() >= GATE_CLOSE_DELAY_SEC;
+                if (noMoreBalls || openTimer.seconds() >= GATE_MAX_OPEN_SEC) {
+                    launching = false;           // done: gate closed, everything stops
+                    gateOpen = false;
+                    gateOpenedThisLaunch = false;
+                    atSpeedLoops = 0;
+                    gamepad1.rumble(300);
+                }
             }
             if (gate != null) gate.setPosition(gateOpen ? GATE_OPEN_POS : GATE_CLOSED_POS);
 
@@ -358,8 +367,7 @@ public class drivetest extends LinearOpMode {
 
             String doing;
             if (ejecting) doing = "spitting balls out";
-            else if (stopping) doing = "shooting the last ball, then closing the gate";
-            else if (launching) doing = gateOpen ? "shooting" : "spinning up the launcher";
+            else if (launching) doing = gateOpen ? "shooting, " + ballsOut + " out so far" : "spinning up the launcher";
             else if (intaking) doing = "intaking";
             else doing = "driving";
             String testing = (gamepad1.a ? "launcher " : "") + (gamepad1.b ? "feeder " : "") + (gamepad1.x ? "intake" : "");
