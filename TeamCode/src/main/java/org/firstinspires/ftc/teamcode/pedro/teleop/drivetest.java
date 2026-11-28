@@ -105,7 +105,7 @@ public class drivetest extends LinearOpMode {
     // the balls from going up into the launcher/turret. It only ever goes to these two spots.
     private Servo gate;                                        // null if not in the config
     private static final double GATE_CLOSED_POS = 0.2;      //  0.3
-    private static final double GATE_OPEN_POS = 0.09;         // 0.09
+    private static final double GATE_OPEN_POS = 0.1;         // 0.09
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
     private static final double GATE_EXTRA_WAIT_SEC = 2.0;     // ...then this much longer before the gate opens (was 1.0)
     private static final double GATE_CLOSE_DELAY_SEC = 1.0;    // close once no ball has gone out for this long

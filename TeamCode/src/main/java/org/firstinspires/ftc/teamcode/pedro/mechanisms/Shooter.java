@@ -38,7 +38,7 @@ public class Shooter {
     public static double BOOST_BELOW_RPM = 100;      // full power when this far below target
     public static double AT_SPEED_TOLERANCE_RPM = 150;
     // Gate (same numbers and timing as drivetest)
-    public static double GATE_CLOSED_POS = 0.2, GATE_OPEN_POS = 0.09;
+    public static double GATE_CLOSED_POS = 0.2, GATE_OPEN_POS = 0.1;   // open was 0.09
     /** The gate first opens only once the launcher has been at speed this long since it was turned on. */
     public static double GATE_OPEN_WAIT_SEC = 2.0;
     /** After feeding stops, the gate (and feeder and launcher) stay on this much longer for the last ball. */
