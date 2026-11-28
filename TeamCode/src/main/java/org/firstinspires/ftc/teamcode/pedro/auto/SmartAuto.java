@@ -60,8 +60,9 @@ public class SmartAuto extends LinearOpMode {
     public static double AUTO_LENGTH_SEC = 30;
 
     /**
-     * Pretend mode (on for now): intake, feeder, launcher and turret stay off. The robot drives
-     * the real paths and pretends the rest:
+     * Pretend mode (on for now): intake, feeder and launcher stay off. The robot drives the real
+     * paths and the turret tracks the hive for real (same aim as TurretTrackTest); it pretends the
+     * rest:
      *   shot: once it's stopped at the shooting spot, every ball counts as fired
      *   grab: once it reaches a flower, it takes what the flower has (each starts with
      *         PRETEND_BALLS_PER_FLOWER, so a second visit finds it empty)
@@ -292,7 +293,7 @@ public class SmartAuto extends LinearOpMode {
 
             telemetry.addLine(title() + " is ready.");
             if (menuFailed) telemetry.addLine("The menu crashed, so it's using the default settings.");
-            if (pretend()) telemetry.addLine("Pretend mode: only the drive moves. Tip: " + settings.pretendTip);
+            if (pretend()) telemetry.addLine("Pretend mode: only the drive and turret move. Tip: " + settings.pretendTip);
             telemetry.addLine();
             telemetry.addData("Plan", settings.plan());
             telemetry.addData("Pedro", pedro ? "ready, start spot set" : "not set up, will only shoot preloads from here");
@@ -325,11 +326,8 @@ public class SmartAuto extends LinearOpMode {
             if (pedro) { follower.update(); drive.update(); }
             motion.update();
             tracker.update();
-            if (pretend()) {
-                turret.stop();
-            } else {
-                turret.update(tracker, motion, 0);
-            }
+            // The turret tracks in pretend mode too: it can't shoot anything, and it shows the aim works.
+            turret.update(tracker, motion, 0);
             shooter.setTargetRpm(solver.update(tracker, turret, motion));
             if (tracker.isNewFrame()) frameTimer.reset();
             if (pedro && !pretend()) updateBlind();
@@ -1221,7 +1219,7 @@ public class SmartAuto extends LinearOpMode {
         telemetry.addData("Time left", pedro
                 ? String.format(Locale.US, "%.1f s (parking takes %.1f s)", timeLeft(), parkCost())
                 : String.format(Locale.US, "%.1f s", timeLeft()));
-        if (pretend()) telemetry.addLine("Pretend mode: mechanisms are off.");
+        if (pretend()) telemetry.addLine("Pretend mode: intake, feeder and launcher are off. The turret tracks.");
         if (blind) telemetry.addLine("CAMERA LOST. Aiming from odometry at known spots.");
         if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED FOR SAFETY: " + turret.safetyStop());
         if (turret.encoderNote() != null) telemetry.addLine(turret.encoderNote());
