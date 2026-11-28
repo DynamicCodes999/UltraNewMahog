@@ -20,8 +20,8 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
  * Drive around while the turret locks onto our hive, and shoot. Everything is on gamepad 1.
  *
  * The one turret test. Point the turret straight forward, pick red or blue, press start. The
- * turret first makes a small test move (about 5 deg left and back) to check its encoder, then
- * aims at the hive.
+ * turret aims at the hive. For the first few seconds it aims gently with the camera only while
+ * it checks its encoder against the camera, then it switches to the faster encoder aim.
  *
  *   Left stick       drive and strafe       Right stick X   turn
  *   X / B            blue / red tags (any time)
@@ -50,7 +50,6 @@ public class TurretTrackTest extends LinearOpMode {
 
     private static String turretWord(Turret.State s) {
         switch (s) {
-            case CHECKING: return "checking its encoder";
             case LOCKED: return "locked on";
             case COAST: return "lost the tags, coasting";
             case ODOMETRY: return "aiming from odometry";
@@ -99,7 +98,6 @@ public class TurretTrackTest extends LinearOpMode {
 
             telemetry.addLine(fromAuto ? "Starting where the auto ended. Don't move the turret by hand."
                     : "Point the turret straight forward, then press start.");
-            telemetry.addLine("At start it makes a small test move to check its encoder.");
             telemetry.addLine();
             telemetry.addData("Tags", (alliance == Alliance.RED ? "RED (30-37)" : "BLUE (38-45)") + ". X blue, B red");
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED"
@@ -233,7 +231,6 @@ public class TurretTrackTest extends LinearOpMode {
             // One status line first, in plain words.
             String status;
             if (turret.safetyStop() != null) status = "TURRET STOPPED: " + turret.safetyStop();
-            else if (turret.isChecking()) status = "Checking the turret encoder (small test move)...";
             else if (!tracking) status = "Tracking OFF. Press A to turn it on.";
             else if (!tracker.hasTarget()) status = "NO TAGS in view. Holding still.";
             else if (turret.isSteadyOnTarget()) status = "LOCKED ON.";

@@ -40,7 +40,7 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  */
 public class Turret {
 
-    public enum State { OFF, MANUAL, CHECKING, LOCKED, COAST, ODOMETRY, HOLD, SEARCH }
+    public enum State { OFF, MANUAL, LOCKED, COAST, ODOMETRY, HOLD, SEARCH }
 
     /** Flip this if the turret turns away from the tags. Positive power should turn it right. */
     public static double TRACK_DIRECTION = -1.0; // +1 turned away from the tags on the robot
@@ -52,18 +52,19 @@ public class Turret {
     /** Distance used for that correction when there's no 3D range. */
     public static double TYPICAL_SHOT_RANGE_IN = 60.0;
 
-    // ---- Encoder self-check at the start ----
+    // ---- Encoder check from the camera (no extra movement) ----
     /**
-     * On the first update with tracking on, the turret makes a small test move: it pushes left
-     * until it has moved CHECK_MOVE_DEG (or CHECK_MAX_SEC), settles, sees which way the encoder
-     * counted, then goes back. A backwards encoder gets flipped (and the screen says which
-     * ENCODER_DIRECTION to set). An encoder that didn't change at all means camera-only aim.
+     * While the turret aims, each new camera frame is compared with the encoder: when the turret
+     * turns left, the hive slides right in the picture by about the same amount. If the two go
+     * opposite ways, the encoder counts backwards and gets flipped. If the sizes differ, the gear
+     * ratio is off and the angle is scaled to match the camera. Until LEARN_DEG of turret movement
+     * has been seen, the turret aims with the camera only (gently), then it switches to the
+     * faster encoder aim.
      */
-    public static boolean SELF_CHECK = true;
-    public static double CHECK_POWER = 0.2;
-    public static double CHECK_MOVE_DEG = 5;
-    public static double CHECK_MAX_SEC = 0.5;
-    public static double CHECK_SETTLE_SEC = 0.2;
+    public static double LEARN_DEG = 15;
+    /** Frames only count while the robot turns slower than this (deg/s). The robot's own turn is
+     *  taken out using the Pinpoint heading, so normal turning is fine. */
+    public static double LEARN_MAX_ROBOT_TURN = 120;
 
     // ---- Simple aim (camera only, the fallback) ----
     /**
@@ -192,89 +193,83 @@ public class Turret {
     /** True when the encoder is plugged in and it moved during the self-check. */
     public boolean hasEncoder() { return encoder != null && encoderWorks; }
 
-    // ---- self-check state ----
-    private enum CheckPhase { START, PUSH, SETTLE, RETURN, DONE }
-    private CheckPhase checkPhase = CheckPhase.START;
-    private final ElapsedTime checkTimer = new ElapsedTime();
-    private double checkStart = 0, encoderSign = 1, pushedSec = 0;
-    private boolean encoderWorks = true;
-    private String checkResult = null;
-
-    /** True while the start-up test move is running. */
-    public boolean isChecking() { return encoder != null && SELF_CHECK && checkPhase != CheckPhase.DONE; }
-
-    /** Power that turns the turret left / right (same sign rule as the wire limits). */
-    private static double leftPower(double p) { return -p / TRACK_DIRECTION; }
-    private static double rightPower(double p) { return p / TRACK_DIRECTION; }
-
-    private void runSelfCheck() {
-        state = State.CHECKING;
-        switch (checkPhase) {
-            case START:
-                checkStart = angleDeg;
-                checkTimer.reset();
-                checkPhase = CheckPhase.PUSH;
-                power = leftPower(CHECK_POWER);
-                break;
-            case PUSH:
-                power = leftPower(CHECK_POWER);
-                if (Math.abs(angleDeg - checkStart) >= CHECK_MOVE_DEG || checkTimer.seconds() > CHECK_MAX_SEC) {
-                    pushedSec = checkTimer.seconds();
-                    power = 0;
-                    checkTimer.reset();
-                    checkPhase = CheckPhase.SETTLE;
-                }
-                break;
-            case SETTLE:
-                power = 0;
-                if (checkTimer.seconds() > CHECK_SETTLE_SEC) {
-                    double moved = angleDeg - checkStart;
-                    if (Math.abs(moved) < 1.5) {
-                        encoderWorks = false;
-                        checkResult = "The turret encoder didn't change when the turret moved, so it aims with the camera only. "
-                                + "Check the turretEncoder wire and port.";
-                    } else if (moved < 0) {
-                        encoderSign = -encoderSign;
-                        angleDeg = -angleDeg;
-                        checkStart = -checkStart;
-                        checkResult = String.format(java.util.Locale.US,
-                                "The turret encoder counted backwards, so it was fixed for now. Set ENCODER_DIRECTION = %.1f in Turret.java.",
-                                ENCODER_DIRECTION * encoderSign);
-                    } else {
-                        checkResult = "ok";
-                    }
-                    checkTimer.reset();
-                    checkPhase = CheckPhase.RETURN;
-                }
-                break;
-            case RETURN:
-                if (!encoderWorks) {
-                    // No angle to go by: push back for as long as it pushed out.
-                    power = checkTimer.seconds() < pushedSec ? rightPower(CHECK_POWER) : 0;
-                    if (checkTimer.seconds() >= pushedSec) checkPhase = CheckPhase.DONE;
-                } else {
-                    double off = angleDeg - checkStart;   // + = still left of where it started
-                    if (Math.abs(off) < 1.5 || checkTimer.seconds() > 0.8) {
-                        power = 0;
-                        checkPhase = CheckPhase.DONE;
-                    } else {
-                        power = off > 0 ? rightPower(CHECK_POWER) : leftPower(CHECK_POWER);
-                    }
-                }
-                break;
-            default:
-                break;
-        }
-        if (checkPhase == CheckPhase.DONE) {
-            power = 0;
-            state = State.OFF;
-            histN = 0;
-            haveBearing = false;
-            resetPd();
-        }
-    }
     public void setTrackingEnabled(boolean enabled) { trackingEnabled = enabled; }
     public boolean isTrackingEnabled() { return trackingEnabled; }
+
+    // ---- encoder learning state ----
+    private double encoderSign = 1, encoderScale = 1;
+    private boolean encoderWorks = true, directionLearned = false;
+    private double sumProduct = 0, sumAngleMoved = 0, sumCameraMoved = 0;
+    private double prevFrameTx = Double.NaN, prevFrameAngle = 0, prevFrameHeading = 0;
+    private HiveTracker.Cell prevFrameCell = null;
+    private String learnNote = null;
+
+    /**
+     * Compares this frame with the last one: how far the encoder says the turret turned against
+     * how far the hive moved in the picture. Turning left (angle up) moves the hive right (tx up),
+     * so the two should change together, by about the same amount.
+     */
+    private void learnFromFrame(HiveTracker tracker, RobotMotion motion) {
+        if (encoder == null || !encoderWorks) return;
+        double tx = tracker.getRawTx();
+        double angleThen = historyAngle(tracker.getFrameAgeMs());
+        double headingThen = historyHeading(tracker.getFrameAgeMs(), motion.getHeadingDeg());
+        boolean usable = !Double.isNaN(tx) && !Double.isNaN(prevFrameTx)
+                && tracker.getTargetCell() == prevFrameCell
+                && Math.abs(motion.getYawRateDegPerSec()) < LEARN_MAX_ROBOT_TURN;
+        if (usable) {
+            double dAngle = angleThen - prevFrameAngle;
+            // The hive slides right in the picture when the turret turns left AND when the robot
+            // turns left, so take the robot's turn out to get the turret's real turn.
+            double dTx = (tx - prevFrameTx) - (headingThen - prevFrameHeading);
+            if (Math.abs(dAngle) > 0.3 && Math.abs(dAngle) < 15 && Math.abs(dTx) < 15) {
+                sumProduct += dAngle * dTx;
+                sumAngleMoved += Math.abs(dAngle);
+                sumCameraMoved += Math.abs(dTx);
+            } else if (Math.abs(dAngle) <= 0.3 && Math.abs(dTx) > 3) {
+                sumCameraMoved += Math.abs(dTx);   // the picture moved but the encoder didn't
+            }
+        }
+        prevFrameTx = tx;
+        prevFrameAngle = angleThen;
+        prevFrameHeading = headingThen;
+        prevFrameCell = tracker.getTargetCell();
+
+        if (sumCameraMoved > 3 * LEARN_DEG && sumAngleMoved < 2) {
+            encoderWorks = false;   // the turret clearly moved, the encoder didn't
+            learnNote = "The turret encoder doesn't change when the turret moves, so it aims with the camera only. "
+                    + "Check the turretEncoder wire and port.";
+            return;
+        }
+        if (sumAngleMoved < LEARN_DEG) return;
+        boolean backwards = sumProduct < 0;
+        double ratio = sumCameraMoved / sumAngleMoved;   // camera degrees per encoder degree
+        if (backwards) {
+            encoderSign = -encoderSign;
+            angleDeg = -angleDeg;
+        }
+        if (ratio < 0.7 || ratio > 1.4) {
+            // Scale toward what the camera saw (half the gap each time, so one noisy batch can't swing it).
+            double newScale = encoderScale * (1 + 0.5 * (ratio - 1));
+            angleDeg = angleDeg / encoderScale * newScale;
+            encoderScale = newScale;
+        }
+        if (backwards || ratio < 0.7 || ratio > 1.4) {
+            histN = 0;   // older angles were counted the old way
+            haveBearing = false;
+            prevFrameTx = Double.NaN;
+            learnNote = String.format(java.util.Locale.US,
+                    "Encoder learned: %s, angle scale %.2f. To make it permanent set ENCODER_DIRECTION = %.1f%s in Turret.java.",
+                    encoderSign < 0 ? "it counted backwards" : "direction ok", encoderScale,
+                    ENCODER_DIRECTION * encoderSign,
+                    Math.abs(encoderScale - 1) > 0.05 ? String.format(java.util.Locale.US,
+                            " and SERVO_TURNS_PER_TURRET_TURN = %.2f", SERVO_TURNS_PER_TURRET_TURN / encoderScale) : "");
+            sumProduct = sumAngleMoved = sumCameraMoved = 0;
+            return;               // check again with the fix in place
+        }
+        directionLearned = true;   // agrees with the camera: use the encoder aim from now on
+        sumProduct = sumAngleMoved = sumCameraMoved = 0;
+    }
 
     /**
      * Call once per loop, after tracker.update() and motion.update().
@@ -285,13 +280,10 @@ public class Turret {
         loopTimer.reset();
         readAngle();
 
-        // Start-up test move: works out which way the encoder counts before aiming with it.
-        if (isChecking() && manualPower == 0 && trackingEnabled) {
-            runSelfCheck();
-            servo.setPower(power);
-            return;
-        }
-        boolean simple = SIMPLE_AIM || !hasEncoder();
+        // Check the encoder against the camera on every new frame (no extra movement).
+        if (tracker.hasTarget() && tracker.isNewFrame()) learnFromFrame(tracker, motion);
+        // Gentle camera-only aim until the encoder has been checked, then the encoder aim.
+        boolean simple = SIMPLE_AIM || !hasEncoder() || !directionLearned;
 
         // +power turns right; robot spinning left (CCW, +rate) needs the turret to turn right
         double spinFF = TRACK_DIRECTION * ROBOT_SPIN_FF * motion.getYawRateDegPerSec();
@@ -527,15 +519,15 @@ public class Turret {
     /** Why the turret turned itself off, or null if it's fine. */
     public String safetyStop() { return safetyStop; }
 
-    /** What the start-up check found, when it's worth showing (backwards or not working), else null. */
-    public String encoderNote() { return checkResult == null || checkResult.equals("ok") ? null : checkResult; }
+    /** What the camera check found, when it changed something, else null. */
+    public String encoderNote() { return learnNote; }
 
     /** Short encoder status for the screen. */
     public String encoderDirection() {
         if (encoder == null) return "not in the config";
-        if (isChecking()) return "checking";
         if (!encoderWorks) return "not working, camera-only aim";
-        return encoderSign < 0 ? "was backwards, fixed" : "ok";
+        if (!directionLearned) return String.format(java.util.Locale.US, "checking with the camera (%.0f of %.0f deg)", sumAngleMoved, LEARN_DEG);
+        return encoderSign < 0 || Math.abs(encoderScale - 1) > 0.05 ? "fixed by the camera" : "ok";
     }
 
     /**
@@ -543,7 +535,7 @@ public class Turret {
      * the other way, or the turret ends up well past a limit, stop for good (this OpMode).
      */
     private void checkSafety() {
-        if (safetyStop != null || !hasEncoder() || state == State.MANUAL || state == State.CHECKING) { pushSign = 0; return; }
+        if (safetyStop != null || !hasEncoder() || state == State.MANUAL) { pushSign = 0; return; }
         if (angleDeg > maxAngle() + PAST_LIMIT_STOP_DEG || angleDeg < minAngle() - PAST_LIMIT_STOP_DEG) {
             safetyStop = String.format(java.util.Locale.US,
                     "%.0f deg is past its limits (%.0f to %.0f). Check ENCODER_DIRECTION and the gear ratio.",
@@ -580,7 +572,7 @@ public class Turret {
      * Counting starts from that angle so the wire limits and aiming stay right.
      */
     public void startFrom(double turretDeg) {
-        servoTotalDeg = turretDeg * SERVO_TURNS_PER_TURRET_TURN / (ENCODER_DIRECTION * encoderSign);
+        servoTotalDeg = turretDeg * SERVO_TURNS_PER_TURRET_TURN / (ENCODER_DIRECTION * encoderSign * encoderScale);
         angleDeg = turretDeg;
         unwinding = false;
     }
@@ -603,7 +595,7 @@ public class Turret {
             servoTotalDeg += d;
         }
         lastRawDeg = raw;
-        angleDeg = ENCODER_DIRECTION * encoderSign * servoTotalDeg / SERVO_TURNS_PER_TURRET_TURN;
+        angleDeg = ENCODER_DIRECTION * encoderSign * encoderScale * servoTotalDeg / SERVO_TURNS_PER_TURRET_TURN;
     }
 
     // ---------------------------------------------------------------
