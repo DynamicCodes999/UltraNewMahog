@@ -119,6 +119,9 @@ public class HiveTracker {
         double heightEma = Double.NaN;
         final ElapsedTime lastSeen = new ElapsedTime();
         double axisRight = Double.NaN, axisFwd = Double.NaN; // tag-row direction (per inch of offset)
+        /** Camera degrees per inch along the tag row, learned from any two tags seen together. */
+        double degPerInch = Double.NaN;
+        final ElapsedTime degPerInchAge = new ElapsedTime();
         final ElapsedTime axisAge = new ElapsedTime();
 
         public boolean seen() { return tagCount > 0; }
@@ -322,6 +325,28 @@ public class HiveTracker {
         }
         v.tx = txSum / tags.size();
         v.ty = tySum / tags.size();
+
+        // Steady aim point: the cell center rebuilt from every visible tag using its known place
+        // in the row, so a tag dropping out or showing up doesn't move it. The scale (degrees per
+        // inch) comes from the two furthest-apart tags in view and is remembered for when only
+        // one tag is visible.
+        Tag lo = null, hi = null;
+        for (Tag t : tags) {
+            if (lo == null || t.index < lo.index) lo = t;
+            if (hi == null || t.index > hi.index) hi = t;
+        }
+        if (lo != null && hi != null && lo != hi) {
+            double dpi = (hi.tx - lo.tx) / (ROW_OFFSETS_IN[hi.index] - ROW_OFFSETS_IN[lo.index]);
+            v.degPerInch = Double.isNaN(v.degPerInch) || v.degPerInchAge.seconds() > 1.5 ? dpi : 0.7 * v.degPerInch + 0.3 * dpi;
+            v.degPerInchAge.reset();
+        }
+        double center2d = v.tx;
+        if (!Double.isNaN(v.degPerInch) && v.degPerInchAge.seconds() < 1.5) {
+            double c = 0;
+            for (Tag t : tags) c += t.tx - v.degPerInch * ROW_OFFSETS_IN[t.index];
+            center2d = c / tags.size();
+        }
+        v.tx = center2d;
         if (n3d == 0) return;
         v.heightIn = hSum / n3d;
 
@@ -347,7 +372,8 @@ public class HiveTracker {
         }
         cr /= n3d;
         cf /= n3d;
-        v.tx = Math.toDegrees(Math.atan2(cr, cf));
+        // The 3D center is only used for distance; the aim stays on the 2D center above, so it
+        // doesn't jump when a tag's 3D comes and goes.
         v.rangeIn = Math.hypot(cr, cf);
         v.centerFrom3d = true;
     }
