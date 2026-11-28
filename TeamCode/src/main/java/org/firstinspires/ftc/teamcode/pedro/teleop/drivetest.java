@@ -21,7 +21,7 @@ import com.qualcomm.robotcore.util.Range;
  *   Dpad L/R (tap)     turret small step; turret stays locked otherwise
  *   Right bumper       intake toggle (feeder runs slow to stage balls)
  *   Left trigger       press ONCE to shoot: launcher spins up, gate opens 2 s after it's at
- *                      speed, stays open until no ball has gone out for 1 s (2 to 5 s in all),
+ *                      speed, stays open until no ball has gone out for 1.5 s (2 to 5 s in all),
  *                      then closes and everything stops. Press again to stop early.
  *   Y (tap)            gate open / closed (manual test)
  *   Hold X             intake only
@@ -108,7 +108,7 @@ public class drivetest extends LinearOpMode {
     private static final double GATE_OPEN_POS = 0.1;         // 0.09
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
     private static final double GATE_EXTRA_WAIT_SEC = 2.0;     // ...then this much longer before the gate opens (was 1.0)
-    private static final double GATE_CLOSE_DELAY_SEC = 1.0;    // close once no ball has gone out for this long
+    private static final double GATE_CLOSE_DELAY_SEC = 1.5;    // close once no ball has gone out for this long (was 1.0; same as drive)
     private static final double GATE_MIN_OPEN_SEC = 2.0;       // always stay open at least this long
     private static final double GATE_MAX_OPEN_SEC = 5.0;       // never stay open longer than this
     private static final double BALL_DIP_RPM = 150;            // launcher this far below target = a ball went out
@@ -259,7 +259,7 @@ public class drivetest extends LinearOpMode {
             lastRightBumper = gamepad1.right_bumper;
 
             // Launch: press left trigger ONCE. It spins up, opens the gate 2 s after reaching speed,
-            // shoots until no ball has gone out for 1 s, then closes the gate and stops by itself.
+            // shoots until no ball has gone out for 1.5 s, then closes the gate and stops by itself.
             // Pressing it again in the middle stops right away.
             boolean leftTrigger = gamepad1.left_trigger > 0.5;
             if (leftTrigger && !lastLeftTrigger) {

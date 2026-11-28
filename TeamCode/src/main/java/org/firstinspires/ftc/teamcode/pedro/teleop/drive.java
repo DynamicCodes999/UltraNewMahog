@@ -14,22 +14,28 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
 import java.util.Locale;
 
 /**
- * Competition TeleOp. One driver, everything on gamepad 1. The turret aims at our hive by itself,
- * the launcher speed follows the distance, and one press of the right trigger shoots everything.
+ * Competition TeleOp. One driver can do everything on gamepad 1. The turret aims at our hive by
+ * itself, the launcher speed follows the distance, and one press of the right trigger shoots
+ * everything.
  *
  *   Left stick        drive and strafe           Right stick X     turn
  *   Left trigger      hold for slow, precise driving (the harder you press, the slower)
  *   Right trigger     press ONCE to shoot everything. It spins up, waits until the turret is on
- *                     the up cell, opens the gate, shoots until no ball comes out, then stops.
- *                     Press again to cancel.
- *   Y                 shoot NOW: same as the right trigger but doesn't wait for the aim
+ *                     the up cell, opens the gate, shoots until no ball has come out for 1.5 s,
+ *                     then closes the gate and stops. Press again to cancel.
+ *   Y                 same, but doesn't wait for the aim (when the camera is confused)
  *   Right bumper      intake on/off
- *   Left bumper       hold to spit balls out
- *   A                 keep the launcher spinning (so the next shot fires right away)
- *   X                 turret auto-aim on/off
- *   Dpad left/right   turn the turret by hand (auto-aim takes over again when you let go)
- *   Dpad up/down      last shot was short/long (fixes the RPM at that distance, saved)
+ *   Left bumper       hold to spit the pollen back out (intake + feeder backwards)
+ *   A                 keep the launcher spinning, so the next shot fires right away
+ *   X                 turret auto-aim on/off (off = the turret stays locked where it is)
+ *   Dpad left/right   turn the turret by hand (it locks where you let go)
+ *   Dpad up           gate open/closed by hand, for clearing a jam
  *   Back (hold 1 s)   the turret is pointing straight forward now (re-zero it)
+ *
+ * Gamepad 2 is optional: a second person can use all the same buttons except driving.
+ *
+ * Gate timing is the same as drivetest: it opens once the launcher has been at speed for 2 s,
+ * stays open at least 2 s, closes 1.5 s after the last ball, and never stays open over 5 s.
  *
  * Before start: X blue, B red. After an auto, it starts on the auto's alliance and position.
  * Gamepad light: green ready to shoot, yellow sees our hive, red no tags.
@@ -50,15 +56,13 @@ public class drive extends LinearOpMode {
     static final double BALL_FLIGHT_SEC = 0.35;      // corrects the distance while driving toward or away
     static final double NO_DISTANCE_RPM = 2450;      // when the distance is unknown (drivetest's speed)
     static final double HOLD_DISTANCE_SEC = 2.0;     // keep the last camera distance this long
-    // Launcher PIDF from drivetest (Shooter's default P is 65; drivetest was tuned to 14)
-    static final double LAUNCHER_P = 14.0, LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
 
-    // One-press volley, timed like drivetest. The gate opens 2 s after the launcher is at speed
-    // (Shooter.GATE_OPEN_WAIT_SEC) and stays open 1 s after feeding stops (Shooter.GATE_CLOSE_DELAY_SEC),
-    // so it's open at least 2 s, closes 1.5 s after the last ball, and at most 5 s.
-    static final double FEED_MIN_SEC = 1.0;
-    static final double NO_BALL_SEC = 0.5;
-    static final double FEED_MAX_SEC = 4.0;
+    // Gate timing, the same numbers as drivetest
+    static final int GATE_AT_SPEED_LOOPS = 3;        // launcher at speed this many loops in a row
+    static final double GATE_EXTRA_WAIT_SEC = 2.0;   // ...then this much longer before the gate opens
+    static final double GATE_CLOSE_DELAY_SEC = 1.5;  // close once no ball has gone out for this long
+    static final double GATE_MIN_OPEN_SEC = 2.0;     // always stay open at least this long
+    static final double GATE_MAX_OPEN_SEC = 5.0;     // never stay open longer than this
     static final double BALL_DIP_RPM = 150;          // launcher this far below target = a ball went out
 
     // Match clock
@@ -71,10 +75,10 @@ public class drive extends LinearOpMode {
             case LOCKED: return "locked on";
             case COAST: return "lost the tags, coasting";
             case ODOMETRY: return "aiming from odometry";
-            case HOLD: return "holding";
+            case HOLD: return "no tags, holding toward the hive";
             case SEARCH: return "searching";
             case MANUAL: return "moved by hand";
-            default: return "auto-aim off";
+            default: return "auto-aim off, held still";
         }
     }
 
@@ -96,7 +100,7 @@ public class drive extends LinearOpMode {
         RobotMotion motion = new RobotMotion(hardwareMap);
         Turret turret = new Turret(hardwareMap, "axon");
         Shooter shooter = new Shooter(hardwareMap);
-        shooter.setLauncherPidf(LAUNCHER_P, LAUNCHER_I, LAUNCHER_D, LAUNCHER_F);
+        shooter.setDirectGate(true);                           // drive times the gate itself (drivetest's timing)
         ShotTable table = new ShotTable();
 
         // After an auto: start where it ended (used once).
@@ -121,10 +125,11 @@ public class drive extends LinearOpMode {
                     : tracker.hasTarget() ? "sees our hive" : "no tags in view");
             if (!shooter.hasGate()) telemetry.addLine("No \"gate\" servo in the config, so the gate is off.");
             telemetry.addLine();
-            telemetry.addLine("RT shoot all (again to cancel). Y shoot now, no aim wait.");
+            telemetry.addLine("RT shoot all (again to cancel). Y shoot without the aim wait.");
             telemetry.addLine("RB intake on/off. Hold LB spit out. Hold LT slow.");
             telemetry.addLine("A keep launcher spinning. X auto-aim on/off.");
-            telemetry.addLine("Dpad L/R turret by hand. Dpad up/down shot short/long.");
+            telemetry.addLine("Dpad L/R turret by hand. Dpad up gate open/closed.");
+            telemetry.addLine("Gamepad 2 can use the same buttons, except driving.");
             telemetry.update();
         }
         if (isStopRequested()) return;
@@ -141,6 +146,7 @@ public class drive extends LinearOpMode {
         boolean tracking = true;
         boolean intakeOn = false;
         boolean keepSpinning = false;
+        boolean gateHeld = false;
         boolean wasLocked = false;
         boolean lastRT = false;
         ElapsedTime backHeld = new ElapsedTime();
@@ -149,18 +155,33 @@ public class drive extends LinearOpMode {
         double distance = Double.NaN;
         String distanceSource = "none";
         ElapsedTime sinceCameraDistance = new ElapsedTime();
-        double lastShotDistance = Double.NaN;
-        String lastLearn = "";
 
         Shot shot = Shot.IDLE;
         boolean forced = false;
-        ElapsedTime feedTimer = new ElapsedTime();
-        ElapsedTime sinceBall = new ElapsedTime();
+        int atSpeedLoops = 0;
+        ElapsedTime atSpeedTimer = new ElapsedTime();
+        ElapsedTime openTimer = new ElapsedTime();
+        ElapsedTime lastBallTimer = new ElapsedTime();
         boolean wasDip = false;
         int ballsOut = 0;
         String lastVolley = "";
 
         while (opModeIsActive()) {
+            // Buttons: gamepad 1, or gamepad 2 for everything except driving.
+            // Each "was pressed" is read once per loop per gamepad.
+            boolean xPressed = gamepad1.xWasPressed() | gamepad2.xWasPressed();
+            boolean aPressed = gamepad1.aWasPressed() | gamepad2.aWasPressed();
+            boolean yPressed = gamepad1.yWasPressed() | gamepad2.yWasPressed();
+            boolean rbPressed = gamepad1.rightBumperWasPressed() | gamepad2.rightBumperWasPressed();
+            boolean upPressed = gamepad1.dpadUpWasPressed() | gamepad2.dpadUpWasPressed();
+            boolean rt = gamepad1.right_trigger > 0.5 || gamepad2.right_trigger > 0.5;
+            boolean rtPressed = rt && !lastRT;
+            lastRT = rt;
+            boolean ejecting = gamepad1.left_bumper || gamepad2.left_bumper;
+            boolean back = gamepad1.back || gamepad2.back;
+            boolean dpadLeft = gamepad1.dpad_left || gamepad2.dpad_left;
+            boolean dpadRight = gamepad1.dpad_right || gamepad2.dpad_right;
+
             // ---------------- Drive ----------------
             double slow = 1.0 - (1.0 - SLOW_MIN) * gamepad1.left_trigger;
             double x = Math.pow(gamepad1.left_stick_x, 3) * slow;
@@ -172,23 +193,23 @@ public class drive extends LinearOpMode {
             rightBack.setPower(y + x - turn);
 
             // ---------------- Turret ----------------
-            if (gamepad1.xWasPressed()) {
+            if (xPressed) {
                 tracking = !tracking;
-                gamepad1.rumble(150);
+                rumbleBoth(150);
             }
             turret.setTrackingEnabled(tracking);
             double manual = 0;
-            if (gamepad1.dpad_left) manual = -MANUAL_TURRET_POWER;
-            else if (gamepad1.dpad_right) manual = MANUAL_TURRET_POWER;
+            if (dpadLeft) manual = -MANUAL_TURRET_POWER;
+            else if (dpadRight) manual = MANUAL_TURRET_POWER;
 
             // Back held 1 s: the turret is pointing forward now
-            if (gamepad1.back && !backWasDown) { backHeld.reset(); rezeroed = false; }
-            if (gamepad1.back && !rezeroed && backHeld.seconds() >= REZERO_HOLD_SEC) {
+            if (back && !backWasDown) { backHeld.reset(); rezeroed = false; }
+            if (back && !rezeroed && backHeld.seconds() >= REZERO_HOLD_SEC) {
                 turret.rezero();
                 rezeroed = true;
-                gamepad1.rumble(400);
+                rumbleBoth(400);
             }
-            backWasDown = gamepad1.back;
+            backWasDown = back;
 
             motion.update();
             tracker.update();
@@ -219,107 +240,94 @@ public class drive extends LinearOpMode {
             double shotDistance = Double.isNaN(distance) ? Double.NaN
                     : Math.max(12, distance - turret.getSpeedTowardTarget(motion) * BALL_FLIGHT_SEC);
             double targetRpm = Double.isNaN(shotDistance) ? NO_DISTANCE_RPM : table.rpmFor(shotDistance);
+            shooter.setTargetRpm(targetRpm);
 
-            // ---------------- Intake, launcher ----------------
-            if (gamepad1.rightBumperWasPressed()) {
+            // ---------------- Intake, launcher, gate button ----------------
+            if (rbPressed) {
                 intakeOn = !intakeOn;
-                gamepad1.rumble(150);
+                rumbleBoth(150);
             }
-            if (gamepad1.aWasPressed()) {
+            if (aPressed) {
                 keepSpinning = !keepSpinning;
-                gamepad1.rumble(150);
+                rumbleBoth(150);
+            }
+            if (upPressed) {
+                gateHeld = !gateHeld;
+                rumbleBoth(150);
             }
 
-            // ---------------- One-press volley ----------------
-            boolean rt = gamepad1.right_trigger > 0.5;
-            boolean rtPressed = rt && !lastRT;
-            lastRT = rt;
-            boolean yPressed = gamepad1.yWasPressed();
-
+            // ---------------- One-press volley (drivetest's timing) ----------------
             if (rtPressed && shot != Shot.IDLE) {
                 shot = Shot.IDLE;                       // pressed again: cancel
                 lastVolley = "cancelled";
-                gamepad1.rumble(300);
+                rumbleBoth(300);
             } else if (rtPressed || (yPressed && shot != Shot.FIRING)) {
                 shot = Shot.WAITING;
-                forced = yPressed;
-                gamepad1.rumble(150);
+                forced = yPressed && !rtPressed;
+                rumbleBoth(150);
             }
+            boolean spinning = keepSpinning || shot != Shot.IDLE;
 
-            if (shot == Shot.WAITING) {
-                boolean go;
-                if (forced) {
-                    go = shooter.isAtSpeed();           // only wait for the launcher speed
-                    if (go) shooter.skipWarmUp();
-                } else {
-                    go = shooter.isReadyToFeed() && aimOk;
-                }
-                if (go) {
-                    shot = Shot.FIRING;
-                    feedTimer.reset();
-                    sinceBall.reset();
-                    wasDip = false;
-                    ballsOut = 0;
-                    lastShotDistance = shotDistance;
-                    gamepad1.rumble(100);
-                }
-            }
-            if (shot == Shot.FIRING && shooter.isFeeding()) {
+            // At speed GATE_AT_SPEED_LOOPS loops in a row, then GATE_EXTRA_WAIT_SEC more
+            atSpeedLoops = (spinning && shooter.isAtSpeed()) ? atSpeedLoops + 1 : 0;
+            if (atSpeedLoops == 1) atSpeedTimer.reset();
+            boolean warmedUp = atSpeedLoops >= GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= GATE_EXTRA_WAIT_SEC;
+
+            if (shot == Shot.WAITING && warmedUp && (forced || aimOk)) {
+                shot = Shot.FIRING;                     // open the gate
+                openTimer.reset();
+                lastBallTimer.reset();
+                wasDip = false;
+                ballsOut = 0;
+                rumbleBoth(100);
+            } else if (shot == Shot.FIRING) {
+                // Each ball makes the launcher dip. Close once none has gone out for a while.
                 boolean dip = shooter.getLauncherRpm() < targetRpm - BALL_DIP_RPM;
-                if (dip && !wasDip) { ballsOut++; sinceBall.reset(); }
+                if (dip && !wasDip) { ballsOut++; lastBallTimer.reset(); }
                 wasDip = dip;
-                boolean noMoreBalls = feedTimer.seconds() >= FEED_MIN_SEC && sinceBall.seconds() >= NO_BALL_SEC;
-                if (noMoreBalls || feedTimer.seconds() >= FEED_MAX_SEC) {
-                    shot = Shot.IDLE;                   // done: Shooter closes the gate 1 s later
+                boolean noMoreBalls = openTimer.seconds() >= GATE_MIN_OPEN_SEC
+                        && lastBallTimer.seconds() >= GATE_CLOSE_DELAY_SEC;
+                if (noMoreBalls || openTimer.seconds() >= GATE_MAX_OPEN_SEC) {
+                    shot = Shot.IDLE;                   // done: gate closes, launcher stops (unless A)
                     lastVolley = ballsOut + " out";
-                    gamepad1.rumble(500);
+                    rumbleBoth(500);
                 }
             }
 
-            shooter.setTargetRpm(targetRpm);
             shooter.setSpinning(keepSpinning || shot != Shot.IDLE);
             shooter.setFeeding(shot == Shot.FIRING);
             shooter.setIntaking(intakeOn || shot == Shot.WAITING);   // stage balls under the gate while spinning up
-            shooter.setEjecting(gamepad1.left_bumper);
+            shooter.setEjecting(ejecting);
+            shooter.setGateHeldOpen(gateHeld);
             shooter.update();
 
-            // ---------------- Shot table: last shot short/long ----------------
-            double learnAt = Double.isNaN(lastShotDistance) ? shotDistance : lastShotDistance;
-            if (gamepad1.dpadUpWasPressed() && !Double.isNaN(learnAt)) {
-                table.shotWasShort(learnAt);
-                table.save();
-                lastLearn = String.format(Locale.US, "short from %.0f in, +%.0f RPM", learnAt, ShotTable.STEP_RPM);
-            }
-            if (gamepad1.dpadDownWasPressed() && !Double.isNaN(learnAt)) {
-                table.shotWasLong(learnAt);
-                table.save();
-                lastLearn = String.format(Locale.US, "long from %.0f in, -%.0f RPM", learnAt, ShotTable.STEP_RPM);
-            }
-
             // ---------------- Feedback: rumble and light ----------------
-            if (locked && !wasLocked) gamepad1.rumble(150);
+            if (locked && !wasLocked) rumbleBoth(150);
             wasLocked = locked;
 
             double left = TELEOP_SEC - matchTimer.seconds();
-            if (!rumbled60 && left <= 60) { rumbled60 = true; gamepad1.rumbleBlips(2); }
-            if (!rumbled20 && left <= 20) { rumbled20 = true; gamepad1.rumbleBlips(3); }
+            if (!rumbled60 && left <= 60) { rumbled60 = true; gamepad1.rumbleBlips(2); gamepad2.rumbleBlips(2); }
+            if (!rumbled20 && left <= 20) { rumbled20 = true; gamepad1.rumbleBlips(3); gamepad2.rumbleBlips(3); }
 
-            boolean ready = aimOk && (shooter.isReadyToFeed() || !shooter.isSpinning());
-            if (aimNeeded && aimOk) gamepad1.setLedColor(0, 255, 0, Gamepad.LED_DURATION_CONTINUOUS);
-            else if (tracker.hasTarget()) gamepad1.setLedColor(255, 200, 0, Gamepad.LED_DURATION_CONTINUOUS);
-            else gamepad1.setLedColor(255, 0, 0, Gamepad.LED_DURATION_CONTINUOUS);
+            int r, g, b;
+            if (aimNeeded && aimOk) { r = 0; g = 255; b = 0; }
+            else if (tracker.hasTarget()) { r = 255; g = 200; b = 0; }
+            else { r = 255; g = 0; b = 0; }
+            gamepad1.setLedColor(r, g, b, Gamepad.LED_DURATION_CONTINUOUS);
+            gamepad2.setLedColor(r, g, b, Gamepad.LED_DURATION_CONTINUOUS);
 
             // ---------------- Telemetry ----------------
             String why = aimNeeded ? tracker.shotBlockReason() : null;
             if (why == null && aimNeeded && !turret.isSteadyOnTarget()) why = "turret not on target yet";
             String status;
-            if (gamepad1.left_bumper) status = "Spitting balls out";
+            if (ejecting) status = "Spitting pollen out";
             else if (shot == Shot.FIRING) status = "SHOOTING, " + ballsOut + " out so far";
             else if (shot == Shot.WAITING) {
-                if (!shooter.isReadyToFeed() && !forced) status = "Spinning up, shoots when ready";
-                else if (forced) status = "Spinning up, shoots as soon as it's at speed";
+                if (!warmedUp) status = atSpeedLoops >= GATE_AT_SPEED_LOOPS
+                        ? String.format(Locale.US, "At speed, gate opens in %.1f s", Math.max(0, GATE_EXTRA_WAIT_SEC - atSpeedTimer.seconds()))
+                        : "Spinning up the launcher";
                 else status = "Waiting to shoot: " + why + ". Y shoots now.";
-            } else if (ready && aimNeeded) status = "Ready to shoot";
+            } else if (aimNeeded && aimOk) status = "Ready to shoot";
             else status = "Driving";
             telemetry.addLine(status);
             if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED: " + turret.safetyStop());
@@ -327,25 +335,30 @@ public class drive extends LinearOpMode {
             telemetry.addLine();
 
             double ang = turret.getAngleDeg();
-            telemetry.addData("Turret", "%s, %.0f deg %s", tracking ? turretWord(turret.getState()) : "auto-aim off (X)",
+            telemetry.addData("Turret", "%s, %.0f deg %s", turretWord(turret.getState()),
                     Math.abs(ang), ang >= 0 ? "left" : "right");
             telemetry.addData("Hive", !tracker.isConnected() ? "camera not connected"
                     : tracker.hasTarget() ? (why == null ? "in view, OK to shoot" : "in view, " + why) : "not in view");
             telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !shooter.isSpinning() ? "off"
-                            : shooter.isReadyToFeed() ? "ready" : shooter.isAtSpeed() ? "at speed, settling" : "spinning up",
+                            : warmedUp ? "ready" : shooter.isAtSpeed() ? "at speed, settling" : "spinning up",
                     shooter.getLauncherRpm(), targetRpm);
             telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
                     : String.format(Locale.US, "%.0f in (%s)", distance, distanceSource));
-            telemetry.addData("Intake", gamepad1.left_bumper ? "spitting out" : shooter.isFeeding() ? "feeding the launcher"
+            telemetry.addData("Intake", ejecting ? "spitting out" : shooter.isFeeding() ? "feeding the launcher"
                     : intakeOn ? "on" : "off");
+            telemetry.addData("Gate", shooter.isFeeding() ? "open, shooting" : gateHeld ? "held open (dpad up to close)" : "closed");
             if (keepSpinning) telemetry.addLine("Launcher kept spinning (A)");
             if (!lastVolley.isEmpty()) telemetry.addData("Last volley", lastVolley);
-            if (!lastLearn.isEmpty()) telemetry.addData("Last shot fix", lastLearn);
             telemetry.addData("Time left", "%d:%02d", (int) Math.max(0, left) / 60, (int) Math.max(0, left) % 60);
             telemetry.update();
         }
 
         turret.stop();
         shooter.stop();
+    }
+
+    private void rumbleBoth(int ms) {
+        gamepad1.rumble(ms);
+        gamepad2.rumble(ms);
     }
 }

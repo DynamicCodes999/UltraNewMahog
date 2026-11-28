@@ -35,7 +35,8 @@ public class Shooter {
     public static double FEEDER_SHOOT_POWER = 1.0;   // while shooting
     // Launcher
     public static double LAUNCHER_TICKS_PER_REV = 28;
-    public static double LAUNCHER_P = 65.0, LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
+    public static double LAUNCHER_P = 14.0,   // was 65; 14 is drivetest's tuned value
+             LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
     public static double BOOST_BELOW_RPM = 100;      // full power when this far below target
     public static double AT_SPEED_TOLERANCE_RPM = 150;
     // Gate (same numbers and timing as drivetest)
@@ -53,6 +54,8 @@ public class Shooter {
     private boolean boosting = false;
     private boolean warmedUp = false, wasAtSpeed = false;
     private boolean gateOpen = false, closing = false;   // closing: volley over, gate open 1 more second
+    private boolean directGate = false;   // the OpMode does the gate timing itself (drive)
+    private boolean gateHeld = false;     // gate button: servo open, motors unchanged
     private final ElapsedTime atSpeedTimer = new ElapsedTime();
     private final ElapsedTime closeTimer = new ElapsedTime();
     /** When false (pretend mode), every motor stays at 0 power. */
@@ -83,14 +86,18 @@ public class Shooter {
         gate = g;
     }
 
-    /** Use different launcher PIDF numbers than the defaults above (drive uses drivetest's). */
-    public void setLauncherPidf(double p, double i, double d, double f) {
-        launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(p, i, d, f));
-    }
-
     public boolean hasGate() { return gate != null; }
-    /** The gate is open only while feeding balls into the launcher (and 1 s after, for the last ball). */
-    public boolean isGateOpen() { return isFeeding(); }
+    /** The gate servo is open: while feeding, or held open with the gate button. */
+    public boolean isGateOpen() { return isFeeding() || gateHeld; }
+
+    /**
+     * True: the OpMode times the gate itself (drive does drivetest's timing). Feeding then opens
+     * the gate right away and closing it is immediate, with no warm-up wait or extra second.
+     */
+    public void setDirectGate(boolean on) { directGate = on; }
+    /** Gate button, for clearing a jam: opens the servo without running the feeder. */
+    public void setGateHeldOpen(boolean on) { gateHeld = on; }
+    public boolean isGateHeldOpen() { return gateHeld; }
 
     public void setIntaking(boolean on) { intaking = on; }
     public void setEjecting(boolean on) { ejecting = on; }
@@ -142,7 +149,10 @@ public class Shooter {
             wasAtSpeed = atSpeedNow;
             if (atSpeedNow && atSpeedTimer.seconds() >= GATE_OPEN_WAIT_SEC) warmedUp = true;
         }
-        if (feeding && isSpinning() && warmedUp) {
+        if (directGate) {
+            gateOpen = feeding && isSpinning();
+            closing = false;
+        } else if (feeding && isSpinning() && warmedUp) {
             gateOpen = true;
             closing = false;
         } else if (gateOpen && !closing) {
@@ -153,7 +163,7 @@ public class Shooter {
             closing = false;
             gateOpen = false;
         }
-        if (gate != null) gate.setPosition(outputsEnabled && isFeeding() ? GATE_OPEN_POS : GATE_CLOSED_POS);
+        if (gate != null) gate.setPosition(outputsEnabled && isGateOpen() ? GATE_OPEN_POS : GATE_CLOSED_POS);
         if (!outputsEnabled) {
             intake.setPower(0);
             feeder.setPower(0);
@@ -188,7 +198,7 @@ public class Shooter {
 
     public void stop() {
         intaking = ejecting = spinning = feeding = false;
-        gateOpen = closing = warmedUp = wasAtSpeed = false;
+        gateOpen = closing = warmedUp = wasAtSpeed = gateHeld = false;
         if (gate != null) gate.setPosition(GATE_CLOSED_POS);
         intake.setPower(0);
         feeder.setPower(0);

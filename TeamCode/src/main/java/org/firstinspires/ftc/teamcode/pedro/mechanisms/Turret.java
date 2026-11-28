@@ -30,12 +30,14 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  * from power and time), which updates every loop. Robot turning is taken out with the IMU.
  *
  * States:
- *   OFF       tracking turned off
+ *   OFF       tracking turned off: with the encoder it actively holds its angle on the robot
  *   MANUAL    driver override
  *   LOCKED    tags visible
  *   COAST     tags lost < COAST_SEC: aim where the hive should be (needs encoder)
  *   ODOMETRY  tags lost: aim at remembered hive position (needs encoder + Pedro)
- *   HOLD      tags lost < HOLD_SEC (no encoder): stay put, only counter robot spin
+ *   HOLD      tags lost: with the encoder it actively holds the direction the hive was last
+ *             seen in (or where you let go of the dpad), turning against the robot as it turns,
+ *             so driving can't knock it off. Without the encoder it only counters robot spin.
  *   SEARCH    lost longer: sweep back and forth toward where the tags were last seen
  */
 public class Turret {
@@ -101,7 +103,14 @@ public class Turret {
     /** Turret power per deg/s of robot spin, to turn against it. To tune, spin the robot while
      *  locked and raise it until the turret stops lagging. It's about 1 / (turret deg/s at full
      *  power). Flip the sign if it makes things worse. */
-    public static double ROBOT_SPIN_FF = 0.0;
+    public static double ROBOT_SPIN_FF = 0.0012;   // was 0 (off). About half of 1 / (Axon ~500 deg/s at full power)
+
+    // ---- Lock (hold) with the Axon encoder ----
+    /** Hold strength when locked in place without tags (power per degree), minimum push, top speed.
+     *  drivetest's hold used 0.02 / 0.05 / 0.9 and kept the turret still while driving. */
+    public static double HOLD_KP = 0.02, HOLD_KS = 0.05, HOLD_MAX_POWER = 0.9;
+    /** Stop pushing once this close to the hold angle, start again past HOLD_RELOCK_DEG. */
+    public static double HOLD_DEADBAND_DEG = 1.0, HOLD_RELOCK_DEG = 2.0;
 
     // ---- Shoot while moving (needs encoder + Pedro) ----
     public static boolean LEAD_ENABLED = true;
@@ -186,6 +195,11 @@ public class Turret {
     private double seenHeadingDeg = 0;       // robot IMU heading at that moment
     private boolean hiveFieldKnown = false;
     private double hiveFieldX = 0, hiveFieldY = 0;
+
+    // Lock (hold) target
+    private double holdAngleDeg = 0, holdHeadingDeg = 0;
+    private boolean holdFieldFixed = false;   // true: keep the same direction on the field as the robot turns
+    private boolean manualHold = false;       // the driver moved it by hand: hold there, not at the old hive spot
 
     public Turret(HardwareMap hardwareMap, String servoName) {
         servo = hardwareMap.get(CRServo.class, servoName);
@@ -304,14 +318,19 @@ public class Turret {
         double spinFF = TRACK_DIRECTION * ROBOT_SPIN_FF * motion.getYawRateDegPerSec();
         leadDeg = computeLeadDeg(motion);
 
+        State before = state;
         if (manualPower != 0) {
             state = State.MANUAL;
             power = manualPower;
             resetPd();
+            setHold(angleDeg, motion.getHeadingDeg(), true);   // let go: it holds right here
+            manualHold = true;
         } else if (!trackingEnabled) {
-            state = State.OFF;
-            power = 0;
-            resetPd();
+            // Auto-aim off: stay still on the robot (like drivetest's lock), pushing back if knocked.
+            if (before != State.OFF && before != State.MANUAL) setHold(angleDeg, motion.getHeadingDeg(), false);
+            holdFieldFixed = false;
+            enter(State.OFF, 0);
+            power = hasEncoder() ? holdPower(motion) : 0;
         } else if (tracker.hasTarget() || (haveFrame && lostTimer.seconds() < COAST_SEC)) {
             // Camera-led aim. The camera says where the hive was in its last picture. Between
             // pictures (they're 50-80 ms old) the encoder adds how far the turret has turned since,
@@ -330,7 +349,7 @@ public class Turret {
                 if (Math.abs(frameTx) > 0.5) lastSeenSide = Math.signum(frameTx);
                 if (hasEncoder()) rememberHiveOnField(tracker, motion);
             }
-            if (tracker.hasTarget()) lostTimer.reset();
+            if (tracker.hasTarget()) { lostTimer.reset(); manualHold = false; }
             // Where the hive is now, + = right of the camera: turning left (turret or robot)
             // moves it further right.
             double e = frameTx + (motion.getHeadingDeg() - frameHeading)
@@ -345,11 +364,16 @@ public class Turret {
             enter(State.ODOMETRY, angleErrorTo(bearingRobot + leadDeg));
             error = angleErrorTo(bearingRobot + leadDeg);
             power = pd(error, dt) + spinFF;
-        } else if (!hasEncoder() && (lostTimer.seconds() < COAST_SEC + HOLD_SEC || !SEARCH_ENABLED)) {
-            state = State.HOLD;
-            power = spinFF;
-            resetPd();
-        } else if (!SEARCH_ENABLED) {
+        } else if (hasEncoder()) {
+            // Tags lost, no field position: lock onto the direction the hive was last seen in
+            // (or where the driver let go), turning against the robot so it stays pointed there.
+            if (before != State.HOLD) {
+                if (manualHold || !haveBearing) setHold(angleDeg, motion.getHeadingDeg(), true);
+                else setHold(seenBearingRobotDeg, seenHeadingDeg, true);
+            }
+            enter(State.HOLD, 0);
+            power = holdPower(motion) + spinFF;
+        } else if (lostTimer.seconds() < COAST_SEC + HOLD_SEC || !SEARCH_ENABLED) {
             state = State.HOLD;
             power = spinFF;
             resetPd();
@@ -423,6 +447,25 @@ public class Turret {
         // turn is damped: the robot turning is something to follow, not to brake against.
         double damp = encoderHelp ? AIM_KD * turretSpeedDps : 0;
         return TRACK_DIRECTION * Range.clip(kp * err + ks * Math.signum(err) + damp, -max, max);
+    }
+
+    private void setHold(double angle, double heading, boolean fieldFixed) {
+        holdAngleDeg = angle;
+        holdHeadingDeg = heading;
+        holdFieldFixed = fieldFixed;
+        settled = false;
+    }
+
+    /** Push back toward the hold angle (P + minimum push, deadband with hysteresis). */
+    private double holdPower(RobotMotion motion) {
+        double target = holdAngleDeg - (holdFieldFixed ? motion.getHeadingDeg() - holdHeadingDeg : 0);
+        error = angleErrorTo(target);
+        aimTargetDeg = angleDeg - error;
+        double a = Math.abs(error);
+        if (a <= HOLD_DEADBAND_DEG) settled = true;
+        else if (a > HOLD_RELOCK_DEG) settled = false;
+        if (settled) return 0;
+        return TRACK_DIRECTION * Range.clip(HOLD_KP * error + HOLD_KS * Math.signum(error), -HOLD_MAX_POWER, HOLD_MAX_POWER);
     }
 
     /** A positive error means the target is right of where the turret points. */
