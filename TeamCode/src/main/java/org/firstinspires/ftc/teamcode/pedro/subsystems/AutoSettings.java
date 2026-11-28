@@ -42,12 +42,12 @@ public class AutoSettings {
     }
 
     public enum Trips {
+        MAX("As many as time allows", 99),     // first, so it's the menu's default
         ZERO("0: just shoot the preloads, then park", 0),
         ONE("1 pickup", 1),
         TWO("2 pickups", 2),
         THREE("3 pickups", 3),
-        FOUR("4 pickups", 4),
-        MAX("As many as time allows", 99);
+        FOUR("4 pickups", 4);
         public final String label; public final int count;
         Trips(String l, int c) { label = l; count = c; }
         @Override public String toString() { return label; }
@@ -127,7 +127,7 @@ public class AutoSettings {
     public int startDelaySec = 0;
     public PreloadShot preloadShot = PreloadShot.FROM_START;
     public List<Flower> flowers = new ArrayList<>(java.util.Arrays.asList(Flower.values()));
-    public Trips trips = Trips.TWO;
+    public Trips trips = Trips.MAX;
     public IfFlowerEmpty ifFlowerEmpty = IfFlowerEmpty.NEXT_FLOWER;
     public IfShotBlocked ifShotBlocked = IfShotBlocked.BACKUP_SPOT;
     public IfHiveTips ifHiveTips = IfHiveTips.GO_TO_UP_SIDE;

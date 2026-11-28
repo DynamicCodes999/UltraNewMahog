@@ -60,16 +60,15 @@ public class SmartAuto extends LinearOpMode {
     public static double AUTO_LENGTH_SEC = 30;
 
     /**
-     * Pretend mode (on for now): intake, feeder and launcher stay off. The robot drives the real
-     * paths and the turret tracks the hive for real (same aim as TurretTrackTest); it pretends the
-     * rest:
+     * Pretend mode (off: SmartAuto runs the real launcher, feeder, intake, gate and turret; the
+     * ScrimmageAuto OpMode is always pretend). In pretend mode the intake, feeder and launcher stay
+     * off, the robot drives the real paths, the turret tracks for real, and it pretends the rest:
      *   shot: once it's stopped at the shooting spot, every ball counts as fired
      *   grab: once it reaches a flower, it takes what the flower has (each starts with
      *         PRETEND_BALLS_PER_FLOWER, so a second visit finds it empty)
      *   tip:  after the volley picked in the menu, or a real tip the camera sees
-     * Set it to false once the mechanisms work.
      */
-    public static boolean PRETEND_MECHANISMS = true;
+    public static boolean PRETEND_MECHANISMS = false;
     public static int PRETEND_BALLS_PER_FLOWER = 4;   // flowers AND the garden start with 4 (manual 10.3.1)
     /**
      * Pollen it takes to tip the hive. The up cell starts the match with 3 nectar in it (field
@@ -135,6 +134,16 @@ public class SmartAuto extends LinearOpMode {
     public static int ASSUMED_BALLS_PER_PICKUP = 2;
     /** At a flower, no new ball for this long means it's empty. */
     public static double FLOWER_EMPTY_SEC = 0.6;
+    /**
+     * With TRUST_GRAB_COUNT off it can't tell when balls come in, so it sits in the flower with the
+     * intake on this long (after it's all the way in) before going to shoot.
+     */
+    public static double PICKUP_DWELL_SEC = 1.5;
+    /**
+     * With TRUST_GRAB_COUNT off, each flower is visited up to this many times (each holds 4 and one
+     * visit usually gets 1 or 2) before it counts as empty.
+     */
+    public static int VISITS_PER_FLOWER = 2;
     /** Try an empty flower again after this long (nothing refills during auto). */
     public static double FLOWER_RETRY_SEC = 999;
     /** While driving to a flower, switch if another one is now this many seconds faster. */
@@ -143,11 +152,23 @@ public class SmartAuto extends LinearOpMode {
     public static double UNDER_HIVE_AFTER_TIP_SEC = 2.0;
     /** How often it re-checks its choices while driving, s. */
     public static double REPLAN_EVERY_SEC = 0.2;
-    /** Feeding with no shot for this long means a jam or an empty robot. */
-    public static double NO_SHOT_SEC = 0.8;
+    /**
+     * A volley ends once no ball has gone out for this long (each ball makes the launcher dip),
+     * like drivetest. The ball count is only a guess, so this decides, not the count.
+     */
+    public static double VOLLEY_DONE_SEC = 1.0;
+    /** Gate open with no ball out at all for this long: the robot is empty (or jammed). */
+    public static double NO_SHOT_SEC = 1.5;
+    /**
+     * On no shot at all, spit out and try again (JAM_CLEAR). Off: counting shots from launcher dips
+     * isn't tested yet, and a missed count would make it spit good balls out.
+     */
+    public static boolean JAM_CLEAR = false;
     public static double JAM_EJECT_SEC = 0.3;
-    /** Tags hidden this long at the shooting spot means the shot is blocked. */
-    public static double BLOCKED_SEC = 0.35;
+    /** Tags hidden this long at the shooting spot means the shot is blocked (the turret needs a moment to find them). */
+    public static double BLOCKED_SEC = 1.0;
+    /** At a shooting spot the robot faces the hive, so it's well inside the turret's small range. */
+    public static double TURRET_REACH_MARGIN_DEG = 10;
     /** No new camera frame for this long (or unplugged) means the camera is lost. */
     public static double CAMERA_DEAD_SEC = 1.0;
     /** With the camera lost, fire once the turret (or robot) points within this of the cell. */
@@ -198,6 +219,7 @@ public class SmartAuto extends LinearOpMode {
     private Flower currentFlower = null;
     /** Match time each flower was found empty. */
     private final Map<Flower, Double> emptyAt = new EnumMap<>(Flower.class);
+    private final Map<Flower, Integer> visits = new EnumMap<>(Flower.class);
     private final ElapsedTime replanTimer = new ElapsedTime();
     private final ElapsedTime sinceTipTimer = new ElapsedTime();
     private boolean tippedOnce = false;
@@ -223,6 +245,8 @@ public class SmartAuto extends LinearOpMode {
     public static double BLOCKED_SPOT_RADIUS_IN = 14;
     private boolean useBackupSpot = false;
     private boolean firing = false;
+    private int volleyStartShots = 0;   // shots counted when this volley started
+    private String parkReason = null;   // why it went to park, kept on screen
     private boolean forceFire = false;
     private int jamRetries = 0;
 
@@ -415,6 +439,7 @@ public class SmartAuto extends LinearOpMode {
                 break;
 
             case DRIVE_TO_SHOOT:
+                shooter.setIntaking(true);   // keep the balls in while driving
                 // The hive tipped on the way, so head for the new up cell's spot.
                 if (tipMovesUs()) {
                     goShoot("hive tipped, " + upCell() + " is up, switching spots");
@@ -575,6 +600,7 @@ public class SmartAuto extends LinearOpMode {
             if (readyToFire() || (forceFire && shooter.isReadyToFeed())) {
                 firing = true;
                 balls.resetShotTimer();
+                volleyStartShots = balls.shotsTotal();
                 if (volleyStartBalls < 0) volleyStartBalls = balls.balls();
             }
         } else if (hiveUnsafe && !forceFire) {
@@ -582,9 +608,19 @@ public class SmartAuto extends LinearOpMode {
             why = "hive is tipping, paused";
         }
 
-        // Feeding but nothing is coming out.
-        if (firing && balls.secSinceShot() > NO_SHOT_SEC) {
-            if (jamRetries < MAX_JAM_RETRIES) {
+        // Balls went out and then none for VOLLEY_DONE_SEC: the volley is over, whatever the count says.
+        int shotThisVolley = balls.shotsTotal() - volleyStartShots;
+        if (firing && shotThisVolley > 0 && balls.secSinceShot() > VOLLEY_DONE_SEC) {
+            balls.set(0);
+            shotDone("shot " + shotThisVolley + ", no more coming out");
+            return;
+        }
+        // Gate open but nothing is coming out.
+        if (firing && shotThisVolley == 0 && balls.secSinceShot() > NO_SHOT_SEC) {
+            if (!JAM_CLEAR) {
+                balls.set(0);
+                shotDone("nothing came out, counting the robot as empty");
+            } else if (jamRetries < MAX_JAM_RETRIES) {
                 jamRetries++;
                 enter(Step.JAM_CLEAR, "no shot, clearing a jam (" + jamRetries + " of " + MAX_JAM_RETRIES + ")");
             } else {
@@ -611,19 +647,22 @@ public class SmartAuto extends LinearOpMode {
                 return;
             }
         }
-        if (balls.isFull()) {
+        if (TRUST_GRAB_COUNT && balls.isFull()) {
             markEmpty(currentFlower);   // took a full load, so count it as used up
             shotIsFromTrip = true;
             goShoot("full (" + balls.balls() + "), going to shoot");
             return;
         }
-        if (creepDone && noGrabTimer.seconds() > FLOWER_EMPTY_SEC && !TRUST_GRAB_COUNT) {
+        if (creepDone && noGrabTimer.seconds() > PICKUP_DWELL_SEC && !TRUST_GRAB_COUNT) {
             // Grab counting isn't tuned, so a count of 0 can't be trusted: assume it got some and
             // go shoot. The volley ends by itself when nothing more comes out.
-            markEmpty(currentFlower);
+            int v = visits.containsKey(currentFlower) ? visits.get(currentFlower) + 1 : 1;
+            visits.put(currentFlower, v);
+            if (v >= VISITS_PER_FLOWER) markEmpty(currentFlower);
             if (balls.balls() == 0) balls.set(ASSUMED_BALLS_PER_PICKUP);
             shotIsFromTrip = true;
-            goShoot("done at " + currentFlower + ", going to shoot what it picked up (grab counting is off)");
+            goShoot(String.format(Locale.US, "done at %s (visit %d of %d), going to shoot what it picked up",
+                    currentFlower, v, VISITS_PER_FLOWER));
             return;
         }
         if (creepDone && noGrabTimer.seconds() > FLOWER_EMPTY_SEC) {
@@ -971,6 +1010,13 @@ public class SmartAuto extends LinearOpMode {
                 ? smartSpot(shootCell, here, nextAfterShot())
                 : shootSpotFor(shootCell, useBackupSpot, here);
         if (shootTarget.distance(here) < 1) {
+            if (!turretReaches(here, shootCell)) {
+                // Right spot, but the hive is past the turret's range: turn in place to face it.
+                double[] c = map.cellPosition(shootCell);
+                follower.hold(new Pose(here.x(), here.y(), Math.atan2(c[1] - here.y(), c[0] - here.x())));
+                enter(Step.SHOOT, reason + ", " + shootCell + " up, turning to face the hive and shooting from here");
+                return;
+            }
             enter(Step.SHOOT, reason + ", " + shootCell + " up, shooting from here");
             return;
         }
@@ -982,6 +1028,7 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private void goPark(String reason) {
+        parkReason = reason;
         ballFinder.lookAtHive();
         lockedPark = parkPose();     // pick once so it doesn't switch back and forth
         drive.goTo(lockedPark);
@@ -991,7 +1038,11 @@ public class SmartAuto extends LinearOpMode {
     private boolean mustParkNow() {
         if (step == Step.PARK || step == Step.PARKED || step == Step.DONE || step == Step.BACK_OFF) return false;
         boolean due = timeLeft() <= parkCost();
-        if (due) { lockedPark = parkPose(); drive.goTo(lockedPark); }
+        if (due) {
+            lockedPark = parkPose();
+            drive.goTo(lockedPark);
+            parkReason = String.format(Locale.US, "out of time: %.1f s left, parking takes %.1f s", timeLeft(), parkCost());
+        }
         return due;
     }
 
@@ -1082,21 +1133,29 @@ public class SmartAuto extends LinearOpMode {
         Pose best = null;
         double bestCost = Double.MAX_VALUE;
         if (goodShotFrom(from.x(), from.y(), cell)) {
-            best = from;
+            best = turretReaches(from, cell) ? from : new Pose(from.x(), from.y(), Math.atan2(c[1] - from.y(), c[0] - from.x()));
             bestCost = next == null ? 0 : drive.estimateSec(from, next) - AutoDrive.SETTLE_SEC;
             bestCost += shotPenalty(from.x(), from.y(), c);
         }
         for (double x = FieldMap.WALL_MARGIN_IN; x <= 144 - FieldMap.WALL_MARGIN_IN; x += SPOT_GRID_IN) {
             for (double y = FieldMap.WALL_MARGIN_IN; y <= 144 - FieldMap.WALL_MARGIN_IN; y += SPOT_GRID_IN) {
                 if (!goodShotFrom(x, y, cell)) continue;
-                double h = next != null ? Math.atan2(next.y() - y, next.x() - x) : Math.atan2(c[1] - y, c[0] - x);
-                Pose p = new Pose(x, y, h);
+                // Face the hive: the turret only reaches 45 deg left and 25 deg right.
+                Pose p = new Pose(x, y, Math.atan2(c[1] - y, c[0] - x));
                 double cost = drive.estimateSec(from, p) + (next == null ? 0 : drive.estimateSec(p, next))
                         + shotPenalty(x, y, c);
                 if (cost < bestCost) { bestCost = cost; best = p; }
             }
         }
         return best != null ? best : map.shootSpot(cell, false);
+    }
+
+    /** Can the turret point at this cell from pose p without going near the ends of its range? */
+    private boolean turretReaches(Pose p, Cell cell) {
+        double[] c = map.cellPosition(cell);
+        double rel = Math.toDegrees(Math.atan2(c[1] - p.y(), c[0] - p.x()) - p.heading());
+        rel = Math.toDegrees(Math.atan2(Math.sin(Math.toRadians(rel)), Math.cos(Math.toRadians(rel))));   // + = left
+        return rel < Turret.MAX_ANGLE_DEG - TURRET_REACH_MARGIN_DEG && rel > Turret.MIN_ANGLE_DEG + TURRET_REACH_MARGIN_DEG;
     }
 
     /** Extra cost in seconds for a worse shot: off the ideal distance, or from the side of the hive. */
@@ -1215,6 +1274,7 @@ public class SmartAuto extends LinearOpMode {
 
     private void showTelemetry(boolean pedro) {
         telemetry.addData("Doing", why);
+        if (parkReason != null) telemetry.addData("Parked because", parkReason);
         telemetry.addData("Step", "%s for %.1f s", step, stepTimer.seconds());
         telemetry.addData("Time left", pedro
                 ? String.format(Locale.US, "%.1f s (parking takes %.1f s)", timeLeft(), parkCost())

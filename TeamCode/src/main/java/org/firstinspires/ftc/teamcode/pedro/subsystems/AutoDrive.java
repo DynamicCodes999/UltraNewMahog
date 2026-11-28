@@ -141,7 +141,9 @@ public class AutoDrive {
         this.target = target;
         this.passThrough = passThrough;
         Pose from = follower.pose();
-        driveStartDist = from.distance(target);
+        // Only full-speed drives teach the average speed. Slow creeps into a flower would make
+        // every later trip look too long, so the auto would park early.
+        driveStartDist = power >= maxPower - 1e-6 ? from.distance(target) : 0;
         long t0 = System.nanoTime();
         List<Zone> hard = obstacles();
         List<Zone> safeObs = new ArrayList<>(hard);
