@@ -312,6 +312,7 @@ public class drivetest extends LinearOpMode {
             // (setting a motor twice in one loop makes it stutter)
             boolean launcherOn = false;
             double intakePower = 0;
+            boolean intakeMax = false;  // true = full power (shooting), not the INTAKE_RPM speed
             double feederPower = 0;
             boolean feederSlow = false; // true = run feeder at FEEDER_INTAKE_RPM
 
@@ -320,6 +321,7 @@ public class drivetest extends LinearOpMode {
                 intakePower = SPINUP_INTAKE_POWER;
                 if (gateOpen || gate == null) {
                     feederPower = SPINUP_FEEDER_POWER;  // gate open: push the balls up to the launcher
+                    intakeMax = true;                   // ...with the intake at full power too
                 } else {
                     feederSlow = true;                  // gate closed: just stage the balls against it
                 }
@@ -356,7 +358,8 @@ public class drivetest extends LinearOpMode {
             } else {
                 launcherMotor.setVelocity(LAUNCHER_TARGET_RPM * LAUNCHER_TICKS_PER_REV / 60.0); // PIDF hold
             }
-            intakeMotor.setVelocity(intakePower * INTAKE_TICKS_PER_SEC); // intakePower 1.0 = INTAKE_RPM
+            if (intakeMax && !ejecting && intakePower > 0) intakeMotor.setPower(1.0);   // shooting: max speed
+            else intakeMotor.setVelocity(intakePower * INTAKE_TICKS_PER_SEC); // intakePower 1.0 = INTAKE_RPM
             if (ejecting) {
                 feederMotor.setVelocity(-EJECT_POWER * INTAKE_TICKS_PER_SEC); // same speed as intake, reversed
             } else if (feederSlow) {

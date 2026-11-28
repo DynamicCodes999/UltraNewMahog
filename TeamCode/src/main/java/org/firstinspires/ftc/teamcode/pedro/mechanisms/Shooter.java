@@ -28,6 +28,7 @@ public class Shooter {
     // Intake
     public static double INTAKE_TICKS_PER_REV = 145.1;
     public static double INTAKE_RPM = 500;
+    public static double INTAKE_SHOOT_POWER = 1.0;   // while shooting: full power
     // Feeder
     public static double FEEDER_TICKS_PER_REV = 145.1;
     public static double FEEDER_STAGE_RPM = 225;     // while intaking: stage balls under the gate
@@ -169,7 +170,7 @@ public class Shooter {
             intake.setVelocity(-intakeTps);
             feeder.setVelocity(-intakeTps);
         } else if (isFeeding()) {
-            intake.setVelocity(intakeTps);
+            intake.setPower(INTAKE_SHOOT_POWER);   // shooting: both at max
             feeder.setPower(FEEDER_SHOOT_POWER);
         } else if (intaking) {
             intake.setVelocity(intakeTps);
