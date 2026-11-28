@@ -564,7 +564,7 @@ public class SmartAuto extends LinearOpMode {
             }
             if (plan == IfShotBlocked.SKIP) { shotDone("shot blocked, skipping it with " + balls.balls() + " balls"); return; }
             // Shoot anyway (or the backup was blocked too): aim from odometry.
-            if (turret.getState() == Turret.State.ODOMETRY && shooter.isAtSpeed()) {
+            if (turret.getState() == Turret.State.ODOMETRY && shooter.isReadyToFeed()) {
                 forceFire = true;
                 why = "shot blocked, aiming from odometry and firing";
             }
@@ -572,7 +572,7 @@ public class SmartAuto extends LinearOpMode {
 
         // Start firing only when everything is ready. Once started, only a tipping hive pauses it.
         if (!firing) {
-            if (readyToFire() || (forceFire && shooter.isAtSpeed())) {
+            if (readyToFire() || (forceFire && shooter.isReadyToFeed())) {
                 firing = true;
                 balls.resetShotTimer();
                 if (volleyStartBalls < 0) volleyStartBalls = balls.balls();
@@ -862,7 +862,7 @@ public class SmartAuto extends LinearOpMode {
             aimed = Math.abs(err) < BLIND_AIM_TOL_DEG && Math.abs(follower.velocity().omega) < 0.15;
             why = "camera lost and no turret encoder, turning the robot to the " + upCell() + " cell";
         }
-        if (aimed && shooter.isAtSpeed() && !forceFire) {
+        if (aimed && shooter.isReadyToFeed() && !forceFire) {
             forceFire = true;
             note("camera lost, aimed from odometry, firing");
         }
@@ -1185,7 +1185,7 @@ public class SmartAuto extends LinearOpMode {
                 return goodShotFrom(follower.pose().x(), follower.pose().y(), upCell());
             return drive.arrived() && follower.velocity().linSpeed() < PRETEND_SETTLED_SPEED;
         }
-        return tracker.isShotAllowed() && turret.isSteadyOnTarget() && shooter.isAtSpeed();
+        return tracker.isShotAllowed() && turret.isSteadyOnTarget() && shooter.isReadyToFeed();
     }
 
     /** 3 for the first tip (the up cell starts with 3 nectar), 8 after that. */

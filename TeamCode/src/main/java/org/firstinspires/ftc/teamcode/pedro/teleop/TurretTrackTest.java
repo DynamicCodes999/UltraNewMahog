@@ -193,7 +193,7 @@ public class TurretTrackTest extends LinearOpMode {
             } else if (!triggerHeld || !shooter.isSpinning()) {
                 shooting = false;
             } else if (!shooting) {
-                shooting = okToShoot && shooter.isAtSpeed();   // start only when everything is ready
+                shooting = okToShoot && shooter.isReadyToFeed();   // start only when everything is ready
             } else if (hiveUnsafe) {
                 shooting = false;                              // tipping, or aiming at the down cell
             }                                                  // otherwise keep firing without pausing
@@ -219,14 +219,14 @@ public class TurretTrackTest extends LinearOpMode {
             if (!locked && wasLocked) gamepad1.rumble(600);
             wasLocked = locked;
 
-            if (okToShoot && shooter.isAtSpeed()) gamepad1.setLedColor(0, 255, 0, Gamepad.LED_DURATION_CONTINUOUS);
+            if (okToShoot && shooter.isReadyToFeed()) gamepad1.setLedColor(0, 255, 0, Gamepad.LED_DURATION_CONTINUOUS);
             else if (tracker.hasTarget()) gamepad1.setLedColor(255, 200, 0, Gamepad.LED_DURATION_CONTINUOUS);
             else gamepad1.setLedColor(255, 0, 0, Gamepad.LED_DURATION_CONTINUOUS);
 
             // ---- Telemetry ----
             String block = tracker.shotBlockReason();
             if (block == null && !turret.isSteadyOnTarget()) block = "not centered and steady yet";
-            if (block == null && shooter.isSpinning() && !shooter.isAtSpeed()) block = "launcher spinning up";
+            if (block == null && shooter.isSpinning() && !shooter.isReadyToFeed()) block = "launcher spinning up";
             if (block == null && !shooter.isSpinning()) block = "launcher off (LT)";
             // One status line first, in plain words.
             String status;
@@ -251,7 +251,7 @@ public class TurretTrackTest extends LinearOpMode {
             telemetry.addData("Tags", (alliance == Alliance.RED ? "RED" : "BLUE") + ". X blue, B red. A tracking on/off");
             telemetry.addLine();
             telemetry.addData("Shoot", shooting ? (force ? "forced" : "firing")
-                    : (okToShoot && shooter.isAtSpeed()) ? "ready" : "not ready, " + block);
+                    : (okToShoot && shooter.isReadyToFeed()) ? "ready" : "not ready, " + block);
             telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !shooter.isSpinning() ? "off (LT)" : shooter.isAtSpeed() ? "at speed" : "spinning up",
                     shooter.getLauncherRpm(), targetRpm);
             telemetry.addData("Distance", Double.isNaN(distance) ? "unknown" : String.format(java.util.Locale.US, "%.0f in", distance));

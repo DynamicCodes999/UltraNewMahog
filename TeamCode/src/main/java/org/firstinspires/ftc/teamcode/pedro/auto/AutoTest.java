@@ -264,12 +264,8 @@ public class AutoTest extends LinearOpMode {
     public static double TURRET_LEFT_LIMIT_DEG = 45, TURRET_RIGHT_LIMIT_DEG = 25;
     /** Launcher alone for at least this long before the gate opens and the feeder and intake push balls. */
     public static double SPIN_UP_SEC = 1.0;
-    /** After it reaches speed, stay at speed this much longer before the gate opens (same as drivetest). */
-    public static double AT_SPEED_EXTRA_SEC = 1.0;
     /** Fire anyway if the launcher still isn't at speed after this long (and say so). */
-    public static double SPIN_UP_MAX_SEC = 4.0;
-    /** Loops in a row at speed before firing (same as drivetest). */
-    public static int AT_SPEED_LOOPS = 3;
+    public static double SPIN_UP_MAX_SEC = 5.0;
     /** With the camera on the hive, wait up to this long for the turret to settle on the cell. */
     public static double AIM_WAIT_SEC = 1.0;
     /** A volley is over once no new shot comes for this long after the last one. */
@@ -358,11 +354,10 @@ public class AutoTest extends LinearOpMode {
         ElapsedTime clock = new ElapsedTime();
         ElapsedTime phaseTimer = new ElapsedTime();
         ElapsedTime spinTimer = new ElapsedTime();   // how long the launcher has been on
-        ElapsedTime atSpeedTimer = new ElapsedTime();   // how long it has been at speed
         int i = 0;
         Phase phase = Phase.DRIVING;
         boolean launcherOn = false, intakeOn = false;
-        int atSpeedLoops = 0, volleyStartShots = 0, pickupStartGrabs = 0;
+        int volleyStartShots = 0, pickupStartGrabs = 0;
         String status = "starting", note = "";
         boolean waitingForA = false;
         boolean started = false;
@@ -385,7 +380,6 @@ public class AutoTest extends LinearOpMode {
                 switch (step.job) {
                     case SHOOT:
                         if (!launcherOn) { launcherOn = true; spinTimer.reset(); }
-                        atSpeedLoops = 0;
                         phase = Phase.SPINNING_UP;
                         break;
                     case DRIVE:
@@ -438,14 +432,15 @@ public class AutoTest extends LinearOpMode {
                     break;
                 }
                 case SPINNING_UP: {
-                    atSpeedLoops = shooter.isAtSpeed() ? atSpeedLoops + 1 : 0;
-                    if (atSpeedLoops == 1) atSpeedTimer.reset();
-                    boolean ready = spinTimer.seconds() >= SPIN_UP_SEC && atSpeedLoops >= AT_SPEED_LOOPS
-                            && atSpeedTimer.seconds() >= AT_SPEED_EXTRA_SEC;
+                    // Shooter waits 2 s at speed before the gate may open (Shooter.GATE_OPEN_WAIT_SEC).
+                    boolean ready = spinTimer.seconds() >= SPIN_UP_SEC && shooter.isReadyToFeed();
                     boolean tooLong = spinTimer.seconds() > SPIN_UP_MAX_SEC;
                     status = String.format(Locale.US, "spinning up the launcher (%.1f s)", spinTimer.seconds());
                     if (ready || tooLong) {
-                        if (tooLong && !ready) note = String.format(Locale.US, "launcher only reached %.0f RPM, firing anyway", shooter.getLauncherRpm());
+                        if (tooLong && !ready) {
+                            note = String.format(Locale.US, "launcher only reached %.0f RPM, firing anyway", shooter.getLauncherRpm());
+                            shooter.skipWarmUp();
+                        }
                         phaseTimer.reset();
                         phase = Phase.AIMING;
                     }

@@ -20,10 +20,10 @@ import com.qualcomm.robotcore.util.Range;
  *   Sticks             drive / strafe / turn
  *   Dpad L/R (tap)     turret small step; turret stays locked otherwise
  *   Right bumper       intake toggle (feeder runs slow to stage balls)
- *   Left trigger       launch sequence toggle: gate closes, launcher spins up,
- *                      gate opens by itself once the launcher is at speed
+ *   Left trigger       launch sequence toggle: gate closed, launcher spins up, gate opens
+ *                      2 s after the launcher is at speed. Pressing it again keeps the gate
+ *                      open 1 more second (so the last ball gets out), then closes it and stops.
  *   Y (tap)            gate open / closed (manual test)
- *   Dpad up/down (tap) gate tuning: nudge the CURRENT gate position (closed or open) by a tiny step
  *   Hold X             intake only
  *   Hold B             feeder only
  *   Hold A             launcher only
@@ -102,20 +102,16 @@ public class drivetest extends LinearOpMode {
     private boolean lastLeftTrigger = false;
 
     // Gate ("gate" in the hub config): regular position servo, a small stick that blocks
-    // the balls from going up into the launcher/turret.
-    // TUNE on the robot: Y flips closed/open, dpad up/down nudges whichever one it's at by
-    // GATE_STEP. Telemetry shows both numbers: copy them into GATE_CLOSED_POS / GATE_OPEN_POS.
+    // the balls from going up into the launcher/turret. It only ever goes to these two spots.
     private Servo gate;                                        // null if not in the config
     private static final double GATE_CLOSED_POS = 0.2;      //  0.3
     private static final double GATE_OPEN_POS = 0.09;         // 0.09
-    private static final double GATE_STEP = 0.01;              // one dpad tap (~2-3 deg); hold dpad to keep going
-    private static final double GATE_REPEAT_SEC = 0.2;         // while dpad is held, one more step this often
-    private final ElapsedTime gateRepeatTimer = new ElapsedTime();
-    private double gateClosedPos = GATE_CLOSED_POS, gateOpenPos = GATE_OPEN_POS;   // live-tuned copies
-    private boolean lastDpadUp = false, lastDpadDown = false;
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
-    private static final double GATE_EXTRA_WAIT_SEC = 1.0;     // ...then stay at speed this much longer before the gate opens
+    private static final double GATE_EXTRA_WAIT_SEC = 2.0;     // ...then this much longer before the gate opens (was 1.0)
+    private static final double GATE_CLOSE_DELAY_SEC = 1.0;    // after the launch is turned off, stay open this long
     private final ElapsedTime atSpeedTimer = new ElapsedTime();
+    private final ElapsedTime stopTimer = new ElapsedTime();
+    private boolean stopping = false;                          // launch turned off, gate still open for the last ball
     private boolean gateOpen = false;
     private boolean gateOpenedThisLaunch = false;              // auto-open happens once per launch
     private int atSpeedLoops = 0;
@@ -173,7 +169,7 @@ public class drivetest extends LinearOpMode {
         telemetry.addLine("Left trigger: shoot on/off. Right bumper: intake on/off.");
         telemetry.addLine("Hold left bumper to spit balls out.");
         telemetry.addLine("Dpad left/right: nudge the turret.");
-        telemetry.addLine("Y: open/close the gate. Dpad up/down: adjust the gate.");
+        telemetry.addLine("Y: open/close the gate.");
         telemetry.addLine("Hold A, B or X to run only the launcher, feeder or intake.");
         telemetry.update();
 
@@ -260,13 +256,28 @@ public class drivetest extends LinearOpMode {
             // Launcher spin-up: press left trigger to toggle
             boolean leftTrigger = gamepad1.left_trigger > 0.5;
             if (leftTrigger && !lastLeftTrigger) {
-                launching = !launching;
                 gamepad1.rumble(200);
-                gateOpen = false;                // start AND stop of a launch: gate is closed
+                if (!launching) {                // start: gate closed, spin up
+                    launching = true;
+                    stopping = false;
+                    gateOpen = false;
+                    gateOpenedThisLaunch = false;
+                    atSpeedLoops = 0;
+                } else if (gateOpen && !stopping) {
+                    stopping = true;             // stop: keep shooting 1 more second, then close
+                    stopTimer.reset();
+                } else if (!gateOpen) {
+                    launching = false;           // stopped before the gate ever opened
+                }
+            }
+            lastLeftTrigger = leftTrigger;
+            if (stopping && stopTimer.seconds() >= GATE_CLOSE_DELAY_SEC) {
+                stopping = false;
+                launching = false;
+                gateOpen = false;
                 gateOpenedThisLaunch = false;
                 atSpeedLoops = 0;
             }
-            lastLeftTrigger = leftTrigger;
 
             double launcherRpm = Math.abs(launcherMotor.getVelocity()) * 60.0 / LAUNCHER_TICKS_PER_REV;
             boolean launcherAtSpeed = Math.abs(launcherRpm - LAUNCHER_TARGET_RPM) < LAUNCHER_TOLERANCE_RPM;
@@ -286,22 +297,7 @@ public class drivetest extends LinearOpMode {
                 gateOpenedThisLaunch = true;
                 gamepad1.rumble(100);
             }
-            // Gate tuning: dpad up/down nudges the position the gate is at right now
-            // (tap = one step, hold = keeps stepping; works on either gamepad)
-            boolean dpadUp = gamepad1.dpad_up || gamepad2.dpad_up;
-            boolean dpadDown = gamepad1.dpad_down || gamepad2.dpad_down;
-            double nudge = 0;
-            boolean newPress = (dpadUp && !lastDpadUp) || (dpadDown && !lastDpadDown);
-            if (newPress || ((dpadUp || dpadDown) && gateRepeatTimer.seconds() > GATE_REPEAT_SEC)) {
-                nudge = dpadUp ? GATE_STEP : -GATE_STEP;
-                gateRepeatTimer.reset();
-                gamepad1.rumble(50);
-            }
-            lastDpadUp = dpadUp;
-            lastDpadDown = dpadDown;
-            if (gateOpen) gateOpenPos = Range.clip(gateOpenPos + nudge, 0, 1);
-            else gateClosedPos = Range.clip(gateClosedPos + nudge, 0, 1);
-            if (gate != null) gate.setPosition(gateOpen ? gateOpenPos : gateClosedPos);
+            if (gate != null) gate.setPosition(gateOpen ? GATE_OPEN_POS : GATE_CLOSED_POS);
 
             // Work out what each motor should do, then set each one only once per loop
             // (setting a motor twice in one loop makes it stutter)
@@ -362,6 +358,7 @@ public class drivetest extends LinearOpMode {
 
             String doing;
             if (ejecting) doing = "spitting balls out";
+            else if (stopping) doing = "shooting the last ball, then closing the gate";
             else if (launching) doing = gateOpen ? "shooting" : "spinning up the launcher";
             else if (intaking) doing = "intaking";
             else doing = "driving";
@@ -379,10 +376,14 @@ public class drivetest extends LinearOpMode {
             if (gate == null) {
                 telemetry.addData("Gate", "not in the config");
             } else {
-                telemetry.addData("Gate", "%s (%.3f)", gateOpen ? "open, balls go up" : "closed",
-                        gateOpen ? gateOpenPos : gateClosedPos);
-                telemetry.addData("Gate settings", "closed %.3f, open %.3f (copy into the code after tuning)",
-                        gateClosedPos, gateOpenPos);
+                String wait = "";
+                if (launching && !gateOpen) {
+                    wait = atSpeedLoops >= GATE_AT_SPEED_LOOPS
+                            ? String.format(java.util.Locale.US, ", opens in %.1f s", Math.max(0, GATE_EXTRA_WAIT_SEC - atSpeedTimer.seconds()))
+                            : ", opens 2 s after the launcher is at speed";
+                }
+                telemetry.addData("Gate", "%s (%.2f)%s", gateOpen ? "open, balls go up" : "closed",
+                        gateOpen ? GATE_OPEN_POS : GATE_CLOSED_POS, wait);
             }
             telemetry.addLine();
 

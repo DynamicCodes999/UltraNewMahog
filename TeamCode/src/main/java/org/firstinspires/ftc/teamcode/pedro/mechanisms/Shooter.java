@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
@@ -36,8 +37,12 @@ public class Shooter {
     public static double LAUNCHER_P = 65.0, LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
     public static double BOOST_BELOW_RPM = 100;      // full power when this far below target
     public static double AT_SPEED_TOLERANCE_RPM = 150;
-    // Gate (same numbers as drivetest)
+    // Gate (same numbers and timing as drivetest)
     public static double GATE_CLOSED_POS = 0.2, GATE_OPEN_POS = 0.09;
+    /** The gate first opens only once the launcher has been at speed this long since it was turned on. */
+    public static double GATE_OPEN_WAIT_SEC = 2.0;
+    /** After feeding stops, the gate (and feeder and launcher) stay on this much longer for the last ball. */
+    public static double GATE_CLOSE_DELAY_SEC = 1.0;
 
     private final DcMotorEx intake, feeder, launcher;
     private final Servo gate;   // null if it's not in the config
@@ -45,6 +50,10 @@ public class Shooter {
     private boolean intaking = false, ejecting = false, spinning = false, feeding = false;
     private double targetRpm = 2450;
     private boolean boosting = false;
+    private boolean warmedUp = false, wasAtSpeed = false;
+    private boolean gateOpen = false, closing = false;   // closing: volley over, gate open 1 more second
+    private final ElapsedTime atSpeedTimer = new ElapsedTime();
+    private final ElapsedTime closeTimer = new ElapsedTime();
     /** When false (pretend mode), every motor stays at 0 power. */
     private boolean outputsEnabled = true;
 
@@ -74,16 +83,26 @@ public class Shooter {
     }
 
     public boolean hasGate() { return gate != null; }
-    /** The gate is open only while feeding balls into the launcher. */
+    /** The gate is open only while feeding balls into the launcher (and 1 s after, for the last ball). */
     public boolean isGateOpen() { return isFeeding(); }
 
     public void setIntaking(boolean on) { intaking = on; }
     public void setEjecting(boolean on) { ejecting = on; }
     public void setSpinning(boolean on) { spinning = on; }
-    public boolean isSpinning() { return spinning; }
-    /** Push balls into the launcher (feeder + intake). Only happens while spinning. */
+    /** True while the launcher runs, including the last second after a volley while the gate is still open. */
+    public boolean isSpinning() { return spinning || closing; }
+    /**
+     * Push balls into the launcher (feeder + intake, gate open). Waits until the launcher has been
+     * at speed for GATE_OPEN_WAIT_SEC after it was turned on, then keeps going GATE_CLOSE_DELAY_SEC
+     * after this is turned off, so the gate opens once and closes once per volley.
+     */
     public void setFeeding(boolean on) { feeding = on; }
-    public boolean isFeeding() { return feeding && spinning; }
+    public boolean isFeeding() { return gateOpen; }
+    /** The launcher has been at speed long enough for the gate to open. Use this to decide when to start a volley. */
+    public boolean isReadyToFeed() { return warmedUp && isAtSpeed(); }
+    /** Open the gate on the next feed even if the launcher never settled (it took too long). */
+    public void skipWarmUp() { if (isSpinning()) warmedUp = true; }
+
     public void setTargetRpm(double rpm) { targetRpm = rpm; }
     public double getTargetRpm() { return targetRpm; }
 
@@ -100,7 +119,7 @@ public class Shooter {
     public double getIntakeRpm() { return Math.abs(intake.getVelocity()) * 60.0 / INTAKE_TICKS_PER_REV; }
 
     public boolean isAtSpeed() {
-        return spinning && Math.abs(getLauncherRpm() - targetRpm) < AT_SPEED_TOLERANCE_RPM;
+        return isSpinning() && Math.abs(getLauncherRpm() - targetRpm) < AT_SPEED_TOLERANCE_RPM;
     }
 
     /** Turns every motor output off, for pretend mode. */
@@ -109,6 +128,25 @@ public class Shooter {
 
     /** Call once per loop. Each motor gets one command per loop so it doesn't stutter. */
     public void update() {
+        // Gate timing: warm up once per launcher start, then one open and one close per volley.
+        boolean atSpeedNow = Math.abs(getLauncherRpm() - targetRpm) < AT_SPEED_TOLERANCE_RPM;
+        if (!isSpinning()) { warmedUp = false; wasAtSpeed = false; }
+        else if (!warmedUp) {
+            if (atSpeedNow && !wasAtSpeed) atSpeedTimer.reset();
+            wasAtSpeed = atSpeedNow;
+            if (atSpeedNow && atSpeedTimer.seconds() >= GATE_OPEN_WAIT_SEC) warmedUp = true;
+        }
+        if (feeding && isSpinning() && warmedUp) {
+            gateOpen = true;
+            closing = false;
+        } else if (gateOpen && !closing) {
+            closing = true;                 // volley over: stay open 1 more second, then close
+            closeTimer.reset();
+        }
+        if (closing && closeTimer.seconds() >= GATE_CLOSE_DELAY_SEC) {
+            closing = false;
+            gateOpen = false;
+        }
         if (gate != null) gate.setPosition(outputsEnabled && isFeeding() ? GATE_OPEN_POS : GATE_CLOSED_POS);
         if (!outputsEnabled) {
             intake.setPower(0);
@@ -120,8 +158,9 @@ public class Shooter {
 
         // Launcher
         double rpm = getLauncherRpm();
-        boosting = spinning && rpm < targetRpm - BOOST_BELOW_RPM;
-        if (!spinning) launcher.setVelocity(0);
+        boolean launcherOn = isSpinning();
+        boosting = launcherOn && rpm < targetRpm - BOOST_BELOW_RPM;
+        if (!launcherOn) launcher.setVelocity(0);
         else if (boosting) launcher.setPower(1.0);
         else launcher.setVelocity(targetRpm * LAUNCHER_TICKS_PER_REV / 60.0);
 
@@ -143,6 +182,7 @@ public class Shooter {
 
     public void stop() {
         intaking = ejecting = spinning = feeding = false;
+        gateOpen = closing = warmedUp = wasAtSpeed = false;
         if (gate != null) gate.setPosition(GATE_CLOSED_POS);
         intake.setPower(0);
         feeder.setPower(0);
@@ -151,7 +191,7 @@ public class Shooter {
 
     public void addTelemetry(Telemetry telemetry) {
         telemetry.addData("Launcher", "%s, %.0f of %.0f RPM%s",
-                !spinning ? "off" : isAtSpeed() ? "at speed" : "spinning up",
+                !isSpinning() ? "off" : isAtSpeed() ? (warmedUp ? "at speed" : "at speed, settling before the gate opens") : "spinning up",
                 getLauncherRpm(), targetRpm, boosting ? ", boost" : "");
         telemetry.addData("Intake", ejecting ? "ejecting" : isFeeding() ? "feeding (shooting)"
                 : intaking ? "intaking" : "off");
