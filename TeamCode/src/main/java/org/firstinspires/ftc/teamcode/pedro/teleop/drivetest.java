@@ -51,7 +51,7 @@ public class drivetest extends LinearOpMode {
     private static final double TURRET_HOLD_KP = 0.02;   // hold strength, power per degree (was 0.01, too weak)
     private static final double TURRET_HOLD_KS = 0.05;   // min power to move
     private static final double TURRET_HOLD_DEADBAND = 1.0; // degrees
-    private static final double TURRET_HOLD_MAX = 0.7;
+    private static final double TURRET_HOLD_MAX = 0.9;
     // The hold only gives up if pushing for half a second makes it this much further off (pushing
     // the wrong way). Being knocked far off by turning is fine, it pushes back.
     private static final double TURRET_WRONG_WAY_DEG = 20;

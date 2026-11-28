@@ -19,18 +19,20 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
 /**
  * Drive around while the turret locks onto our hive, and shoot. Everything is on gamepad 1.
  *
- * In INIT: X for blue, B for red. The turret has to face straight forward when you press INIT,
- * unless an auto just ran.
+ * The one turret test. Point the turret straight forward, pick red or blue, press start. The
+ * turret first makes a small test move (about 5 deg left and back) to check its encoder, then
+ * aims at the hive.
  *
  *   Left stick       drive and strafe       Right stick X   turn
+ *   X / B            blue / red tags (any time)
+ *   A                turret tracking on / off
  *   Dpad left/right  move the turret by hand (tracking takes over when you let go)
  *   Right bumper     intake on/off
  *   Left bumper      hold to eject
  *   Left trigger     launcher on/off (speed follows the distance)
  *   Right trigger    hold to shoot (waits until it's safe and at speed, then fires everything)
  *   Y                hold to force a shot (skips the safety checks)
- *   Dpad up/down     last shot was short/long (changes the RPM at that distance)
- *   A                save the shot table
+ *   Dpad up/down     last shot was short/long (changes the RPM at that distance, saved right away)
  *
  * Gamepad light: green is ready to shoot, yellow sees our hive, red sees no tags.
  */
@@ -48,6 +50,7 @@ public class TurretTrackTest extends LinearOpMode {
 
     private static String turretWord(Turret.State s) {
         switch (s) {
+            case CHECKING: return "checking its encoder";
             case LOCKED: return "locked on";
             case COAST: return "lost the tags, coasting";
             case ODOMETRY: return "aiming from odometry";
@@ -94,15 +97,13 @@ public class TurretTrackTest extends LinearOpMode {
             tracker.update();
             motion.update();
 
-            telemetry.addLine("Turret track test is ready. X for blue, B for red (also works after start).");
             telemetry.addLine(fromAuto ? "Starting where the auto ended. Don't move the turret by hand."
-                    : "Point the turret straight forward.");
+                    : "Point the turret straight forward, then press start.");
+            telemetry.addLine("At start it makes a small test move to check its encoder.");
             telemetry.addLine();
-            telemetry.addData("Looking at", (alliance == Alliance.RED ? "RED tags only (30-37)" : "BLUE tags only (38-45)"));
-            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found, direction gets checked as it moves" : "NOT FOUND, angles are guesses");
+            telemetry.addData("Tags", (alliance == Alliance.RED ? "RED (30-37)" : "BLUE (38-45)") + ". X blue, B red");
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED"
-                    : tracker.hasTarget() ? "sees the " + tracker.getTargetCell() + " cell" : "no tags in view");
-            telemetry.addData("Heading from", motion.headingSource());
+                    : tracker.hasTarget() ? "sees the hive" : "no tags in view");
             telemetry.update();
         }
 
@@ -114,6 +115,7 @@ public class TurretTrackTest extends LinearOpMode {
         }
 
         boolean wasLocked = false;
+        boolean tracking = true;
         double distance = Double.NaN;          // smoothed horizontal distance to the target cell
         String distanceSource = "none";
         ElapsedTime sinceCameraDistance = new ElapsedTime();
@@ -142,6 +144,8 @@ public class TurretTrackTest extends LinearOpMode {
             rightFront.setPower(y - x - turn);
             rightBack.setPower(y + x - turn);
 
+            if (gamepad1.aWasPressed()) tracking = !tracking;
+            turret.setTrackingEnabled(tracking);
             double manual = 0;
             if (gamepad1.dpad_left) manual = -MANUAL_TURRET_POWER;
             else if (gamepad1.dpad_right) manual = MANUAL_TURRET_POWER;
@@ -204,13 +208,14 @@ public class TurretTrackTest extends LinearOpMode {
             double learnAt = Double.isNaN(lastShotDistance) ? shotDistance : lastShotDistance;
             if (gamepad1.dpadUpWasPressed() && !Double.isNaN(learnAt)) {
                 table.shotWasShort(learnAt);
+                table.save();
                 lastLearn = String.format(java.util.Locale.US, "short from %.0f in, added %.0f RPM", learnAt, ShotTable.STEP_RPM);
             }
             if (gamepad1.dpadDownWasPressed() && !Double.isNaN(learnAt)) {
                 table.shotWasLong(learnAt);
+                table.save();
                 lastLearn = String.format(java.util.Locale.US, "long from %.0f in, took off %.0f RPM", learnAt, ShotTable.STEP_RPM);
             }
-            if (gamepad1.aWasPressed()) { table.save(); lastLearn = "table saved"; gamepad1.rumble(300); }
 
             if (locked && !wasLocked) gamepad1.rumble(150);
             if (!locked && wasLocked) gamepad1.rumble(600);
@@ -225,18 +230,28 @@ public class TurretTrackTest extends LinearOpMode {
             if (block == null && !turret.isSteadyOnTarget()) block = "not centered and steady yet";
             if (block == null && shooter.isSpinning() && !shooter.isAtSpeed()) block = "launcher spinning up";
             if (block == null && !shooter.isSpinning()) block = "launcher off (LT)";
-            if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED: " + turret.safetyStop());
+            // One status line first, in plain words.
+            String status;
+            if (turret.safetyStop() != null) status = "TURRET STOPPED: " + turret.safetyStop();
+            else if (turret.isChecking()) status = "Checking the turret encoder (small test move)...";
+            else if (!tracking) status = "Tracking OFF. Press A to turn it on.";
+            else if (!tracker.hasTarget()) status = "NO TAGS in view. Holding still.";
+            else if (turret.isSteadyOnTarget()) status = "LOCKED ON.";
+            else if (turret.atRangeLimit()) status = "Hive is past the turret's range.";
+            else status = "Turning to the tags.";
+            telemetry.addLine(status);
             if (turret.encoderNote() != null) telemetry.addLine(turret.encoderNote());
-            else if (turret.atRangeLimit()) telemetry.addLine("Turret is at the end of its range.");
-            telemetry.addData("Looking at", (alliance == Alliance.RED ? "RED tags only (30-37)" : "BLUE tags only (38-45)") + ", X blue / B red");
-            telemetry.addData("Turret", "%s, at %.0f deg, %.1f deg off, encoder %s", turretWord(turret.getState()),
-                    turret.getAngleDeg(), turret.getErrorDeg(), turret.encoderDirection());
-            telemetry.addData("Camera", tracker.hasTarget() ? tracker.getTargetCell() + " cell (" + tracker.getUpCell() + " is up)" : "no tags");
-            telemetry.addData("Aim", tracker.hasTarget()
-                    ? String.format(java.util.Locale.US, "camera %.1f deg (this frame %.1f), %d tags, turret power %.2f",
-                        tracker.getAimTx(), tracker.getRawTx(), tracker.getTargetTagCount(), turret.getPower())
-                    : String.format(java.util.Locale.US, "no tags, turret power %.2f", turret.getPower()));
-            telemetry.addData("Robot turning", "%.0f deg/s (%s)", motion.getYawRateDegPerSec(), motion.headingSource());
+            telemetry.addLine();
+            if (tracker.hasTarget()) {
+                double tx = tracker.getAimTx();
+                telemetry.addData("Hive", "%.1f deg %s of the camera", Math.abs(tx), tx >= 0 ? "RIGHT" : "LEFT");
+            } else {
+                telemetry.addData("Hive", "not seen");
+            }
+            double ang = turret.getAngleDeg();
+            telemetry.addData("Turret", "%.0f deg %s of forward, power %.2f, encoder %s", Math.abs(ang), ang >= 0 ? "left" : "right",
+                    turret.getPower(), turret.encoderDirection());
+            telemetry.addData("Tags", (alliance == Alliance.RED ? "RED" : "BLUE") + ". X blue, B red. A tracking on/off");
             telemetry.addLine();
             telemetry.addData("Shoot", shooting ? (force ? "forced" : "firing")
                     : (okToShoot && shooter.isAtSpeed()) ? "ready" : "not ready, " + block);
