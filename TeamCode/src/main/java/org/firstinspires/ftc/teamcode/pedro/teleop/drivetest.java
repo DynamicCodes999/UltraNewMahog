@@ -72,12 +72,21 @@ public class drivetest extends LinearOpMode {
     private boolean intaking = false;
     private boolean lastRightBumper = false;
 
-    // Feeder: goBILDA 1150 RPM motor ("feeder"). Runs slow while intaking so the
-    // first ball rides up and sits under the gate; full speed during spin-up.
+    // Feeder: goBILDA 1150 RPM motor ("feeder"). While intaking it runs gently so the first ball
+    // rides up and sits under the gate, then it stops so it never shoves the ball into the gate.
+    // (It used to run on speed control: with a ball stuck at the gate, speed control keeps adding
+    // power up to full, and that pushed the gate servo backwards to a third spot.)
     private DcMotorEx feederMotor;
     private static final double FEEDER_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
-    private static final double FEEDER_INTAKE_RPM = 225;      // "stage the balls" speed (was 150, before that 100)
-    private static final double FEEDER_INTAKE_TICKS_PER_SEC = FEEDER_INTAKE_RPM * FEEDER_TICKS_PER_REV / 60.0;
+    private static final double FEEDER_STAGE_POWER = 0.3;     // gentle push while staging (fixed power, not speed control)
+    private static final double FEEDER_STALL_RPM = 60;        // slower than this = the ball is at the gate
+    private static final double FEEDER_STALL_SEC = 0.15;      // ...for this long, then the feeder stops
+    private final ElapsedTime feederRunTimer = new ElapsedTime();
+    private final ElapsedTime feederSlowTimer = new ElapsedTime();
+    private boolean feederWasStaging = false;
+    private boolean ballAtGate = false;                       // staged: feeder stays off until the gate opens
+    // The gate needs a moment to move, so the feeder never pushes a ball while it's moving.
+    private static final double GATE_MOVE_SEC = 0.25;
 
     // Launcher ("launcher"): goBILDA 6000 RPM motor (5203 1:1, 28 ticks/rev), velocity control.
     // Left trigger toggles the launch sequence: launcher, feeder and intake all start
@@ -105,18 +114,20 @@ public class drivetest extends LinearOpMode {
     // the balls from going up into the launcher/turret. It only ever goes to these two spots.
     private Servo gate;                                        // null if not in the config
     private static final double GATE_CLOSED_POS = 0.2;      //  0.3
-    private static final double GATE_OPEN_POS = 0.09;         // 0.09
+    private static final double GATE_OPEN_POS = 0.1;         // 0.09
     private static final int GATE_AT_SPEED_LOOPS = 3;          // launcher must be at speed this many loops in a row
     private static final double GATE_EXTRA_WAIT_SEC = 2.0;     // ...then this much longer before the gate opens (was 1.0)
     private static final double GATE_CLOSE_DELAY_SEC = 1.0;    // close once no ball has gone out for this long
     private static final double GATE_MIN_OPEN_SEC = 2.0;       // always stay open at least this long
     private static final double GATE_MAX_OPEN_SEC = 5.0;       // never stay open longer than this
-    private static final double BALL_DIP_RPM = 150;            // launcher this far below target = a ball went out
+    private static final double BALL_DIP_RPM = 150;
     private final ElapsedTime atSpeedTimer = new ElapsedTime();
     private final ElapsedTime openTimer = new ElapsedTime();
     private final ElapsedTime lastBallTimer = new ElapsedTime();
     private boolean wasDip = false;
     private int ballsOut = 0;
+    private boolean finishing = false;                         // volley over: feeder off, gate closes, then stop
+    private final ElapsedTime finishTimer = new ElapsedTime();
     private boolean gateOpen = false;
     private boolean gateOpenedThisLaunch = false;              // auto-open happens once per launch
     private int atSpeedLoops = 0;
@@ -264,10 +275,18 @@ public class drivetest extends LinearOpMode {
             boolean leftTrigger = gamepad1.left_trigger > 0.5;
             if (leftTrigger && !lastLeftTrigger) {
                 gamepad1.rumble(200);
-                launching = !launching;
-                gateOpen = false;
-                gateOpenedThisLaunch = false;
-                atSpeedLoops = 0;
+                if (launching && gateOpen && !finishing) {
+                    finishing = true;            // stop early, but still feeder first, then the gate
+                    finishTimer.reset();
+                } else if (!launching) {
+                    launching = true;
+                    finishing = false;
+                    gateOpen = false;
+                    gateOpenedThisLaunch = false;
+                    atSpeedLoops = 0;
+                } else if (!gateOpen) {
+                    launching = false;           // stopped before the gate opened
+                }
             }
             lastLeftTrigger = leftTrigger;
 
@@ -298,13 +317,20 @@ public class drivetest extends LinearOpMode {
                 wasDip = dip;
                 boolean noMoreBalls = openTimer.seconds() >= GATE_MIN_OPEN_SEC
                         && lastBallTimer.seconds() >= GATE_CLOSE_DELAY_SEC;
-                if (noMoreBalls || openTimer.seconds() >= GATE_MAX_OPEN_SEC) {
-                    launching = false;           // done: gate closed, everything stops
-                    gateOpen = false;
-                    gateOpenedThisLaunch = false;
-                    atSpeedLoops = 0;
-                    gamepad1.rumble(300);
+                if (!finishing && (noMoreBalls || openTimer.seconds() >= GATE_MAX_OPEN_SEC)) {
+                    finishing = true;            // feeder stops first, gate closes a moment later
+                    finishTimer.reset();
                 }
+            }
+            if (finishing && finishTimer.seconds() >= GATE_MOVE_SEC) {
+                gateOpen = false;                // feeder has stopped, nothing is pushing on the gate
+            }
+            if (finishing && finishTimer.seconds() >= 2 * GATE_MOVE_SEC) {
+                finishing = false;               // gate is closed: everything stops
+                launching = false;
+                gateOpenedThisLaunch = false;
+                atSpeedLoops = 0;
+                gamepad1.rumble(300);
             }
             if (gate != null) gate.setPosition(gateOpen ? GATE_OPEN_POS : GATE_CLOSED_POS);
 
@@ -313,20 +339,23 @@ public class drivetest extends LinearOpMode {
             boolean launcherOn = false;
             double intakePower = 0;
             double feederPower = 0;
-            boolean feederSlow = false; // true = run feeder at FEEDER_INTAKE_RPM
+            boolean feederSlow = false; // true = gentle staging push (stops once the ball is at the gate)
 
             if (launching) {
                 launcherOn = true;
-                intakePower = SPINUP_INTAKE_POWER;
-                if (gateOpen || gate == null) {
+                boolean gateFullyOpen = gateOpenedThisLaunch && openTimer.seconds() >= GATE_MOVE_SEC;
+                if (gate == null || (gateFullyOpen && !finishing)) {
+                    intakePower = SPINUP_INTAKE_POWER;
                     feederPower = SPINUP_FEEDER_POWER;  // gate open: push the balls up to the launcher
-                } else {
-                    feederSlow = true;                  // gate closed: just stage the balls against it
-                }
+                } else if (!finishing) {
+                    intakePower = SPINUP_INTAKE_POWER;  // spinning up: keep the balls in
+                    feederSlow = true;                  // gate closed: stage gently, never shove the gate
+                }                                       // finishing: feeder and intake off, gate closes
             } else if (intaking) {
                 intakePower = INTAKE_SPEED;
                 feederSlow = true;
             }
+            if (gateOpen) ballAtGate = false;           // the staged ball went up
 
             // Test buttons (hold): run one motor on its own, overrides the above
             if (gamepad1.a) {
@@ -360,13 +389,22 @@ public class drivetest extends LinearOpMode {
             if (ejecting) {
                 feederMotor.setVelocity(-EJECT_POWER * INTAKE_TICKS_PER_SEC); // same speed as intake, reversed
             } else if (feederSlow) {
-                feederMotor.setVelocity(FEEDER_INTAKE_TICKS_PER_SEC); // slow staging speed
+                // Gentle fixed power. Once the ball is at the gate the feeder slows right down: stop it.
+                if (!feederWasStaging) { feederRunTimer.reset(); feederSlowTimer.reset(); }
+                double feederRpm = Math.abs(feederMotor.getVelocity()) * 60.0 / FEEDER_TICKS_PER_REV;
+                if (feederRpm >= FEEDER_STALL_RPM) feederSlowTimer.reset();
+                if (feederRunTimer.seconds() > 0.3 && feederSlowTimer.seconds() > FEEDER_STALL_SEC) ballAtGate = true;
+                feederMotor.setPower(ballAtGate ? 0 : FEEDER_STAGE_POWER);
             } else {
                 feederMotor.setPower(feederPower);
             }
 
+            feederWasStaging = feederSlow && !ejecting;
+            if (ejecting || !intaking && !launching) ballAtGate = false;   // try staging again next time
+
             String doing;
             if (ejecting) doing = "spitting balls out";
+            else if (finishing) doing = "done shooting, closing the gate";
             else if (launching) doing = gateOpen ? "shooting, " + ballsOut + " out so far" : "spinning up the launcher";
             else if (intaking) doing = "intaking";
             else doing = "driving";
@@ -378,7 +416,8 @@ public class drivetest extends LinearOpMode {
             telemetry.addData("Launcher", "%.0f of %.0f RPM%s", launcherRpm, LAUNCHER_TARGET_RPM,
                     !launcherOn ? ", off" : boosting ? ", full power to catch up" : launcherAtSpeed ? ", at speed" : "");
             telemetry.addData("Intake", "%.0f of %.0f RPM", Math.abs(intakeMotor.getVelocity()) * 60.0 / INTAKE_TICKS_PER_REV, INTAKE_RPM);
-            telemetry.addData("Feeder", "%.0f RPM", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV);
+            telemetry.addData("Feeder", "%.0f RPM%s", feederMotor.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV,
+                    ballAtGate ? ", ball at the gate, feeder stopped" : "");
             telemetry.addLine();
 
             if (gate == null) {
