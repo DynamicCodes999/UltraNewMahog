@@ -54,7 +54,7 @@ import java.util.Map;
  *
  * Without Pedro (Constants.create() returns null) it only shoots the preloads from the start spot.
  */
-@Autonomous(name = "SmartAuto", group = "auto", preselectTeleOp = "TurretTrackTest")
+@Autonomous(name = "SmartAuto", group = "auto", preselectTeleOp = "drive")
 public class SmartAuto extends LinearOpMode {
 
     public static double AUTO_LENGTH_SEC = 30;
@@ -410,6 +410,7 @@ public class SmartAuto extends LinearOpMode {
 
     private void applyPlan(boolean pedro) {
         tracker.setAlliance(settings.alliance);
+        PoseStorage.alliance = settings.alliance;   // drive starts on the same alliance
         map = new FieldMap(settings.alliance);
         double[] hive = map.hiveCenter();
         turret.setHiveFieldPosition(hive[0], hive[1]);

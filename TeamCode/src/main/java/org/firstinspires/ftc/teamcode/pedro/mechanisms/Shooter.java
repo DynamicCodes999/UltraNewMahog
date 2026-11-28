@@ -83,6 +83,11 @@ public class Shooter {
         gate = g;
     }
 
+    /** Use different launcher PIDF numbers than the defaults above (drive uses drivetest's). */
+    public void setLauncherPidf(double p, double i, double d, double f) {
+        launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(p, i, d, f));
+    }
+
     public boolean hasGate() { return gate != null; }
     /** The gate is open only while feeding balls into the launcher (and 1 s after, for the last ball). */
     public boolean isGateOpen() { return isFeeding(); }

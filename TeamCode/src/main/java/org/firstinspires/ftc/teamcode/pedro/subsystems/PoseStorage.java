@@ -2,6 +2,8 @@ package org.firstinspires.ftc.teamcode.pedro.subsystems;
 
 import com.pedropathing.math.Pose;
 
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
+
 /**
  * Hands the auto's final position (and turret angle) to teleop.
  *
@@ -19,6 +21,8 @@ public class PoseStorage {
     public static Pose lastPose = null;
     public static double turretAngleDeg = 0;
     public static boolean valid = false;
+    /** The alliance the last auto ran as (null if none), so teleop starts on the same one. Kept until the app restarts. */
+    public static Alliance alliance = null;
     private static long savedAtNanos = 0;
 
     /** Autos call this every loop, so a crash or early stop still leaves the latest spot. */

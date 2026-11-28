@@ -18,7 +18,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
  *   5. keeps going while there's time, then parks in the loading zone (+5)
  * It only retries a grab that comes back empty.
  */
-@Autonomous(name = "ScrimmageAuto", group = "auto", preselectTeleOp = "TurretTrackTest")
+@Autonomous(name = "ScrimmageAuto", group = "auto", preselectTeleOp = "drive")
 public class ScrimmageAuto extends SmartAuto {
     @Override protected boolean pretend() { return true; }
     @Override protected boolean shortMenu() { return true; }

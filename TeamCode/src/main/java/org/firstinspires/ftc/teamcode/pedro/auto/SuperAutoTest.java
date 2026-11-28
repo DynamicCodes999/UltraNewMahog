@@ -33,7 +33,7 @@ import java.util.List;
  * Each step ends once the robot is there and stopped. The screen shows how far off it ended
  * up. Big misses mean Pedro needs more tuning.
  */
-@Autonomous(name = "SuperAutoTest", group = "auto")
+@Autonomous(name = "SuperAutoTest", group = "auto", preselectTeleOp = "drive")
 public class SuperAutoTest extends LinearOpMode {
 
     public static double LEG_IN = 24;             // length of each forward leg

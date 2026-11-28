@@ -44,7 +44,7 @@ import java.util.Locale;
  * 9 Full route + systems: the full route for real. Shoots the preloads, picks up at the garden
  *                     and a flower with the intake, and shoots each load. Run 3 and 6 first.
  */
-@Autonomous(name = "AutoTest", group = "auto")
+@Autonomous(name = "AutoTest", group = "auto", preselectTeleOp = "drive")
 public class AutoTest extends LinearOpMode {
 
     enum Test {
@@ -97,6 +97,7 @@ public class AutoTest extends LinearOpMode {
         Test test = prompter.getOrDefault("test", Test.DRIVE_STRAIGHT);
         int distance = prompter.getOrDefault("distance", 24);
         Alliance alliance = prompter.getOrDefault("alliance", Alliance.RED);
+        PoseStorage.alliance = alliance;   // drive starts on the same alliance
         AutoSettings.StartSpot start = prompter.getOrDefault("start", AutoSettings.StartSpot.AUDIENCE_WALL);
         stepMode = prompter.getOrDefault("stepMode", true);
         ChaseHow chaseHow = prompter.getOrDefault("chaseHow", ChaseHow.TURN_THEN_DRIVE);
