@@ -75,6 +75,15 @@ public class Turret {
     public static double AIM_DEADBAND_DEG = 1.5, AIM_RELOCK_DEG = 3.0;
     /** True: never use the encoder to help aim (camera only). */
     public static boolean SIMPLE_AIM = false;
+    /**
+     * Damping (the D in PID): power taken off per deg/s the turret is already turning toward the
+     * hive, from the encoder. It brakes the turret as it closes in so it doesn't run past and swing
+     * back. Only used once the camera has confirmed the encoder. Raise it if the turret still
+     * overshoots, lower it if the turret gets slow or stalls short of the tags. 0 turns it off.
+     */
+    public static double AIM_KD = 0.001;
+    /** Smoothing of the turret speed reading (0 to 1, lower is smoother but later). */
+    public static double SPEED_FILTER = 0.4;
 
     // ---- Odometry aim when the camera has lost the hive (needs the encoder) ----
     public static double kP = 0.025;
@@ -163,6 +172,8 @@ public class Turret {
 
     // Turret angle, from the encoder or estimated from power and time
     private double lastRawDeg = Double.NaN, servoTotalDeg = 0, angleDeg = 0, rawVolts = 0;
+    private double lastServoStepDeg = 0;   // servo turn since the last reading
+    private double turretSpeedDps = 0;     // turret turn rate, deg/s, + = left (filtered)
     private boolean atWireLimit = false;
     private boolean unwinding = false;
     /** Give up an unwind after this long without seeing the tags. */
@@ -279,6 +290,12 @@ public class Turret {
         double dt = Math.max(loopTimer.seconds(), 1e-3);
         loopTimer.reset();
         readAngle();
+        if (hasEncoder()) {
+            double raw = ENCODER_DIRECTION * encoderSign * encoderScale * lastServoStepDeg / SERVO_TURNS_PER_TURRET_TURN / dt;
+            turretSpeedDps += SPEED_FILTER * (raw - turretSpeedDps);
+        } else {
+            turretSpeedDps = 0;
+        }
 
         // Check the encoder against the camera on every new frame (no extra movement).
         if (tracker.hasTarget() && tracker.isNewFrame()) learnFromFrame(tracker, motion);
@@ -401,7 +418,11 @@ public class Turret {
         double kp = encoderHelp ? AIM_KP : SIMPLE_KP;
         double ks = encoderHelp ? AIM_KS : SIMPLE_KS;
         double max = encoderHelp ? AIM_MAX_POWER : SIMPLE_MAX_POWER;
-        return TRACK_DIRECTION * Range.clip(kp * err + ks * Math.signum(err), -max, max);
+        // Turning right (speed < 0) shrinks a + error, so adding kd * speed takes power off while
+        // closing in and adds it when the turret is drifting the wrong way. Only the turret's own
+        // turn is damped: the robot turning is something to follow, not to brake against.
+        double damp = encoderHelp ? AIM_KD * turretSpeedDps : 0;
+        return TRACK_DIRECTION * Range.clip(kp * err + ks * Math.signum(err) + damp, -max, max);
     }
 
     /** A positive error means the target is right of where the turret points. */
@@ -577,6 +598,7 @@ public class Turret {
             if (d > 180) d -= 360;
             if (d < -180) d += 360;
             servoTotalDeg += d;
+            lastServoStepDeg = d;
         }
         lastRawDeg = raw;
         angleDeg = ENCODER_DIRECTION * encoderSign * encoderScale * servoTotalDeg / SERVO_TURNS_PER_TURRET_TURN;
@@ -615,6 +637,8 @@ public class Turret {
 
     /** Current turret angle, degrees (0 = straight forward). */
     public double getAngleDeg() { return angleDeg; }
+    /** How fast the turret is turning, deg/s, + = left. 0 without a working encoder. */
+    public double getSpeedDegPerSec() { return turretSpeedDps; }
 
     /** Distance to the remembered hive position from odometry, inches (NaN if unknown). */
     public double getOdometryDistance(RobotMotion motion) {

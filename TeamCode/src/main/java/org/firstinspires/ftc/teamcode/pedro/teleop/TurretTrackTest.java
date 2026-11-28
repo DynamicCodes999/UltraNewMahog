@@ -246,8 +246,8 @@ public class TurretTrackTest extends LinearOpMode {
                 telemetry.addData("Hive", "not seen");
             }
             double ang = turret.getAngleDeg();
-            telemetry.addData("Turret", "%.0f deg %s of forward, power %.2f, encoder %s", Math.abs(ang), ang >= 0 ? "left" : "right",
-                    turret.getPower(), turret.encoderDirection());
+            telemetry.addData("Turret", "%.0f deg %s of forward, power %.2f, %.0f deg/s, encoder %s", Math.abs(ang), ang >= 0 ? "left" : "right",
+                    turret.getPower(), turret.getSpeedDegPerSec(), turret.encoderDirection());
             telemetry.addData("Tags", (alliance == Alliance.RED ? "RED" : "BLUE") + ". X blue, B red. A tracking on/off");
             telemetry.addLine();
             telemetry.addData("Shoot", shooting ? (force ? "forced" : "firing")

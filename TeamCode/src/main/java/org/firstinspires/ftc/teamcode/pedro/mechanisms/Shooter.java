@@ -14,8 +14,8 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 
 /**
  * Intake, feeder and launcher, with the same hardware and settings as drivetest.
- *   "intake"   goBILDA 1150 RPM, reversed, 350 RPM
- *   "feeder"   goBILDA 1150 RPM, reversed, 150 RPM while intaking, full power while shooting
+ *   "intake"   goBILDA 1150 RPM, reversed, 500 RPM
+ *   "feeder"   goBILDA 1150 RPM, reversed, 225 RPM while intaking, full power while shooting
  *   "launcher" goBILDA 6000 RPM, reversed, PIDF velocity + full-power boost after each ball
  *   "gate"     servo stick under the launcher: closed except while shooting (optional)
  * All three need their encoder cables plugged in.
@@ -26,10 +26,10 @@ public class Shooter {
 
     // Intake
     public static double INTAKE_TICKS_PER_REV = 145.1;
-    public static double INTAKE_RPM = 350;
+    public static double INTAKE_RPM = 500;
     // Feeder
     public static double FEEDER_TICKS_PER_REV = 145.1;
-    public static double FEEDER_STAGE_RPM = 150;     // while intaking: stage balls under the gate
+    public static double FEEDER_STAGE_RPM = 225;     // while intaking: stage balls under the gate
     public static double FEEDER_SHOOT_POWER = 1.0;   // while shooting
     // Launcher
     public static double LAUNCHER_TICKS_PER_REV = 28;

@@ -64,7 +64,7 @@ public class drivetest extends LinearOpMode {
     // Intake: goBILDA 1150 RPM motor ("intake"), reversed, speed-controlled (needs encoder cable)
     private DcMotorEx intakeMotor;
     private static final double INTAKE_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
-    private static final double INTAKE_RPM = 350;             // intake speed
+    private static final double INTAKE_RPM = 500;             // intake speed (was 350)
     private static final double INTAKE_TICKS_PER_SEC = INTAKE_RPM * INTAKE_TICKS_PER_REV / 60.0;
     private static final double INTAKE_SPEED = 1.0;           // 1.0 = run at INTAKE_RPM
     // Eject ("poop"): intake + feeder backwards at the same speed as the intake
@@ -76,7 +76,7 @@ public class drivetest extends LinearOpMode {
     // first ball rides up and sits under the gate; full speed during spin-up.
     private DcMotorEx feederMotor;
     private static final double FEEDER_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
-    private static final double FEEDER_INTAKE_RPM = 150;      // slow "stage the balls" speed (was 100, +50%)
+    private static final double FEEDER_INTAKE_RPM = 225;      // "stage the balls" speed (was 150, before that 100)
     private static final double FEEDER_INTAKE_TICKS_PER_SEC = FEEDER_INTAKE_RPM * FEEDER_TICKS_PER_REV / 60.0;
 
     // Launcher ("launcher"): goBILDA 6000 RPM motor (5203 1:1, 28 ticks/rev), velocity control.
@@ -89,10 +89,10 @@ public class drivetest extends LinearOpMode {
     // PIDF for the launcher velocity loop. F = 32767 / max ticks/sec (6000 RPM = 2800 t/s) ~= 11.7
     // P was 10: too weak, launcher recovered slowly after each ball. Raise if still slow,
     // lower if the RPM oscillates/overshoots.
-    private static final double LAUNCHER_P = 65.0; //60
+    private static final double LAUNCHER_P = 12.0; // 65.0 : 11/27/26
     private static final double LAUNCHER_I = 0.0;
     private static final double LAUNCHER_D = 0.0;
-    private static final double LAUNCHER_F = 11.7;
+    private static final double LAUNCHER_F = 11.7; // 11.7 : 11/27/26
     private static final double SPINUP_FEEDER_POWER = 1.0;
     private static final double SPINUP_INTAKE_POWER = 1.0; // 1.0 = INTAKE_RPM
     // Fast recovery: whenever the launcher is this far below target, give it full power
