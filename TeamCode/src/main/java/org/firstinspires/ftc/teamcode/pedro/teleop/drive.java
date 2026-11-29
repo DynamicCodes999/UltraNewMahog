@@ -15,12 +15,12 @@ import java.util.Locale;
 
 /**
  * Competition TeleOp. One driver can do everything on gamepad 1. The turret aims at our hive by
- * itself, the launcher speed follows the distance, and one press of the right trigger shoots
+ * itself, the launcher speed follows the distance, and one press of the left trigger shoots
  * everything.
  *
  *   Left stick        drive and strafe           Right stick X     turn
- *   Left trigger      hold for slow, precise driving (the harder you press, the slower)
- *   Right trigger     press ONCE to shoot everything. It spins up, waits until the turret is on
+ *   Right trigger     hold for slow, precise driving (the harder you press, the slower)
+ *   Left trigger      press ONCE to shoot everything. It spins up, waits until the turret is on
  *                     the up cell, opens the gate, shoots until no ball has come out for 1.5 s,
  *                     then closes the gate and stops. Press again to cancel.
  *   Y                 same, but doesn't wait for the aim (when the camera is confused)
@@ -28,7 +28,10 @@ import java.util.Locale;
  *   Left bumper       hold to spit the pollen back out (intake + feeder backwards)
  *   A                 keep the launcher spinning, so the next shot fires right away
  *   X                 turret auto-aim on/off (off = the turret stays locked where it is)
- *   Dpad left/right   turn the turret by hand (it locks where you let go)
+ *   Dpad left/right   turn the turret by hand. Auto-aim takes over again when you let go: it
+ *                     locks on if it sees the tags, otherwise it waits a moment, then faces forward.
+ *
+ * No tags in view: the turret faces straight forward and stays locked there while you drive.
  *   Dpad up           gate open/closed by hand, for clearing a jam
  *   Back (hold 1 s)   the turret is pointing straight forward now (re-zero it)
  *
@@ -46,7 +49,7 @@ import java.util.Locale;
 public class drive extends LinearOpMode {
 
     // Drive
-    static final double SLOW_MIN = 0.35;            // left trigger all the way = 35% speed
+    static final double SLOW_MIN = 0.35;            // right trigger all the way = 35% speed
     // Heading hold: while you drive or strafe without turning, the Pinpoint keeps the robot
     // pointing the same way, so a straight strafe stays straight.
     static final boolean HEADING_HOLD = true;
@@ -82,7 +85,8 @@ public class drive extends LinearOpMode {
             case LOCKED: return "locked on";
             case COAST: return "lost the tags, coasting";
             case ODOMETRY: return "aiming from odometry";
-            case HOLD: return "no tags, holding toward the hive";
+            case HOLD: return "no tags, holding where you let go";
+            case FORWARD: return "no tags, locked facing forward";
             case SEARCH: return "searching";
             case MANUAL: return "moved by hand";
             default: return "auto-aim off, held still";
@@ -106,6 +110,7 @@ public class drive extends LinearOpMode {
         new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags, if the tilt is set up
         RobotMotion motion = new RobotMotion(hardwareMap);
         Turret turret = new Turret(hardwareMap, "axon");
+        turret.setForwardWhenLost(true);   // no tags: face forward and lock there
         Shooter shooter = new Shooter(hardwareMap);
         shooter.setDirectGate(true);                           // drive times the gate itself (drivetest's timing)
         ShotTable table = new ShotTable();
@@ -119,8 +124,8 @@ public class drive extends LinearOpMode {
         }
 
         while (opModeInInit()) {
-            if (gamepad1.x) alliance = Alliance.BLUE;
-            if (gamepad1.b) alliance = Alliance.RED;
+            if (gamepad1.xWasPressed() | gamepad2.xWasPressed()) alliance = Alliance.BLUE;
+            if (gamepad1.bWasPressed() | gamepad2.bWasPressed()) alliance = Alliance.RED;
             tracker.setAlliance(alliance);
             tracker.update();
             motion.update();
@@ -132,14 +137,20 @@ public class drive extends LinearOpMode {
                     : tracker.hasTarget() ? "sees our hive" : "no tags in view");
             if (!shooter.hasGate()) telemetry.addLine("No \"gate\" servo in the config, so the gate is off.");
             telemetry.addLine();
-            telemetry.addLine("RT shoot all (again to cancel). Y shoot without the aim wait.");
-            telemetry.addLine("RB intake on/off. Hold LB spit out. Hold LT slow.");
+            telemetry.addLine("LT shoot all (again to cancel). Y shoot without the aim wait.");
+            telemetry.addLine("RB intake on/off. Hold LB spit out. Hold RT slow.");
             telemetry.addLine("A keep launcher spinning. X auto-aim on/off.");
             telemetry.addLine("Dpad L/R turret by hand. Dpad up gate open/closed.");
             telemetry.addLine("Gamepad 2 can use the same buttons, except driving.");
             telemetry.update();
         }
         if (isStopRequested()) return;
+        PoseStorage.alliance = alliance;   // the next OpMode starts on this alliance too
+        // Clear any presses from INIT, so none of them count as a button press now.
+        for (Gamepad g : new Gamepad[]{gamepad1, gamepad2}) {
+            g.xWasPressed(); g.aWasPressed(); g.yWasPressed(); g.bWasPressed();
+            g.rightBumperWasPressed(); g.dpadUpWasPressed();
+        }
 
         FieldMap map = new FieldMap(alliance);
         if (motion.hasOdometry() && fromAuto) {
@@ -155,7 +166,7 @@ public class drive extends LinearOpMode {
         boolean keepSpinning = false;
         boolean gateHeld = false;
         boolean wasLocked = false;
-        boolean lastRT = false;
+        boolean lastLT = false;
         ElapsedTime backHeld = new ElapsedTime();
         boolean backWasDown = false, rezeroed = false;
 
@@ -184,16 +195,16 @@ public class drive extends LinearOpMode {
             boolean yPressed = gamepad1.yWasPressed() | gamepad2.yWasPressed();
             boolean rbPressed = gamepad1.rightBumperWasPressed() | gamepad2.rightBumperWasPressed();
             boolean upPressed = gamepad1.dpadUpWasPressed() | gamepad2.dpadUpWasPressed();
-            boolean rt = gamepad1.right_trigger > 0.5 || gamepad2.right_trigger > 0.5;
-            boolean rtPressed = rt && !lastRT;
-            lastRT = rt;
+            boolean lt = gamepad1.left_trigger > 0.5 || gamepad2.left_trigger > 0.5;
+            boolean ltPressed = lt && !lastLT;
+            lastLT = lt;
             boolean ejecting = gamepad1.left_bumper || gamepad2.left_bumper;
             boolean back = gamepad1.back || gamepad2.back;
             boolean dpadLeft = gamepad1.dpad_left || gamepad2.dpad_left;
             boolean dpadRight = gamepad1.dpad_right || gamepad2.dpad_right;
 
             // ---------------- Drive ----------------
-            double slow = 1.0 - (1.0 - SLOW_MIN) * gamepad1.left_trigger;
+            double slow = 1.0 - (1.0 - SLOW_MIN) * gamepad1.right_trigger;
             double x = Math.pow(gamepad1.left_stick_x, 3) * slow;
             double y = -Math.pow(gamepad1.left_stick_y, 3) * slow;
             double turn = Math.pow(gamepad1.right_stick_x, 3) * slow;
@@ -288,13 +299,13 @@ public class drive extends LinearOpMode {
             }
 
             // ---------------- One-press volley (drivetest's timing) ----------------
-            if (rtPressed && shot != Shot.IDLE) {
+            if (ltPressed && shot != Shot.IDLE) {
                 shot = Shot.IDLE;                       // pressed again: cancel
                 lastVolley = "cancelled";
                 rumbleBoth(300);
-            } else if (rtPressed || (yPressed && shot != Shot.FIRING)) {
+            } else if (ltPressed || (yPressed && shot != Shot.FIRING)) {
                 shot = Shot.WAITING;
-                forced = yPressed && !rtPressed;
+                forced = yPressed && !ltPressed;
                 rumbleBoth(150);
             }
             boolean spinning = keepSpinning || shot != Shot.IDLE;

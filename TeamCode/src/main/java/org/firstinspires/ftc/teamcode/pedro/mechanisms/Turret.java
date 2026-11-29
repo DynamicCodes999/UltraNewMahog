@@ -39,10 +39,13 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  *             seen in (or where you let go of the dpad), turning against the robot as it turns,
  *             so driving can't knock it off. Without the encoder it only counters robot spin.
  *   SEARCH    lost longer: sweep back and forth toward where the tags were last seen
+ *   FORWARD   tags lost, with setForwardWhenLost(true) (drive TeleOp): face straight forward and
+ *             lock there on the robot. After a dpad move it first holds where you let go for
+ *             MANUAL_GRACE_SEC, so the camera gets a chance to find the tags.
  */
 public class Turret {
 
-    public enum State { OFF, MANUAL, LOCKED, COAST, ODOMETRY, HOLD, SEARCH }
+    public enum State { OFF, MANUAL, LOCKED, COAST, ODOMETRY, HOLD, SEARCH, FORWARD }
 
     /** Flip this if the turret turns away from the tags. Positive power should turn it right. */
     public static double TRACK_DIRECTION = -1.0; // +1 turned away from the tags on the robot
@@ -123,6 +126,8 @@ public class Turret {
     public static double COAST_SEC = 0.5;
     /** Without the encoder, stop this long after losing the tags before searching. */
     public static double HOLD_SEC = 1.0;
+    /** With setForwardWhenLost: after a dpad move with no tags, hold there this long before facing forward. */
+    public static double MANUAL_GRACE_SEC = 1.5;
     public static boolean SEARCH_ENABLED = false;   // the sweep looked like oscillating; with a small range it holds still instead
     public static double SEARCH_POWER = 0.25;
     public static double SEARCH_SWEEP_SEC = 1.5;
@@ -200,6 +205,8 @@ public class Turret {
     private double holdAngleDeg = 0, holdHeadingDeg = 0;
     private boolean holdFieldFixed = false;   // true: keep the same direction on the field as the robot turns
     private boolean manualHold = false;       // the driver moved it by hand: hold there, not at the old hive spot
+    private boolean forwardWhenLost = false;  // no tags: face forward and lock (drive TeleOp)
+    private final ElapsedTime sinceManual = new ElapsedTime();
 
     public Turret(HardwareMap hardwareMap, String servoName) {
         servo = hardwareMap.get(CRServo.class, servoName);
@@ -219,6 +226,9 @@ public class Turret {
 
     public void setTrackingEnabled(boolean enabled) { trackingEnabled = enabled; }
     public boolean isTrackingEnabled() { return trackingEnabled; }
+
+    /** true: with no tags in view, face straight forward and lock there (instead of odometry aim or holding). */
+    public void setForwardWhenLost(boolean on) { forwardWhenLost = on; }
 
     // ---- encoder learning state ----
     private double encoderSign = 1, encoderScale = 1;
@@ -325,6 +335,7 @@ public class Turret {
             resetPd();
             setHold(angleDeg, motion.getHeadingDeg(), true);   // let go: it holds right here
             manualHold = true;
+            sinceManual.reset();
         } else if (!trackingEnabled) {
             // Auto-aim off: stay still on the robot (like drivetest's lock), pushing back if knocked.
             if (before != State.OFF && before != State.MANUAL) setHold(angleDeg, motion.getHeadingDeg(), false);
@@ -358,6 +369,16 @@ public class Turret {
             error = e;
             aimTargetDeg = angleDeg - e;
             power = aim(e, encoderHelp) + spinFF;
+        } else if (forwardWhenLost && manualHold && sinceManual.seconds() < MANUAL_GRACE_SEC) {
+            // Just let go of the dpad with no tags: hold there a moment so the camera can find them.
+            enter(State.HOLD, 0);
+            power = (hasEncoder() ? holdPower(motion) : 0) + spinFF;
+        } else if (forwardWhenLost) {
+            // No tags: straight forward, locked on the robot, pushing back if knocked.
+            if (before != State.FORWARD) setHold(0, motion.getHeadingDeg(), false);
+            manualHold = false;
+            enter(State.FORWARD, 0);
+            power = hasEncoder() ? holdPower(motion) : 0;
         } else if (hasEncoder() && motion.hasOdometry() && hiveFieldKnown) {
             double bearingField = Math.toDegrees(Math.atan2(hiveFieldY - motion.getY(), hiveFieldX - motion.getX()));
             double bearingRobot = bearingField - Math.toDegrees(motion.getFieldHeadingRad());
