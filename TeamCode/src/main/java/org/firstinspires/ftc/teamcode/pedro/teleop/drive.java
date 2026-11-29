@@ -140,6 +140,10 @@ public class drive extends LinearOpMode {
                     : tracker.hasTarget() ? "sees our hive" : "no tags in view");
             if (!shooter.hasGate()) telemetry.addLine("No \"gate\" servo in the config, so the gate is off.");
             if (!light.isConnected()) telemetry.addLine("No \"light\" servo in the config, so the light is off.");
+            telemetry.addData("Turret", Turret.isServoSetUp()
+                    ? String.format(Locale.US, "set up: forward %.3f, stops %.3f left / %.3f right",
+                            Turret.SERVO_FORWARD_POS, Turret.LEFT_LIMIT_POS, Turret.RIGHT_LIMIT_POS)
+                    : "NOT SET UP, it won't move. Run TurretServoTune.");
             telemetry.addLine();
             telemetry.addLine("LT shoot all, no aim wait (again to cancel).");
             telemetry.addLine("RB intake on/off. Hold LB spit out. Hold RT slow.");
