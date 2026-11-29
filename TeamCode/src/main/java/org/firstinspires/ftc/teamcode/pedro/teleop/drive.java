@@ -38,7 +38,7 @@ import java.util.Locale;
  *
  * Gamepad 2 is optional: a second person can use all the same buttons except driving.
  *
- * Gate timing is the same as drivetest: it opens once the launcher has been at speed for 2 s,
+ * Gate timing: it opens once the launcher has been at speed for 0.5 s (drivetest waits 2 s),
  * stays open at least 2 s, closes 1.5 s after the last ball, and never stays open over 5 s.
  *
  * Before start: X blue, B red. After an auto, it starts on the auto's alliance and position.
@@ -70,7 +70,7 @@ public class drive extends LinearOpMode {
 
     // Gate timing, the same numbers as drivetest
     static final int GATE_AT_SPEED_LOOPS = 3;        // launcher at speed this many loops in a row
-    static final double GATE_EXTRA_WAIT_SEC = 2.0;   // ...then this much longer before the gate opens
+    static final double GATE_EXTRA_WAIT_SEC = 0.5;   // ...then this much longer before the gate opens (was 2.0)
     static final double GATE_CLOSE_DELAY_SEC = 1.5;  // close once no ball has gone out for this long
     static final double GATE_MIN_OPEN_SEC = 2.0;     // always stay open at least this long
     static final double GATE_MAX_OPEN_SEC = 6.0;     // never stay open longer than this (was 5, now it waits for speed between balls)
