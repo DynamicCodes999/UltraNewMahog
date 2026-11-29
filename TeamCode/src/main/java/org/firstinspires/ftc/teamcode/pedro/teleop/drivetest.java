@@ -61,7 +61,7 @@ public class drivetest extends LinearOpMode {
     private double turretAngle = 0, turretLastRaw = Double.NaN, turretHoldAngle = 0;
     private boolean turretHoldBroken = false;
 
-    // Intake: goBILDA 1150 RPM motor ("intake"), reversed, speed-controlled (needs encoder cable)
+    // Intake: goBILDA 1150 RPM motor ("intake"), forward (was reversed before the hub swap), speed-controlled (needs encoder cable)
     private DcMotorEx intakeMotor;
     private static final double INTAKE_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
     private static final double INTAKE_RPM = 500;             // intake speed (was 350)
@@ -141,7 +141,7 @@ public class drivetest extends LinearOpMode {
             gate = null;
         }
         intakeMotor = hardwareMap.get(DcMotorEx.class, "intake");
-        intakeMotor.setDirection(DcMotorSimple.Direction.REVERSE);
+        intakeMotor.setDirection(DcMotorSimple.Direction.FORWARD);   // was REVERSE before the hub swap
         intakeMotor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         intakeMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER); // needs encoder cable plugged in
 

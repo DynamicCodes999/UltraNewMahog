@@ -47,6 +47,13 @@ public class drive extends LinearOpMode {
 
     // Drive
     static final double SLOW_MIN = 0.35;            // left trigger all the way = 35% speed
+    // Heading hold: while you drive or strafe without turning, the Pinpoint keeps the robot
+    // pointing the same way, so a straight strafe stays straight.
+    static final boolean HEADING_HOLD = true;
+    static final double HOLD_P = 0.02;              // turn power per degree off
+    static final double HOLD_MAX = 0.3;             // most turn power it adds
+    static final double HOLD_AFTER_TURN_SEC = 0.3;  // after you let go of turn, wait this long before locking
+    static final double STICK_DEADZONE = 0.05;
 
     // Turret
     static final double MANUAL_TURRET_POWER = 0.5;
@@ -165,6 +172,9 @@ public class drive extends LinearOpMode {
         boolean wasDip = false;
         int ballsOut = 0;
         String lastVolley = "";
+        ElapsedTime sinceTurn = new ElapsedTime();
+        double holdDeg = motion.getHeadingDeg();
+        boolean holding = false;
 
         while (opModeIsActive()) {
             // Buttons: gamepad 1, or gamepad 2 for everything except driving.
@@ -187,10 +197,31 @@ public class drive extends LinearOpMode {
             double x = Math.pow(gamepad1.left_stick_x, 3) * slow;
             double y = -Math.pow(gamepad1.left_stick_y, 3) * slow;
             double turn = Math.pow(gamepad1.right_stick_x, 3) * slow;
-            leftFront.setPower(y + x + turn);
-            leftBack.setPower(y - x + turn);
-            rightFront.setPower(y - x - turn);
-            rightBack.setPower(y + x - turn);
+
+            boolean turning = Math.abs(gamepad1.right_stick_x) > STICK_DEADZONE;
+            boolean moving = Math.abs(gamepad1.left_stick_x) > STICK_DEADZONE
+                    || Math.abs(gamepad1.left_stick_y) > STICK_DEADZONE;
+            if (turning) sinceTurn.reset();
+            if (!HEADING_HOLD || !motion.hasOdometry() || turning || !moving
+                    || sinceTurn.seconds() < HOLD_AFTER_TURN_SEC) {
+                holdDeg = motion.getHeadingDeg();   // lock to wherever we point when the hold starts
+                holding = false;
+            } else {
+                holding = true;
+                double off = motion.getHeadingDeg() - holdDeg;   // + = drifted left (counter-clockwise)
+                if (Math.abs(off) > 45) {   // heading jumped (re-zero, big hit): lock to the new heading
+                    holdDeg = motion.getHeadingDeg();
+                    off = 0;
+                }
+                turn = Math.max(-HOLD_MAX, Math.min(HOLD_MAX, HOLD_P * off));   // + turn = turn right
+            }
+
+            // Scale down together so a full strafe plus a correction keeps its direction.
+            double scale = Math.max(1.0, Math.abs(y) + Math.abs(x) + Math.abs(turn));
+            leftFront.setPower((y + x + turn) / scale);
+            leftBack.setPower((y - x + turn) / scale);
+            rightFront.setPower((y - x - turn) / scale);
+            rightBack.setPower((y + x - turn) / scale);
 
             // ---------------- Turret ----------------
             if (xPressed) {
@@ -344,6 +375,8 @@ public class drive extends LinearOpMode {
                     shooter.getLauncherRpm(), targetRpm);
             telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
                     : String.format(Locale.US, "%.0f in (%s)", distance, distanceSource));
+            telemetry.addData("Heading hold", !HEADING_HOLD ? "off" : !motion.hasOdometry() ? "off, no Pinpoint"
+                    : holding ? "holding straight" : "ready");
             telemetry.addData("Intake", ejecting ? "spitting out" : shooter.isFeeding() ? "feeding the launcher"
                     : intakeOn ? "on" : "off");
             telemetry.addData("Gate", shooter.isFeeding() ? "open, shooting" : gateHeld ? "held open (dpad up to close)" : "closed");

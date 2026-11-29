@@ -15,7 +15,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 
 /**
  * Intake, feeder and launcher, with the same hardware and settings as drivetest.
- *   "intake"   goBILDA 1150 RPM, reversed, 500 RPM
+ *   "intake"   goBILDA 1150 RPM, forward (was reversed before the hub swap), 500 RPM
  *   "feeder"   goBILDA 1150 RPM, reversed, 225 RPM while intaking, full power while shooting
  *   "launcher" goBILDA 6000 RPM, reversed, PIDF velocity + full-power boost after each ball
  *   "gate"     servo stick under the launcher: closed except while shooting (optional)
@@ -63,7 +63,7 @@ public class Shooter {
 
     public Shooter(HardwareMap hardwareMap) {
         intake = hardwareMap.get(DcMotorEx.class, "intake");
-        intake.setDirection(DcMotorSimple.Direction.REVERSE);
+        intake.setDirection(DcMotorSimple.Direction.FORWARD);   // was REVERSE before the hub swap
         intake.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         intake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
