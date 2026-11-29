@@ -16,7 +16,7 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  * Limelight that rides on it. The camera turns with the turret, so a tag's tx is the aiming error.
  *
  * The servo goes to the angle it's told, so the turret always knows where it points, and the
- * limits are exact: it's never told to go past MIN_ANGLE_DEG / MAX_ANGLE_DEG.
+ * limits are exact: it's never sent past LEFT_LIMIT_POS / RIGHT_LIMIT_POS.
  *
  * Before it can move, set it up with the TurretServoTune TeleOp and copy SERVO_FORWARD_POS,
  * SERVO_RANGE_DEG and SERVO_DIRECTION in here. Until then it stays still.
@@ -46,12 +46,12 @@ public class Turret {
 
     // ---- Servo setup (from TurretServoTune) ----
     /** Servo position with the turret pointing straight forward. NaN = not set up, the turret stays still. */
-    public static double SERVO_FORWARD_POS = Double.NaN;
+    public static double SERVO_FORWARD_POS = 0.730;   // measured on the robot
     /** Turret degrees for the whole servo travel (position 0 to 1). Axon servo mode is up to 355.
      *  Too big is the safe side: the turret then turns less than asked. */
     public static double SERVO_RANGE_DEG = 355;
     /** +1 if a higher servo position turns the turret left (counter-clockwise from above), -1 if right. */
-    public static double SERVO_DIRECTION = 1;
+    public static double SERVO_DIRECTION = 1;   // left stop is at 1.00, right at 0.340, so higher = left
     /** Pulse widths for the Axon's full travel (its spec is 500 to 2500 us). */
     public static double PWM_MIN_US = 500, PWM_MAX_US = 2500;
     /** How fast the turret really turns, deg/s, used to guess where it is while it's still moving. */
@@ -61,12 +61,11 @@ public class Turret {
 
     // ---- Limits ----
     /**
-     * Turret limits in degrees from straight forward (+ is left, - is right). The servo is never
-     * sent past them, by hand or by itself. USE_LIMITS = false takes them off (watch the wires:
-     * they came unplugged at about 180).
+     * Turret limits as servo positions, measured on the robot: the servo is never sent past them,
+     * by hand or by itself. USE_LIMITS = false allows the servo's whole travel (0 to 1).
      */
     public static boolean USE_LIMITS = true;
-    public static double MIN_ANGLE_DEG = -60, MAX_ANGLE_DEG = 60;
+    public static double LEFT_LIMIT_POS = 1.00, RIGHT_LIMIT_POS = 0.340;
 
     // ---- Aim ----
     /** How far the Limelight sits left of the shooter's center line, inches (negative if right).
@@ -166,9 +165,20 @@ public class Turret {
         return Range.clip(SERVO_FORWARD_POS + SERVO_DIRECTION * angleDeg / SERVO_RANGE_DEG, 0, 1);
     }
 
-    /** The limits as angles, with USE_LIMITS. */
-    public static double minLimitDeg() { return USE_LIMITS ? MIN_ANGLE_DEG : -SERVO_RANGE_DEG / 2; }
-    public static double maxLimitDeg() { return USE_LIMITS ? MAX_ANGLE_DEG : SERVO_RANGE_DEG / 2; }
+    /** Turret angle (deg, + = left) at a servo position. */
+    public static double angleForPosition(double pos) {
+        return (pos - SERVO_FORWARD_POS) * SERVO_RANGE_DEG / SERVO_DIRECTION;
+    }
+
+    /** The limits as angles (deg, + = left), from the limit positions. */
+    public static double minLimitDeg() {
+        double a = angleForPosition(USE_LIMITS ? LEFT_LIMIT_POS : 1), b = angleForPosition(USE_LIMITS ? RIGHT_LIMIT_POS : 0);
+        return Math.min(a, b);
+    }
+    public static double maxLimitDeg() {
+        double a = angleForPosition(USE_LIMITS ? LEFT_LIMIT_POS : 1), b = angleForPosition(USE_LIMITS ? RIGHT_LIMIT_POS : 0);
+        return Math.max(a, b);
+    }
 
     // ---------------- settings ----------------
 

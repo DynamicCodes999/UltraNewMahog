@@ -52,7 +52,9 @@ public class TurretServoTune extends LinearOpMode {
             pos = Range.clip(pos, 0, 1);
             servo.setPosition(pos);
 
-            telemetry.addData("Servo position", "%.3f", pos);
+            telemetry.addData("Servo position", "%.3f%s", pos,
+                    pos > Math.max(Turret.LEFT_LIMIT_POS, Turret.RIGHT_LIMIT_POS) || pos < Math.min(Turret.LEFT_LIMIT_POS, Turret.RIGHT_LIMIT_POS)
+                            ? " (past a stop, careful)" : "");
             telemetry.addLine("Dpad L/R step, bumpers tiny step.");
             telemetry.addLine("A = it points straight forward now. B = it points straight left now. Y = back to forward.");
             telemetry.addLine();
@@ -66,10 +68,9 @@ public class TurretServoTune extends LinearOpMode {
                 telemetry.addLine(String.format(Locale.US, "SERVO_FORWARD_POS = %.3f", forward));
                 telemetry.addLine(String.format(Locale.US, "SERVO_RANGE_DEG = %.0f", range));
                 telemetry.addLine(String.format(Locale.US, "SERVO_DIRECTION = %.0f", dir));
-                double lo = Range.clip(forward + dir * Turret.MIN_ANGLE_DEG / range, 0, 1);
-                double hi = Range.clip(forward + dir * Turret.MAX_ANGLE_DEG / range, 0, 1);
-                telemetry.addLine(String.format(Locale.US, "Its limits (%.0f to %.0f deg) are servo %.3f to %.3f.",
-                        Turret.MIN_ANGLE_DEG, Turret.MAX_ANGLE_DEG, Math.min(lo, hi), Math.max(lo, hi)));
+                telemetry.addLine(String.format(Locale.US, "Limits now: left stop %.3f = %.0f deg, right stop %.3f = %.0f deg.",
+                        Turret.LEFT_LIMIT_POS, (Turret.LEFT_LIMIT_POS - forward) * range * dir,
+                        Turret.RIGHT_LIMIT_POS, (Turret.RIGHT_LIMIT_POS - forward) * range * dir));
             }
             telemetry.update();
         }

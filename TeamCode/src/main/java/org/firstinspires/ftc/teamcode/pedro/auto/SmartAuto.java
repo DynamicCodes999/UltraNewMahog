@@ -1156,7 +1156,7 @@ public class SmartAuto extends LinearOpMode {
         double[] c = map.cellPosition(cell);
         double rel = Math.toDegrees(Math.atan2(c[1] - p.y(), c[0] - p.x()) - p.heading());
         rel = Math.toDegrees(Math.atan2(Math.sin(Math.toRadians(rel)), Math.cos(Math.toRadians(rel))));   // + = left
-        return rel < Turret.MAX_ANGLE_DEG - TURRET_REACH_MARGIN_DEG && rel > Turret.MIN_ANGLE_DEG + TURRET_REACH_MARGIN_DEG;
+        return rel < Turret.maxLimitDeg() - TURRET_REACH_MARGIN_DEG && rel > Turret.minLimitDeg() + TURRET_REACH_MARGIN_DEG;
     }
 
     /** Extra cost in seconds for a worse shot: off the ideal distance, or from the side of the hive. */
