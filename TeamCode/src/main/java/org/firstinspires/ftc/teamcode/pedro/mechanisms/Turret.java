@@ -49,7 +49,7 @@ public class Turret {
     public static double SERVO_FORWARD_POS = 0.730;   // measured on the robot
     /** Turret degrees for the whole servo travel (position 0 to 1). Axon servo mode is up to 355.
      *  Too big is the safe side: the turret then turns less than asked. */
-    public static double SERVO_RANGE_DEG = 355;
+    public static double SERVO_RANGE_DEG = 333;   // measured: forward 0.730, straight left 1.000
     /** +1 if a higher servo position turns the turret left (counter-clockwise from above), -1 if right. */
     public static double SERVO_DIRECTION = 1;   // left stop is at 1.00, right at 0.340, so higher = left
     /** Pulse widths for the Axon's full travel (its spec is 500 to 2500 us). */
