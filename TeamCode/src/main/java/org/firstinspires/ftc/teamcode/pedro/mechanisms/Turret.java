@@ -128,6 +128,14 @@ public class Turret {
     public static double HOLD_SEC = 1.0;
     /** With setForwardWhenLost: after a dpad move with no tags, hold there this long before facing forward. */
     public static double MANUAL_GRACE_SEC = 1.5;
+    /** With setForwardWhenLost: after losing the tags, keep pointing at the hive this long before
+     *  facing forward, so a tag blinking out at speed doesn't swing it forward and back. */
+    public static double LOST_KEEP_AIM_SEC = 2.0;
+
+    /** Predict how the hive moves in the picture as the robot drives (needs the Pinpoint). */
+    public static boolean TRANSLATION_PREDICT = true;
+    /** Closest range used for that prediction, so it doesn't blow up right under the hive. */
+    public static double PREDICT_MIN_RANGE_IN = 24;
     public static boolean SEARCH_ENABLED = false;   // the sweep looked like oscillating; with a small range it holds still instead
     public static double SEARCH_POWER = 0.25;
     public static double SEARCH_SWEEP_SEC = 1.5;
@@ -137,9 +145,13 @@ public class Turret {
     public static double SERVO_TURNS_PER_TURRET_TURN = 1.0;
     /** Flip so the angle goes up when the turret turns left (counter-clockwise from above). */
     public static double ENCODER_DIRECTION = 1.0;
-    /** Wire limits in degrees from straight forward (+ is left). Small for now: the cables
-     *  came unplugged at about 180. Left has more room than right. Only go big with a slip ring. */
-    public static double MIN_ANGLE_DEG = -25, MAX_ANGLE_DEG = 45;
+    /**
+     * Turret limits in degrees from straight forward (+ is left, - is right). It never drives past
+     * them, by hand or by itself. To take the limits off, set USE_LIMITS to false (watch the wires:
+     * they came unplugged at about 180).
+     */
+    public static boolean USE_LIMITS = true;
+    public static double MIN_ANGLE_DEG = -90, MAX_ANGLE_DEG = 90;   // was -25 / 45
     /**
      * Safety: if the turret moves this many degrees the opposite way from the way it's being
      * pushed, the encoder and the servo disagree (ENCODER_DIRECTION or TRACK_DIRECTION is wrong).
@@ -156,7 +168,7 @@ public class Turret {
      *  makes the estimate reach the limits early, which is safer. */
     public static double EST_DEG_PER_SEC_AT_FULL = 400;
     /** Tighter limits for the estimate, since it drifts. */
-    public static double EST_MIN_ANGLE_DEG = -25, EST_MAX_ANGLE_DEG = 45;
+    public static double EST_MIN_ANGLE_DEG = -80, EST_MAX_ANGLE_DEG = 80;
 
     private final CRServo servo;
     private final AnalogInput encoder;   // null if it's not in the config
@@ -183,6 +195,7 @@ public class Turret {
     private int histN = 0, histI = 0;
     private double lastSeenSide = 1, searchDir = 1, searchLegSec = 0;
     private double leadDeg = 0;
+    private double transSinceFrameDeg = 0;   // how far the hive slid in the picture since the last frame, from driving
 
     // Turret angle, from the encoder or estimated from power and time
     private double lastRawDeg = Double.NaN, servoTotalDeg = 0, angleDeg = 0, rawVolts = 0;
@@ -324,8 +337,24 @@ public class Turret {
         // Check the encoder against the camera on every new frame (no extra movement).
         if (tracker.hasTarget() && tracker.isNewFrame()) learnFromFrame(tracker, motion);
 
-        // +power turns right; robot spinning left (CCW, +rate) needs the turret to turn right
-        double spinFF = TRACK_DIRECTION * ROBOT_SPIN_FF * motion.getYawRateDegPerSec();
+        // How fast the hive slides across the picture from the robot driving (deg/s, + = left).
+        // Driving to the camera's right makes the hive slide left.
+        double transRateDps = 0;
+        if (TRANSLATION_PREDICT && motion.hasOdometry()) {
+            double a = Math.toRadians(angleDeg);
+            double vRight = motion.getRobotVxForward() * Math.sin(a) - motion.getRobotVyLeft() * Math.cos(a);
+            double r = tracker.getTargetRangeIn();
+            if (Double.isNaN(r)) r = getOdometryDistance(motion);
+            if (Double.isNaN(r)) r = TYPICAL_SHOT_RANGE_IN;
+            transRateDps = Math.toDegrees(vRight / Math.max(PREDICT_MIN_RANGE_IN, r));
+        }
+        transSinceFrameDeg += transRateDps * dt;
+
+        // +power turns right; robot spinning left (CCW, +rate) needs the turret to turn right,
+        // and the hive sliding left needs it to turn left.
+        double spinFF = TRACK_DIRECTION * ROBOT_SPIN_FF * (motion.getYawRateDegPerSec() - transRateDps);
+        // Holding a fixed direction only needs to cancel the robot's turning.
+        double yawFF = TRACK_DIRECTION * ROBOT_SPIN_FF * motion.getYawRateDegPerSec();
         leadDeg = computeLeadDeg(motion);
 
         State before = state;
@@ -354,6 +383,7 @@ public class Turret {
                 frameAngle = historyAngle(ageMs);
                 frameHeading = historyHeading(ageMs, motion.getHeadingDeg());
                 haveFrame = true;
+                transSinceFrameDeg = transRateDps * ageMs / 1000.0;   // it already slid this much while the picture was on its way
                 seenBearingRobotDeg = frameAngle - frameTx;
                 seenHeadingDeg = frameHeading;
                 haveBearing = true;
@@ -364,7 +394,7 @@ public class Turret {
             // Where the hive is now, + = right of the camera: turning left (turret or robot)
             // moves it further right.
             double e = frameTx + (motion.getHeadingDeg() - frameHeading)
-                    + (encoderHelp ? angleDeg - frameAngle : 0) - leadDeg;
+                    + (encoderHelp ? angleDeg - frameAngle : 0) - transSinceFrameDeg - leadDeg;
             enter(tracker.hasTarget() ? State.LOCKED : State.COAST, e);
             error = e;
             aimTargetDeg = angleDeg - e;
@@ -372,9 +402,28 @@ public class Turret {
         } else if (forwardWhenLost && manualHold && sinceManual.seconds() < MANUAL_GRACE_SEC) {
             // Just let go of the dpad with no tags: hold there a moment so the camera can find them.
             enter(State.HOLD, 0);
-            power = (hasEncoder() ? holdPower(motion) : 0) + spinFF;
+            power = (hasEncoder() ? holdPower(motion) : 0) + yawFF;
+        } else if (forwardWhenLost && !manualHold && haveBearing
+                && lostTimer.seconds() < COAST_SEC + LOST_KEEP_AIM_SEC) {
+            // Just lost the tags: keep pointing at the hive (odometry if it knows where the hive
+            // is, otherwise the direction it was last seen in), so the camera finds it again fast.
+            if (hasEncoder() && motion.hasOdometry() && hiveFieldKnown) {
+                double bearingField = Math.toDegrees(Math.atan2(hiveFieldY - motion.getY(), hiveFieldX - motion.getX()));
+                double bearingRobot = bearingField - Math.toDegrees(motion.getFieldHeadingRad());
+                error = angleErrorTo(bearingRobot + leadDeg);
+                enter(State.ODOMETRY, error);
+                power = pd(error, dt) + spinFF;
+            } else if (hasEncoder()) {
+                if (before != State.HOLD) setHold(seenBearingRobotDeg, seenHeadingDeg, true);
+                enter(State.HOLD, 0);
+                power = holdPower(motion) + yawFF;
+            } else {
+                state = State.HOLD;
+                power = yawFF;
+                resetPd();
+            }
         } else if (forwardWhenLost) {
-            // No tags: straight forward, locked on the robot, pushing back if knocked.
+            // No tags for a while: straight forward, locked on the robot, pushing back if knocked.
             if (before != State.FORWARD) setHold(0, motion.getHeadingDeg(), false);
             manualHold = false;
             enter(State.FORWARD, 0);
@@ -393,20 +442,20 @@ public class Turret {
                 else setHold(seenBearingRobotDeg, seenHeadingDeg, true);
             }
             enter(State.HOLD, 0);
-            power = holdPower(motion) + spinFF;
+            power = holdPower(motion) + yawFF;
         } else if (lostTimer.seconds() < COAST_SEC + HOLD_SEC || !SEARCH_ENABLED) {
             state = State.HOLD;
-            power = spinFF;
+            power = yawFF;
             resetPd();
         } else {
             search();
         }
 
         power = Range.clip(power, -1, 1);
-        // Never drive past the wire limits. Manual can, so you can unwind by hand.
+        // Never drive past the limits, by hand either. Turning back toward forward always works.
         boolean turningLeft = TRACK_DIRECTION * power < 0;
         atWireLimit = (turningLeft && angleDeg >= maxAngle()) || (!turningLeft && angleDeg <= minAngle());
-        if (atWireLimit && state != State.MANUAL) power = 0;
+        if (atWireLimit) power = 0;
         checkSafety();
         if (safetyStop != null && state != State.MANUAL) { power = 0; state = State.OFF; }
         servo.setPower(power);
@@ -572,11 +621,11 @@ public class Turret {
     }
 
     private double minAngle() {
-        double m = hasEncoder() ? MIN_ANGLE_DEG : EST_MIN_ANGLE_DEG;
+        double m = !USE_LIMITS ? -1e6 : hasEncoder() ? MIN_ANGLE_DEG : EST_MIN_ANGLE_DEG;
         return Double.isNaN(rightLimitDeg) ? m : Math.max(m, -rightLimitDeg);
     }
     private double maxAngle() {
-        double m = hasEncoder() ? MAX_ANGLE_DEG : EST_MAX_ANGLE_DEG;
+        double m = !USE_LIMITS ? 1e6 : hasEncoder() ? MAX_ANGLE_DEG : EST_MAX_ANGLE_DEG;
         return Double.isNaN(leftLimitDeg) ? m : Math.min(m, leftLimitDeg);
     }
 

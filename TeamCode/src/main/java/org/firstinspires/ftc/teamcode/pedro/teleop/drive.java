@@ -43,6 +43,8 @@ import java.util.Locale;
  *
  * Before start: X blue, B red. After an auto, it starts on the auto's alliance and position.
  * Gamepad light: green ready to shoot, yellow sees our hive, red no tags.
+ * Robot light ("light", goBILDA RGB, servo port): green launcher up to speed, teal camera locked
+ * on the tags, off otherwise.
  * Rumbles: short when the turret locks on, long when a volley is done, two pulses at 1:00 left,
  * three at 0:20 left.
  */
@@ -87,8 +89,8 @@ public class drive extends LinearOpMode {
         switch (s) {
             case LOCKED: return "locked on";
             case COAST: return "lost the tags, coasting";
-            case ODOMETRY: return "aiming from odometry";
-            case HOLD: return "no tags, holding where you let go";
+            case ODOMETRY: return "no tags, aiming at the hive from odometry";
+            case HOLD: return "no tags, holding toward the hive";
             case FORWARD: return "no tags, locked facing forward";
             case SEARCH: return "searching";
             case MANUAL: return "moved by hand";
@@ -115,6 +117,7 @@ public class drive extends LinearOpMode {
         RobotMotion motion = new RobotMotion(hardwareMap);
         Turret turret = new Turret(hardwareMap, "axon");
         turret.setForwardWhenLost(true);   // no tags: face forward and lock there
+        IndicatorLight light = new IndicatorLight(hardwareMap, "light");   // goBILDA RGB light
         Shooter shooter = new Shooter(hardwareMap);
         shooter.setDirectGate(true);                           // drive times the gate itself (drivetest's timing)
         ShotTable table = new ShotTable();
@@ -140,6 +143,7 @@ public class drive extends LinearOpMode {
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED"
                     : tracker.hasTarget() ? "sees our hive" : "no tags in view");
             if (!shooter.hasGate()) telemetry.addLine("No \"gate\" servo in the config, so the gate is off.");
+            if (!light.isConnected()) telemetry.addLine("No \"light\" servo in the config, so the light is off.");
             telemetry.addLine();
             telemetry.addLine("LT shoot all, no aim wait (again to cancel).");
             telemetry.addLine("RB intake on/off. Hold LB spit out. Hold RT slow.");
@@ -362,6 +366,10 @@ public class drive extends LinearOpMode {
             else if (tracker.hasTarget()) { r = 255; g = 200; b = 0; }
             else { r = 255; g = 0; b = 0; }
             gamepad1.setLedColor(r, g, b, Gamepad.LED_DURATION_CONTINUOUS);
+            // Robot light: green = launcher up to speed, teal = camera locked on the tags, off otherwise.
+            if (shooter.isAtSpeed()) light.set(IndicatorLight.GREEN);
+            else if (locked) light.set(IndicatorLight.TEAL);
+            else light.off();
             gamepad2.setLedColor(r, g, b, Gamepad.LED_DURATION_CONTINUOUS);
 
             // ---------------- Telemetry ----------------
@@ -408,6 +416,7 @@ public class drive extends LinearOpMode {
 
         turret.stop();
         shooter.stop();
+        light.off();
     }
 
     /** 0 inside the deadzone, then 0 to 1 over the rest of the stick, so small moves still work. */
