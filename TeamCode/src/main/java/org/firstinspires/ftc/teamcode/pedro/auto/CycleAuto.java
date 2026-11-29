@@ -59,12 +59,13 @@ import java.util.Locale;
 public class CycleAuto extends LinearOpMode {
 
     // ---------- route (red side, inches) ----------
-    /** Where it shoots after the garden: across on the other side of our half, facing the hive. */
-    public static double[] SHOOT_AFTER_GARDEN = {30, 112};
+    /** Where it shoots after the garden: across on the other side of our half, facing the hive.
+     *  Was {30, 112}: moved 6 in back from the hive and 3 in toward the blue side after testing. */
+    public static double[] SHOOT_AFTER_GARDEN = {30.7, 117.5};
     /** Where it shoots after the alliance wall flower: backed out from the wall, facing the hive. */
     public static double[] SHOOT_AFTER_WALL_FLOWER = {20, 36};
     /** Where it shoots after the scoring side flower. */
-    public static double[] SHOOT_AFTER_FAR_FLOWER = {30, 112};
+    public static double[] SHOOT_AFTER_FAR_FLOWER = {30.7, 117.5};   // same spot as after the garden
     /** Extra rounds of both flowers after the first, if time allows (the park timer cuts it short). */
     public static int EXTRA_ROUNDS = 2;
     /** Garden: turn to face the wall here, out from it, then creep straight in to GARDEN_PICKUP.
@@ -95,6 +96,8 @@ public class CycleAuto extends LinearOpMode {
     public static double VOLLEY_DONE_SEC = 1.0;
     public static double NO_SHOT_SEC = 1.5;
     public static double VOLLEY_MAX_SEC = 4.0;
+    /** Every volley after the first: keep the gate closed this much longer before feeding. */
+    public static double LATER_VOLLEY_GATE_WAIT_SEC = 0.5;
     /** End the volley the moment 4 shots are counted. */
     public static boolean END_AT_FOUR_SHOTS = true;
 
@@ -145,7 +148,8 @@ public class CycleAuto extends LinearOpMode {
     private final ElapsedTime clock = new ElapsedTime();
     private final ElapsedTime phaseTimer = new ElapsedTime();
     private boolean firing = false, intakeOn = false, loaded = true, firedOnTheMove = false;
-    private int volleyStartShots = 0, pickupStartGrabs = 0, scored = 0;
+    private int volleyStartShots = 0, pickupStartGrabs = 0, scored = 0, volleys = 0;
+    private double gateWait = 0;   // this volley's extra gate wait
     private String lastNote = "", parkReason = "";
     private final List<String> log = new ArrayList<>();
 
@@ -268,7 +272,8 @@ public class CycleAuto extends LinearOpMode {
     private void buildRoute() {
         route.clear();
         route.add(new Step("shoot the preloads", Job.SHOOT, null, null));
-        if (start == StartSpot.FAR_WALL) {
+        // Blue is red turned 180 degrees, so blue's far wall is red's audience wall (garden first).
+        if (map.redEquivalent(start) == StartSpot.FAR_WALL) {
             // From the far wall the flowers are close and the garden is across the field.
             if (plan == Plan.ONCE || plan == Plan.EVERYTHING) { addTrip(Flower.SCORING_SIDE); addTrip(Flower.ALLIANCE_WALL); }
             if (plan != Plan.PRELOADS) addTrip(Flower.GARDEN);
@@ -435,6 +440,8 @@ public class CycleAuto extends LinearOpMode {
 
     private void startVolley(String how) {
         firing = true;
+        gateWait = volleys > 0 ? LATER_VOLLEY_GATE_WAIT_SEC : 0;
+        volleys++;
         intakeOn = true;
         volleyStartShots = counter.shotsTotal();
         counter.resetShotTimer();
@@ -506,9 +513,9 @@ public class CycleAuto extends LinearOpMode {
             case FIRE: {
                 int shot = counter.shotsTotal() - volleyStartShots;
                 boolean done = (shot > 0 && counter.secSinceShot() > VOLLEY_DONE_SEC)
-                        || (shot == 0 && phaseTimer.seconds() > NO_SHOT_SEC)
+                        || (shot == 0 && phaseTimer.seconds() > NO_SHOT_SEC + gateWait)
                         || (END_AT_FOUR_SHOTS && shot >= BallCounter.CAPACITY)
-                        || phaseTimer.seconds() > VOLLEY_MAX_SEC;
+                        || phaseTimer.seconds() > VOLLEY_MAX_SEC + gateWait;
                 if (done) {
                     firing = false;
                     loaded = false;
@@ -541,7 +548,7 @@ public class CycleAuto extends LinearOpMode {
         boolean parked = phase == Phase.PARKED;
         shooter.setSpinning(!parked);
         shooter.setIntaking(intakeOn && !parked);
-        shooter.setFeeding(firing);
+        shooter.setFeeding(firing && (phase != Phase.FIRE || phaseTimer.seconds() >= gateWait));
         shooter.update();
         counter.update(shooter);
         if (shooter.isAtSpeed()) light.set(IndicatorLight.GREEN);

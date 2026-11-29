@@ -110,8 +110,19 @@ public class FieldMap {
     /** Turning the field 180 degrees swaps which end is audience and which is far. */
     private boolean swapsEnds() { return alliance == Alliance.BLUE && MIRROR == Mirror.ROTATE_180; }
 
+    /**
+     * The red start spot that turns into this one. Blue's far wall start is red's audience wall
+     * start turned 180 degrees (it was missing this swap, so blue far wall started from the
+     * wrong end of the field).
+     */
+    public AutoSettings.StartSpot redEquivalent(AutoSettings.StartSpot s) {
+        if (!swapsEnds()) return s;
+        return s == AutoSettings.StartSpot.AUDIENCE_WALL ? AutoSettings.StartSpot.FAR_WALL : AutoSettings.StartSpot.AUDIENCE_WALL;
+    }
+
+    /** Start pose for the wall the robot really starts on (audience wall or far wall). */
     public Pose start(AutoSettings.StartSpot s) {
-        boolean near = s == AutoSettings.StartSpot.AUDIENCE_WALL;
+        boolean near = redEquivalent(s) == AutoSettings.StartSpot.AUDIENCE_WALL;
         return pose(near ? START_AUDIENCE_WALL : START_FAR);
     }
 
