@@ -60,6 +60,7 @@ public class Shooter {
     private double targetRpm = 2450;
     private boolean boosting = false;
     private boolean recovering = false;
+    private boolean stageFeeder = true;
     private final ElapsedTime pauseTimer = new ElapsedTime();
     private boolean warmedUp = false, wasAtSpeed = false;
     private boolean gateOpen = false, closing = false;   // closing: volley over, gate open 1 more second
@@ -109,6 +110,8 @@ public class Shooter {
     public boolean isGateHeldOpen() { return gateHeld; }
 
     public void setIntaking(boolean on) { intaking = on; }
+    /** While intaking, also run the feeder slowly to stage balls under the gate (on by default). */
+    public void setStageFeeder(boolean on) { stageFeeder = on; }
     public void setEjecting(boolean on) { ejecting = on; }
     public void setSpinning(boolean on) { spinning = on; }
     /** True while the launcher runs, including the last second after a volley while the gate is still open. */
@@ -212,7 +215,8 @@ public class Shooter {
             }
         } else if (intaking) {
             intake.setVelocity(intakeTps);
-            feeder.setVelocity(FEEDER_STAGE_RPM * FEEDER_TICKS_PER_REV / 60.0);
+            if (stageFeeder) feeder.setVelocity(FEEDER_STAGE_RPM * FEEDER_TICKS_PER_REV / 60.0);
+            else feeder.setPower(0);
         } else {
             intake.setVelocity(0);
             feeder.setPower(0);

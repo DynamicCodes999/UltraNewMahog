@@ -152,6 +152,14 @@ public class Turret {
      */
     public static boolean USE_LIMITS = true;
     public static double MIN_ANGLE_DEG = -90, MAX_ANGLE_DEG = 90;   // was -25 / 45
+    /** Slow down when heading out and this close to a limit, so it stops on it instead of past it. */
+    public static double LIMIT_SLOW_DEG = 20;
+    /** Slowest it goes right at the limit. */
+    public static double LIMIT_MIN_POWER = 0.1;
+    /** Stop this early for each deg/s it's still turning (it coasts after the power goes to 0). */
+    public static double LIMIT_COAST_SEC = 0.08;
+    /** Past a limit: push back in at this power. */
+    public static double LIMIT_PUSH_BACK_POWER = 0.25;
     /**
      * Safety: if the turret moves this many degrees the opposite way from the way it's being
      * pushed, the encoder and the servo disagree (ENCODER_DIRECTION or TRACK_DIRECTION is wrong).
@@ -454,8 +462,20 @@ public class Turret {
         power = Range.clip(power, -1, 1);
         // Never drive past the limits, by hand either. Turning back toward forward always works.
         boolean turningLeft = TRACK_DIRECTION * power < 0;
-        atWireLimit = (turningLeft && angleDeg >= maxAngle()) || (!turningLeft && angleDeg <= minAngle());
+        boolean movingOut = (turningLeft && turretSpeedDps > 0) || (!turningLeft && turretSpeedDps < 0);
+        double coastDeg = movingOut ? Math.abs(turretSpeedDps) * LIMIT_COAST_SEC : 0;
+        double roomDeg = (turningLeft ? maxAngle() - angleDeg : angleDeg - minAngle()) - coastDeg;
+        atWireLimit = Math.abs(power) > 1e-6 && roomDeg <= 0;
         if (atWireLimit) power = 0;
+        else if (USE_LIMITS && Math.abs(power) > 1e-6 && roomDeg < LIMIT_SLOW_DEG) {
+            double cap = Math.max(LIMIT_MIN_POWER, Math.abs(power) * roomDeg / LIMIT_SLOW_DEG);
+            power = Math.signum(power) * Math.min(Math.abs(power), cap);
+        }
+        if (USE_LIMITS) {
+            // Ended up past a limit (bumped, or coasted): push back inside. +power x TRACK_DIRECTION turns right.
+            if (angleDeg > maxAngle()) { power = TRACK_DIRECTION * LIMIT_PUSH_BACK_POWER; atWireLimit = true; }
+            else if (angleDeg < minAngle()) { power = -TRACK_DIRECTION * LIMIT_PUSH_BACK_POWER; atWireLimit = true; }
+        }
         checkSafety();
         if (safetyStop != null && state != State.MANUAL) { power = 0; state = State.OFF; }
         servo.setPower(power);
