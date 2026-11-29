@@ -20,10 +20,11 @@ import java.util.Locale;
  *
  *   Left stick        drive and strafe           Right stick X     turn
  *   Right trigger     hold for slow, precise driving (the harder you press, the slower)
- *   Left trigger      press ONCE to shoot everything. It spins up, waits until the turret is on
- *                     the up cell, opens the gate, shoots until no ball has come out for 1.5 s,
- *                     then closes the gate and stops. Press again to cancel.
- *   Y                 same, but doesn't wait for the aim (when the camera is confused)
+ *   Left trigger      press ONCE to shoot everything. It spins up, opens the gate (it doesn't wait
+ *                     for the turret), shoots until no ball has come out for 1.5 s, then closes
+ *                     the gate and stops. Between balls it waits for the launcher to get back up
+ *                     to speed. Press again to cancel.
+ *   Y                 same as the left trigger
  *   Right bumper      intake on/off
  *   Left bumper       hold to spit the pollen back out (intake + feeder backwards)
  *   A                 keep the launcher spinning, so the next shot fires right away
@@ -72,7 +73,7 @@ public class drive extends LinearOpMode {
     static final double GATE_EXTRA_WAIT_SEC = 2.0;   // ...then this much longer before the gate opens
     static final double GATE_CLOSE_DELAY_SEC = 1.5;  // close once no ball has gone out for this long
     static final double GATE_MIN_OPEN_SEC = 2.0;     // always stay open at least this long
-    static final double GATE_MAX_OPEN_SEC = 5.0;     // never stay open longer than this
+    static final double GATE_MAX_OPEN_SEC = 6.0;     // never stay open longer than this (was 5, now it waits for speed between balls)
     static final double BALL_DIP_RPM = 150;          // launcher this far below target = a ball went out
 
     // Match clock
@@ -137,7 +138,7 @@ public class drive extends LinearOpMode {
                     : tracker.hasTarget() ? "sees our hive" : "no tags in view");
             if (!shooter.hasGate()) telemetry.addLine("No \"gate\" servo in the config, so the gate is off.");
             telemetry.addLine();
-            telemetry.addLine("LT shoot all (again to cancel). Y shoot without the aim wait.");
+            telemetry.addLine("LT shoot all, no aim wait (again to cancel).");
             telemetry.addLine("RB intake on/off. Hold LB spit out. Hold RT slow.");
             telemetry.addLine("A keep launcher spinning. X auto-aim on/off.");
             telemetry.addLine("Dpad L/R turret by hand. Dpad up gate open/closed.");
@@ -305,7 +306,7 @@ public class drive extends LinearOpMode {
                 rumbleBoth(300);
             } else if (ltPressed || (yPressed && shot != Shot.FIRING)) {
                 shot = Shot.WAITING;
-                forced = yPressed && !ltPressed;
+                forced = true;                          // shoot without waiting for the turret
                 rumbleBoth(150);
             }
             boolean spinning = keepSpinning || shot != Shot.IDLE;
@@ -380,7 +381,10 @@ public class drive extends LinearOpMode {
             telemetry.addData("Turret", "%s, %.0f deg %s", turretWord(turret.getState()),
                     Math.abs(ang), ang >= 0 ? "left" : "right");
             telemetry.addData("Hive", !tracker.isConnected() ? "camera not connected"
-                    : tracker.hasTarget() ? (why == null ? "in view, OK to shoot" : "in view, " + why) : "not in view");
+                    : tracker.hasTarget() ? String.format(Locale.US, "%s cell, %d tags, %s",
+                            tracker.getTargetCell() == HiveTracker.Cell.AUDIENCE ? "audience" : "far",
+                            tracker.getTargetTagCount(), why == null ? "OK to shoot" : why)
+                    : "not in view");
             telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !shooter.isSpinning() ? "off"
                             : warmedUp ? "ready" : shooter.isAtSpeed() ? "at speed, settling" : "spinning up",
                     shooter.getLauncherRpm(), targetRpm);

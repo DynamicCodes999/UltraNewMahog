@@ -29,7 +29,9 @@ import java.util.List;
  *   1. keeps our alliance's tags and drops bad ones from glare or blur (tiny tags, impossible
  *      heights, tags far from the rest of their cell),
  *   2. finds each cell's center from each tag's known place in the row, so it aims at the middle
- *      of the cell even with only 1 to 3 tags in view,
+ *      of the cell even with only 1 to 3 tags in view. It remembers which way the row runs on the
+ *      field (learned whenever it sees two tags), so from an angle with a single end tag in view
+ *      it still aims at the middle, not at that end tag,
  *   3. works out which cell is up from the tag heights, once it gets the same answer
  *      FRAMES_TO_CONFIRM times in a row (the up and down heights calibrate on each field),
  *   4. picks the up cell to aim at, never switching on a single bad frame,
@@ -95,6 +97,8 @@ public class HiveTracker {
     private int switchVotes = 0;
     /** One-frame aim jumps bigger than this are ignored unless they repeat. */
     public static double JUMP_REJECT_DEG = 15;
+    /** How long the row direction learned on the field stays good. It doesn't move during a match. */
+    public static double AXIS_MEMORY_SEC = 1e6;
 
     private static final double M_TO_IN = 39.3701;
     private static final double[] ROW_OFFSETS_IN = {-6.5, -2.75, 2.75, 6.5};
@@ -123,6 +127,8 @@ public class HiveTracker {
         double degPerInch = Double.NaN;
         final ElapsedTime degPerInchAge = new ElapsedTime();
         final ElapsedTime axisAge = new ElapsedTime();
+        double fieldAxisX = Double.NaN, fieldAxisY = Double.NaN;   // the row direction on the field
+        final ElapsedTime fieldAxisAge = new ElapsedTime();
 
         public boolean seen() { return tagCount > 0; }
     }
@@ -151,6 +157,9 @@ public class HiveTracker {
     private boolean aimValid = false;
     private int jumpFrames = 0;
     private long resultAgeMs = -1;
+    // Which way the camera points on the field (robot heading + turret angle), from the turret.
+    private double cameraYawDeg = 0;
+    private boolean cameraYawKnown = false;
 
     // The loop runs faster than the camera, so the same frame comes back many loops in a row.
     // Each frame is used once. Reusing an old tx is what made the turret hunt back and forth.
@@ -183,6 +192,15 @@ public class HiveTracker {
     }
 
     public Alliance getAlliance() { return alliance; }
+
+    /**
+     * Which way the camera points on the field, degrees counter-clockwise (robot heading plus
+     * turret angle). The turret sets this every loop. NaN means unknown.
+     */
+    public void setCameraYawDeg(double deg) {
+        cameraYawKnown = !Double.isNaN(deg);
+        if (cameraYawKnown) cameraYawDeg = deg;
+    }
 
     /** For the operator when the camera has the wrong cell: force which cell is up (null lets the camera decide). */
     public void forceUpCell(Cell cell) {
@@ -341,7 +359,8 @@ public class HiveTracker {
             v.degPerInchAge.reset();
         }
         double center2d = v.tx;
-        if (!Double.isNaN(v.degPerInch) && v.degPerInchAge.seconds() < 1.5) {
+        boolean dpiOk = !Double.isNaN(v.degPerInch) && v.degPerInchAge.seconds() < 1.5;
+        if (dpiOk) {
             double c = 0;
             for (Tag t : tags) c += t.tx - v.degPerInch * ROW_OFFSETS_IN[t.index];
             center2d = c / tags.size();
@@ -351,13 +370,49 @@ public class HiveTracker {
         v.heightIn = hSum / n3d;
 
         // Row direction from two tags with known spacing (handles any viewing angle)
+        double yaw = Math.toRadians(cameraYawDeg);
         if (a != null && b != null && a != b) {
             double spacing = ROW_OFFSETS_IN[b.index] - ROW_OFFSETS_IN[a.index];
             v.axisRight = (b.right - a.right) / spacing;
             v.axisFwd = (b.fwd - a.fwd) / spacing;
             v.axisAge.reset();
+            if (cameraYawKnown) {
+                // Same direction on the field: forward points along yaw, right is 90 deg clockwise from it.
+                double fx = v.axisFwd * Math.cos(yaw) + v.axisRight * Math.sin(yaw);
+                double fy = v.axisFwd * Math.sin(yaw) - v.axisRight * Math.cos(yaw);
+                boolean fresh = !Double.isNaN(v.fieldAxisX) && v.fieldAxisAge.seconds() < AXIS_MEMORY_SEC;
+                v.fieldAxisX = fresh ? 0.8 * v.fieldAxisX + 0.2 * fx : fx;
+                v.fieldAxisY = fresh ? 0.8 * v.fieldAxisY + 0.2 * fy : fy;
+                v.fieldAxisAge.reset();
+            }
+        } else if (cameraYawKnown && !Double.isNaN(v.fieldAxisX) && v.fieldAxisAge.seconds() < AXIS_MEMORY_SEC
+                && v.axisAge.seconds() >= 0.5) {
+            // One tag: turn the remembered field direction back into the camera's view.
+            v.axisFwd = v.fieldAxisX * Math.cos(yaw) + v.fieldAxisY * Math.sin(yaw);
+            v.axisRight = v.fieldAxisX * Math.sin(yaw) - v.fieldAxisY * Math.cos(yaw);
         }
-        boolean axisOk = !Double.isNaN(v.axisRight) && v.axisAge.seconds() < 0.5;
+        boolean axisOk = !Double.isNaN(v.axisRight) && (v.axisAge.seconds() < 0.5
+                || (cameraYawKnown && !Double.isNaN(v.fieldAxisX) && v.fieldAxisAge.seconds() < AXIS_MEMORY_SEC));
+
+        // Fewer than two tags in 2D (or no recent scale): aim at the 3D cell center instead of
+        // the tag itself. Each tag is moved along the row to the middle, and the aim is shifted
+        // by how much that moves it in the picture.
+        if (axisOk && (!dpiOk || lo == hi)) {
+            double pitch = Math.toRadians(CAMERA_PITCH_DEG);
+            double c = 0;
+            int n = 0;
+            for (Tag t : tags) {
+                if (!t.has3d) continue;
+                double off = ROW_OFFSETS_IN[t.index];
+                double up = t.height - CAMERA_HEIGHT_IN;
+                double zTag = t.fwd * Math.cos(pitch) + up * Math.sin(pitch);
+                double cRight = t.right - v.axisRight * off;
+                double zMid = (t.fwd - v.axisFwd * off) * Math.cos(pitch) + up * Math.sin(pitch);
+                c += t.tx + Math.toDegrees(Math.atan2(cRight, zMid) - Math.atan2(t.right, zTag));
+                n++;
+            }
+            if (n > 0) v.tx = c / n;
+        }
 
         // Cell center = each tag moved back along the row by its known offset, averaged
         double cr = 0, cf = 0;

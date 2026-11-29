@@ -37,7 +37,14 @@ public class Shooter {
     public static double LAUNCHER_TICKS_PER_REV = 28;
     public static double LAUNCHER_P = 14.0,   // was 65; 14 is drivetest's tuned value
              LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
-    public static double BOOST_BELOW_RPM = 100;      // full power when this far below target
+    public static double BOOST_BELOW_RPM = 80;       // full power when this far below target...
+    public static double BOOST_UNTIL_RPM = 25;       // ...until this close (P 14 alone barely pushes the last 100 RPM)
+    // Between balls: after a ball goes out the launcher slows down. Stop pushing balls until it's
+    // back up to speed, so balls 2 to 4 leave as fast as the first one.
+    public static boolean WAIT_FOR_SPEED_BETWEEN_BALLS = true;
+    public static double PAUSE_BELOW_RPM = 100;      // a ball just went out: pause the feeder and intake
+    public static double RESUME_WITHIN_RPM = 50;     // back within this of the target: feed the next ball
+    public static double MAX_PAUSE_SEC = 0.6;        // never pause longer than this (low battery)
     public static double AT_SPEED_TOLERANCE_RPM = 150;
     // Gate (same numbers and timing as drivetest)
     public static double GATE_CLOSED_POS = 0.2, GATE_OPEN_POS = 0.1;   // open was 0.09
@@ -52,6 +59,8 @@ public class Shooter {
     private boolean intaking = false, ejecting = false, spinning = false, feeding = false;
     private double targetRpm = 2450;
     private boolean boosting = false;
+    private boolean recovering = false;
+    private final ElapsedTime pauseTimer = new ElapsedTime();
     private boolean warmedUp = false, wasAtSpeed = false;
     private boolean gateOpen = false, closing = false;   // closing: volley over, gate open 1 more second
     private boolean directGate = false;   // the OpMode does the gate timing itself (drive)
@@ -175,18 +184,32 @@ public class Shooter {
         // Launcher
         double rpm = getLauncherRpm();
         boolean launcherOn = isSpinning();
-        boosting = launcherOn && rpm < targetRpm - BOOST_BELOW_RPM;
+        if (!launcherOn || rpm >= targetRpm - BOOST_UNTIL_RPM) boosting = false;
+        else if (rpm < targetRpm - BOOST_BELOW_RPM) boosting = true;
         if (!launcherOn) launcher.setVelocity(0);
         else if (boosting) launcher.setPower(1.0);
         else launcher.setVelocity(targetRpm * LAUNCHER_TICKS_PER_REV / 60.0);
 
         // Intake + feeder
+        if (!isFeeding()) recovering = false;
         if (ejecting) {
             intake.setVelocity(-intakeTps);
             feeder.setVelocity(-intakeTps);
         } else if (isFeeding()) {
-            intake.setPower(INTAKE_SHOOT_POWER);   // shooting: both at max
-            feeder.setPower(FEEDER_SHOOT_POWER);
+            if (!WAIT_FOR_SPEED_BETWEEN_BALLS) recovering = false;
+            else if (recovering) {
+                if (rpm >= targetRpm - RESUME_WITHIN_RPM || pauseTimer.seconds() >= MAX_PAUSE_SEC) recovering = false;
+            } else if (rpm < targetRpm - PAUSE_BELOW_RPM) {
+                recovering = true;
+                pauseTimer.reset();
+            }
+            if (recovering) {
+                intake.setPower(0);                // let the launcher get back up to speed
+                feeder.setPower(0);
+            } else {
+                intake.setPower(INTAKE_SHOOT_POWER);   // shooting: both at max
+                feeder.setPower(FEEDER_SHOOT_POWER);
+            }
         } else if (intaking) {
             intake.setVelocity(intakeTps);
             feeder.setVelocity(FEEDER_STAGE_RPM * FEEDER_TICKS_PER_REV / 60.0);

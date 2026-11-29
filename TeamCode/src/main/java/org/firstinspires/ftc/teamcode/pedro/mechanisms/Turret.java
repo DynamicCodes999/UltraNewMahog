@@ -410,6 +410,8 @@ public class Turret {
         checkSafety();
         if (safetyStop != null && state != State.MANUAL) { power = 0; state = State.OFF; }
         servo.setPower(power);
+        // Tell the tracker which way the camera points on the field, for its next picture.
+        tracker.setCameraYawDeg(hasEncoder() ? motion.getHeadingDeg() + angleDeg : Double.NaN);
 
         if (!hasEncoder()) {
             // estimate: +power (x TRACK_DIRECTION) turns right = angle goes down
