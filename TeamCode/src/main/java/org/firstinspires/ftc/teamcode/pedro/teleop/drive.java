@@ -57,7 +57,9 @@ public class drive extends LinearOpMode {
     static final double HOLD_P = 0.02;              // turn power per degree off
     static final double HOLD_MAX = 0.3;             // most turn power it adds
     static final double HOLD_AFTER_TURN_SEC = 0.3;  // after you let go of turn, wait this long before locking
-    static final double STICK_DEADZONE = 0.05;
+    // Sticks inside this count as centered, so the power is exactly 0 and the wheels brake.
+    // A worn stick resting at 0.03 used to send a tiny power, and the wheels rolled instead of braking.
+    static final double STICK_DEADZONE = 0.08;
 
     // Turret
     static final double MANUAL_TURRET_POWER = 0.5;
@@ -103,6 +105,7 @@ public class drive extends LinearOpMode {
         leftFront.setDirection(DcMotor.Direction.REVERSE);
         leftBack.setDirection(DcMotor.Direction.REVERSE);
         for (DcMotor m : new DcMotor[]{leftFront, leftBack, rightFront, rightBack}) {
+            m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);   // an auto can leave them in another mode
             m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
 
@@ -206,13 +209,15 @@ public class drive extends LinearOpMode {
 
             // ---------------- Drive ----------------
             double slow = 1.0 - (1.0 - SLOW_MIN) * gamepad1.right_trigger;
-            double x = Math.pow(gamepad1.left_stick_x, 3) * slow;
-            double y = -Math.pow(gamepad1.left_stick_y, 3) * slow;
-            double turn = Math.pow(gamepad1.right_stick_x, 3) * slow;
+            double sx = deadzone(gamepad1.left_stick_x);
+            double sy = deadzone(gamepad1.left_stick_y);
+            double sr = deadzone(gamepad1.right_stick_x);
+            double x = Math.pow(sx, 3) * slow;
+            double y = -Math.pow(sy, 3) * slow;
+            double turn = Math.pow(sr, 3) * slow;
 
-            boolean turning = Math.abs(gamepad1.right_stick_x) > STICK_DEADZONE;
-            boolean moving = Math.abs(gamepad1.left_stick_x) > STICK_DEADZONE
-                    || Math.abs(gamepad1.left_stick_y) > STICK_DEADZONE;
+            boolean turning = sr != 0;
+            boolean moving = sx != 0 || sy != 0;
             if (turning) sinceTurn.reset();
             if (!HEADING_HOLD || !motion.hasOdometry() || turning || !moving
                     || sinceTurn.seconds() < HOLD_AFTER_TURN_SEC) {
@@ -403,6 +408,13 @@ public class drive extends LinearOpMode {
 
         turret.stop();
         shooter.stop();
+    }
+
+    /** 0 inside the deadzone, then 0 to 1 over the rest of the stick, so small moves still work. */
+    private static double deadzone(double v) {
+        double a = Math.abs(v);
+        if (a < STICK_DEADZONE) return 0;
+        return Math.signum(v) * (a - STICK_DEADZONE) / (1 - STICK_DEADZONE);
     }
 
     private void rumbleBoth(int ms) {
