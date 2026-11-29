@@ -341,7 +341,7 @@ public class AutoTest extends LinearOpMode {
             telemetry.addData("Put the robot on", "%s %s", alliance, startSpot);
             telemetry.addData("Gate", shooter.hasGate() ? "found" : "not in the config, balls can't be held back");
             telemetry.addData("Turret", "%.0f deg left to %.0f deg right of forward, %s", TURRET_LEFT_LIMIT_DEG, TURRET_RIGHT_LIMIT_DEG,
-                    turret.hasEncoder() ? "encoder found" : "NO ENCODER, the angle is only a guess");
+                    turret.hasEncoder() ? "servo set up" : "NOT SET UP, run TurretServoTune");
             telemetry.addData("Camera", tracker.hasTarget() ? "sees the hive" : "can't see the hive yet");
             telemetry.addData("Camera tilt", camera.tiltStatus());
             telemetry.addData("Wait for A at each stop", stepMode ? "yes" : "no");

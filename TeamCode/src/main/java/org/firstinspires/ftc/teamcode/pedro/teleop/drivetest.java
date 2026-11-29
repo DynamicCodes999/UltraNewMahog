@@ -5,8 +5,6 @@ import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.AnalogInput;
-import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
@@ -18,7 +16,7 @@ import com.qualcomm.robotcore.util.Range;
 /**
  * Mechanism test teleop (gamepad 1):
  *   Sticks             drive / strafe / turn
- *   Dpad L/R (tap)     turret small step; turret stays locked otherwise
+ *   Dpad L/R (tap)     turret 5 deg step left/right; the servo holds it there
  *   Right bumper       intake toggle (intake only, feeder off)
  *   Left trigger       press ONCE to shoot: launcher spins up, gate opens 2 s after it's at
  *                      speed, stays open until no ball has gone out for 1.5 s (2 to 5 s in all),
@@ -34,32 +32,13 @@ public class drivetest extends LinearOpMode {
 
     private DcMotor rightFront, rightBack, leftBack, leftFront;
 
-    // Turret: Axon servo in continuous mode ("turretspin" in the hub config)
-    private CRServo turretSpin;
-    private static final double TURRET_POWER = 0.3;      // nudge speed
-    private static final double TURRET_NUDGE_SEC = 0.1;  // how long each tap spins (bigger = bigger step)
-    private double turretDirection = 0;                  // -1 left, +1 right, 0 stopped
+    // Turret: Axon in regular servo mode ("axon"). Each dpad tap steps it TURRET_STEP_DEG and
+    // the servo holds there by itself. Set up with TurretServoTune first (Turret.SERVO_FORWARD_POS).
+    private Servo turretServo;
+    private static final double TURRET_STEP_DEG = 5;
+    private double turretAngle = 0;                       // deg, + = left, 0 = straight forward
     private boolean lastDpadLeft = false;
     private boolean lastDpadRight = false;
-    private final ElapsedTime turretTimer = new ElapsedTime();
-
-    // Turret lock: keep the turret still while driving (only the dpad moves it).
-    // With the Axon encoder ("turretEncoder" analog input) it actively holds its angle.
-    // Without it, it sends "stop" + TURRET_STOP_TRIM (tune trim if the turret creeps).
-    private AnalogInput turretEncoder;                   // null if not plugged in/configured
-    private static final double TURRET_STOP_TRIM = 0.0;  // tiny +/- power to cancel creep (no encoder)
-    private static final double TURRET_HOLD_KP = 0.02;   // hold strength, power per degree (was 0.01, too weak)
-    private static final double TURRET_HOLD_KS = 0.05;   // min power to move
-    private static final double TURRET_HOLD_DEADBAND = 1.0; // degrees
-    private static final double TURRET_HOLD_MAX = 0.9;
-    // The hold only gives up if pushing for half a second makes it this much further off (pushing
-    // the wrong way). Being knocked far off by turning is fine, it pushes back.
-    private static final double TURRET_WRONG_WAY_DEG = 20;
-    private final ElapsedTime holdCheckTimer = new ElapsedTime();
-    private double holdCheckErr = 0;
-    private static final double TURRET_HOLD_DIRECTION = 1.0; // flip to -1 if the hold pushes the wrong way
-    private double turretAngle = 0, turretLastRaw = Double.NaN, turretHoldAngle = 0;
-    private boolean turretHoldBroken = false;
 
     // Intake: goBILDA 1150 RPM motor ("intake"), forward (was reversed before the hub swap), speed-controlled (needs encoder cable)
     private DcMotorEx intakeMotor;
@@ -128,12 +107,8 @@ public class drivetest extends LinearOpMode {
         rightBack = hardwareMap.get(DcMotor.class, "rightBack");
         leftBack = hardwareMap.get(DcMotor.class, "leftBack");
         leftFront = hardwareMap.get(DcMotor.class, "leftFront");
-        turretSpin = hardwareMap.get(CRServo.class, "axon");
-        try {
-            turretEncoder = hardwareMap.get(AnalogInput.class, "turretEncoder");
-        } catch (Exception e) {
-            turretEncoder = null;
-        }
+        turretServo = hardwareMap.get(Servo.class, "axon");
+        Turret.configurePwm(turretServo);
         try {
             gate = hardwareMap.get(Servo.class, "gate");
             gate.setPosition(GATE_CLOSED_POS);                    // start closed
@@ -168,7 +143,7 @@ public class drivetest extends LinearOpMode {
 
         telemetry.addLine("Drive test is ready.");
         if (gate == null) telemetry.addLine("No \"gate\" servo in the config, so the gate is off.");
-        if (turretEncoder == null) telemetry.addLine("No \"turretEncoder\" in the config, so the turret can't hold its angle.");
+        if (!Turret.isServoSetUp()) telemetry.addLine("Turret not set up (run TurretServoTune), so it stays still.");
         telemetry.addLine();
         telemetry.addLine("Left stick drives, right stick turns.");
         telemetry.addLine("Left trigger once: shoot (stops by itself). Right bumper: intake on/off.");
@@ -190,66 +165,15 @@ public class drivetest extends LinearOpMode {
             rightBack.setPower((y + x) - rz);
             rightFront.setPower((y - x) - rz);
 
-            // Turret: each tap of dpad left/right spins it a small step, then stops
+            // Turret: each tap of dpad left/right steps it, and the servo holds it there
             boolean dpadLeft = gamepad1.dpad_left || gamepad2.dpad_left;
             boolean dpadRight = gamepad1.dpad_right || gamepad2.dpad_right;
-            if (dpadLeft && !lastDpadLeft) {
-                turretDirection = -1;
-                turretTimer.reset();
-            } else if (dpadRight && !lastDpadRight) {
-                turretDirection = 1;
-                turretTimer.reset();
-            }
+            if (dpadLeft && !lastDpadLeft) turretAngle += TURRET_STEP_DEG;
+            if (dpadRight && !lastDpadRight) turretAngle -= TURRET_STEP_DEG;
             lastDpadLeft = dpadLeft;
             lastDpadRight = dpadRight;
-
-            if (turretTimer.seconds() > TURRET_NUDGE_SEC) {
-                turretDirection = 0; // step finished
-            }
-
-            // Read encoder angle (servo degrees, unwrapped) if we have one
-            if (turretEncoder != null) {
-                double raw = turretEncoder.getVoltage() / turretEncoder.getMaxVoltage() * 360.0;
-                if (!Double.isNaN(turretLastRaw)) {
-                    double d = raw - turretLastRaw;
-                    if (d > 180) d -= 360;
-                    if (d < -180) d += 360;
-                    turretAngle += d;
-                }
-                turretLastRaw = raw;
-            }
-
-            double turretPower;
-            if (turretDirection != 0) {
-                turretPower = turretDirection * TURRET_POWER;   // dpad step
-                turretHoldAngle = turretAngle;                  // hold wherever the step ends
-                turretHoldBroken = false;
-                holdCheckTimer.reset();
-                holdCheckErr = 0;
-            } else if (turretEncoder != null && !turretHoldBroken) {
-                // Locked: push back toward the hold angle if driving knocks it
-                double err = turretHoldAngle - turretAngle;
-                if (Math.abs(err) <= TURRET_HOLD_DEADBAND) {
-                    turretPower = 0;
-                    holdCheckTimer.reset();
-                    holdCheckErr = Math.abs(err);
-                } else {
-                    turretPower = TURRET_HOLD_DIRECTION * Range.clip(
-                            TURRET_HOLD_KP * err + TURRET_HOLD_KS * Math.signum(err),
-                            -TURRET_HOLD_MAX, TURRET_HOLD_MAX);
-                    if (holdCheckTimer.seconds() > 0.5) {
-                        if (Math.abs(err) > holdCheckErr + TURRET_WRONG_WAY_DEG) {
-                            turretHoldBroken = true;            // pushing made it worse: wrong direction
-                            turretPower = 0;
-                        }
-                        holdCheckTimer.reset();
-                        holdCheckErr = Math.abs(err);
-                    }
-                }
-            } else {
-                turretPower = TURRET_STOP_TRIM;                 // no encoder: just stop
-            }
-            turretSpin.setPower(turretPower);
+            turretAngle = Range.clip(turretAngle, Turret.minLimitDeg(), Turret.maxLimitDeg());
+            if (Turret.isServoSetUp()) turretServo.setPosition(Turret.servoPositionFor(turretAngle));
 
             // Intake: press right bumper to toggle
             if (gamepad1.right_bumper && !lastRightBumper) {
@@ -397,14 +321,10 @@ public class drivetest extends LinearOpMode {
             }
             telemetry.addLine();
 
-            if (turretEncoder == null) {
-                telemetry.addData("Turret", "no encoder, just stops between nudges");
-            } else if (turretHoldBroken) {
-                telemetry.addData("Turret", "hold turned off: it pushed the wrong way. Flip TURRET_HOLD_DIRECTION.");
-            } else {
-                telemetry.addData("Turret", "at %.1f deg, holding %.1f deg", turretAngle, turretHoldAngle);
-            }
-            telemetry.addData("Turret power", "%.2f", turretPower);
+            telemetry.addData("Turret", Turret.isServoSetUp()
+                    ? String.format(java.util.Locale.US, "%.0f deg %s (servo %.3f)", Math.abs(turretAngle),
+                            turretAngle >= 0 ? "left" : "right", Turret.servoPositionFor(turretAngle))
+                    : "not set up, run TurretServoTune");
             telemetry.update();
         }
     }

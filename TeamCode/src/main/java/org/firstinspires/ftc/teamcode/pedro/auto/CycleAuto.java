@@ -208,7 +208,7 @@ public class CycleAuto extends LinearOpMode {
             telemetry.addData("Camera tilt", finder.hasTilt()
                     ? String.format(Locale.US, "%.0f deg up (%.0f lower than drive)", tracker.getCameraPitchDeg(), CAMERA_DOWN_DEG)
                     : "can't tilt: " + finder.tiltStatus());
-            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing, odometry aiming is off");
+            telemetry.addData("Turret", turret.hasEncoder() ? "servo set up" : "NOT SET UP, run TurretServoTune. It stays still");
             telemetry.addData("Route", "%d steps, about %.0f s if nothing goes wrong (the park timer trims it)",
                     route.size(), estimate);
             for (int n = 0; n < route.size() && n < 12; n++) telemetry.addLine((n + 1) + ". " + route.get(n).name);
