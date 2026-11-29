@@ -86,7 +86,7 @@ public class BallFinder {
         try { t = hardwareMap.get(Servo.class, "cameraTilt"); } catch (Exception e) { t = null; }
         tiltFound = t != null;
         tilt = tiltPositionsSet() ? t : null;   // not used until CameraTiltTune numbers are in
-        if (tilt != null && !FIXED_FLOOR_CAMERA) tilt.setPosition(TILT_UP_POS);   // start looking at the tags
+        if (tilt != null && !FIXED_FLOOR_CAMERA) tilt.setPosition(hiveTiltPos());   // start looking at the tags
     }
 
     private final boolean tiltFound;
@@ -102,6 +102,23 @@ public class BallFinder {
     }
 
     public boolean hasTilt() { return tilt != null; }
+
+    private double hiveDownDeg = 0;
+
+    /**
+     * Tilt the camera this many degrees lower than TILT_UP_POS when looking at the hive (one
+     * OpMode only, it isn't saved). Tell HiveTracker too: setCameraPitchDeg(CAMERA_PITCH_DEG - deg).
+     */
+    public void setHiveTiltDownDeg(double deg) {
+        hiveDownDeg = deg;
+        if (tilt != null && !FIXED_FLOOR_CAMERA && !floorMode) tilt.setPosition(hiveTiltPos());
+    }
+
+    /** Servo position for looking at the hive, with the offset. Degrees per position from the two tuned ends. */
+    private double hiveTiltPos() {
+        double degPerPos = (HiveTracker.CAMERA_PITCH_DEG - PITCH_DOWN_DEG) / (TILT_UP_POS - TILT_DOWN_POS);
+        return TILT_UP_POS - hiveDownDeg / degPerPos;
+    }
     public boolean isFixed() { return FIXED_FLOOR_CAMERA; }
 
     /** Camera pitch while ball hunting. */
@@ -128,7 +145,7 @@ public class BallFinder {
         if (!floorMode) return;
         floorMode = false;
         limelight.pipelineSwitch(HIVE_PIPELINE);
-        if (tilt != null && !FIXED_FLOOR_CAMERA) tilt.setPosition(TILT_UP_POS);
+        if (tilt != null && !FIXED_FLOOR_CAMERA) tilt.setPosition(hiveTiltPos());
         sinceSwitch.reset();
     }
 

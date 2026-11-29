@@ -71,6 +71,8 @@ public class CycleAuto extends LinearOpMode {
      *  It used to turn right at the wall and was too close. x lines the intake up with the outer ball. */
     public static double[] GARDEN_TURN = {9.8, 28, 270};
     public static double[] GARDEN_PICKUP = {9.8, 9.5, 270};
+    /** Tilt the camera this many degrees lower than in drive while looking at the hive. */
+    public static double CAMERA_DOWN_DEG = 5;
 
     // ---------- speed and timing ----------
     public static double AUTO_LENGTH_SEC = 30;
@@ -179,7 +181,9 @@ public class CycleAuto extends LinearOpMode {
         shooter = new Shooter(hardwareMap);
         counter = new BallCounter();
         tracker = new HiveTracker(hardwareMap, alliance);
-        new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags
+        BallFinder finder = new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags
+        finder.setHiveTiltDownDeg(CAMERA_DOWN_DEG);                                // ...5 deg lower than drive
+        tracker.setCameraPitchDeg(HiveTracker.CAMERA_PITCH_DEG - CAMERA_DOWN_DEG);  // so heights and distance stay right
         turret = new Turret(hardwareMap, "axon");
         light = new IndicatorLight(hardwareMap, "light");
         motion = new RobotMotion(hardwareMap, follower);
@@ -201,6 +205,9 @@ public class CycleAuto extends LinearOpMode {
                     : tracker.seesOtherHive() ? "sees the OTHER alliance's hive. Wrong alliance? X blue, B red"
                     : "can't see our hive");
             if (!light.isConnected()) telemetry.addLine("No \"light\" servo in the config, so the light is off.");
+            telemetry.addData("Camera tilt", finder.hasTilt()
+                    ? String.format(Locale.US, "%.0f deg up (%.0f lower than drive)", tracker.getCameraPitchDeg(), CAMERA_DOWN_DEG)
+                    : "can't tilt: " + finder.tiltStatus());
             telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing, odometry aiming is off");
             telemetry.addData("Route", "%d steps, about %.0f s if nothing goes wrong (the park timer trims it)",
                     route.size(), estimate);

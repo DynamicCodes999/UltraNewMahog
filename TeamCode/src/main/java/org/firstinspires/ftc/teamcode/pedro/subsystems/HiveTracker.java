@@ -158,6 +158,7 @@ public class HiveTracker {
     private int jumpFrames = 0;
     private long resultAgeMs = -1;
     private int otherHiveTags = 0;   // the other alliance's hive tags in this frame
+    private double pitchDeg = CAMERA_PITCH_DEG;   // this OpMode's camera tilt (CycleAuto tilts it lower)
     // Which way the camera points on the field (robot heading + turret angle), from the turret.
     private double cameraYawDeg = 0;
     private boolean cameraYawKnown = false;
@@ -193,6 +194,10 @@ public class HiveTracker {
     }
 
     public Alliance getAlliance() { return alliance; }
+
+    /** The camera tilt for this OpMode only, degrees up from level (default CAMERA_PITCH_DEG). */
+    public void setCameraPitchDeg(double deg) { pitchDeg = deg; }
+    public double getCameraPitchDeg() { return pitchDeg; }
 
     /**
      * Which way the camera points on the field, degrees counter-clockwise (robot heading plus
@@ -294,7 +299,7 @@ public class HiveTracker {
         if (pose != null) {
             Position p = pose.getPosition();                 // camera space, meters: +x right, +y down, +z fwd
             if (p.x != 0 || p.y != 0 || p.z != 0) {
-                double pitch = Math.toRadians(CAMERA_PITCH_DEG);
+                double pitch = Math.toRadians(pitchDeg);
                 double xIn = p.x * M_TO_IN, yIn = p.y * M_TO_IN, zIn = p.z * M_TO_IN;
                 t.has3d = true;
                 t.right = xIn;
@@ -403,7 +408,7 @@ public class HiveTracker {
         // the tag itself. Each tag is moved along the row to the middle, and the aim is shifted
         // by how much that moves it in the picture.
         if (axisOk && (!dpiOk || lo == hi)) {
-            double pitch = Math.toRadians(CAMERA_PITCH_DEG);
+            double pitch = Math.toRadians(pitchDeg);
             double c = 0;
             int n = 0;
             for (Tag t : tags) {
