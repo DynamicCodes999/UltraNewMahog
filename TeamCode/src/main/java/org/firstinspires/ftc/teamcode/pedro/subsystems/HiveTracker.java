@@ -157,6 +157,7 @@ public class HiveTracker {
     private boolean aimValid = false;
     private int jumpFrames = 0;
     private long resultAgeMs = -1;
+    private int otherHiveTags = 0;   // the other alliance's hive tags in this frame
     // Which way the camera points on the field (robot heading + turret angle), from the turret.
     private double cameraYawDeg = 0;
     private boolean cameraYawKnown = false;
@@ -235,6 +236,7 @@ public class HiveTracker {
         }
         resetView(audience);
         resetView(far);
+        otherHiveTags = 0;
 
         List<Tag> audienceTags = new ArrayList<>();
         List<Tag> farTags = new ArrayList<>();
@@ -243,7 +245,10 @@ public class HiveTracker {
             for (LLResultTypes.FiducialResult f : result.getFiducialResults()) {
                 int id = f.getFiducialId();
                 Cell cell = cellForTag(id);
-                if (cell == null) continue;                        // other alliance
+                if (cell == null) {                                // other alliance
+                    if (id >= 30 && id <= 45) otherHiveTags++;
+                    continue;
+                }
                 if (f.getTargetArea() < MIN_TAG_AREA) continue;     // too small to trust
                 Tag t = makeTag(f, id - firstIdOf(cell));
                 if (t.has3d && (t.height < MIN_VALID_HEIGHT_IN || t.height > MAX_VALID_HEIGHT_IN)) {
@@ -614,6 +619,9 @@ public class HiveTracker {
     }
 
     public boolean isConnected() { return limelight.isConnected(); }
+
+    /** The camera sees the other alliance's hive this frame (so the alliance setting may be wrong). */
+    public boolean seesOtherHive() { return otherHiveTags > 0; }
 
     /** BallFinder borrows the camera, switching to the ball pipeline and back to 0. */
     public Limelight3A getLimelight() { return limelight; }

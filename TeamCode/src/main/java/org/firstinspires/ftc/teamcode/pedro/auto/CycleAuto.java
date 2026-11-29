@@ -35,7 +35,11 @@ import java.util.Locale;
  * Red or blue: pick it in the menu, or press X (blue) or B (red) on gamepad 1 after the menu.
  *
  * It doesn't plan like SmartAuto. The route is fixed. These run on top of it:
- * - The turret aims the whole time (camera first, odometry when the camera can't see the hive).
+ * - The turret works like drive's: camera first, and when it loses the tags it keeps pointing at
+ *   the hive for 2 s. Driving to a pickup or to park with no tags it faces forward and locks. On
+ *   the way to a shooting spot it aims at the hive by odometry until the camera finds the tags.
+ *   It never goes past its limits (60 left / 60 right in Turret).
+ * - Robot light (goBILDA "light"): green launcher up to speed, teal camera locked on the tags.
  * - Launcher speed comes from the distance (ShotSolver), corrected for driving toward the hive.
  * - The launcher never stops, so shots don't wait for it to spin up.
  * - Shooting on the move: on the way to a shooting spot it fires as soon as it's close, the
@@ -63,6 +67,10 @@ public class CycleAuto extends LinearOpMode {
     public static double[] SHOOT_AFTER_FAR_FLOWER = {30, 112};
     /** Extra rounds of both flowers after the first, if time allows (the park timer cuts it short). */
     public static int EXTRA_ROUNDS = 2;
+    /** Garden: turn to face the wall here, out from it, then creep straight in to GARDEN_PICKUP.
+     *  It used to turn right at the wall and was too close. x lines the intake up with the outer ball. */
+    public static double[] GARDEN_TURN = {9.8, 28, 270};
+    public static double[] GARDEN_PICKUP = {9.8, 9.5, 270};
 
     // ---------- speed and timing ----------
     public static double AUTO_LENGTH_SEC = 30;
@@ -122,6 +130,7 @@ public class CycleAuto extends LinearOpMode {
     private Turret turret;
     private RobotMotion motion;
     private ShotSolver solver;
+    private IndicatorLight light;
 
     // ---------- run state ----------
     private Alliance alliance = Alliance.RED;
@@ -154,6 +163,10 @@ public class CycleAuto extends LinearOpMode {
         start = prompter.getOrDefault("start", StartSpot.AUDIENCE_WALL);
         plan = prompter.getOrDefault("plan", Plan.EVERYTHING);
         int delaySec = prompter.getOrDefault("delay", 0);
+        // The menu buttons count as presses too. Clear them, or a B from the menu switches to red below.
+        for (com.qualcomm.robotcore.hardware.Gamepad g : new com.qualcomm.robotcore.hardware.Gamepad[]{gamepad1, gamepad2}) {
+            g.xWasPressed(); g.bWasPressed(); g.aWasPressed(); g.yWasPressed();
+        }
 
         try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
         if (follower == null) {
@@ -168,6 +181,7 @@ public class CycleAuto extends LinearOpMode {
         tracker = new HiveTracker(hardwareMap, alliance);
         new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags
         turret = new Turret(hardwareMap, "axon");
+        light = new IndicatorLight(hardwareMap, "light");
         motion = new RobotMotion(hardwareMap, follower);
         solver = new ShotSolver(new ShotTable());
         setUp(alliance);
@@ -183,7 +197,10 @@ public class CycleAuto extends LinearOpMode {
             telemetry.addData("Alliance", "%s (X blue, B red)", alliance);
             telemetry.addData("Plan", "%s, %s", start == StartSpot.AUDIENCE_WALL ? "audience wall" : "far wall", plan);
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED, aiming by odometry only"
-                    : tracker.hasTarget() ? "sees our hive" : "can't see our hive (wrong alliance or spot?)");
+                    : tracker.hasTarget() ? "sees our hive"
+                    : tracker.seesOtherHive() ? "sees the OTHER alliance's hive. Wrong alliance? X blue, B red"
+                    : "can't see our hive");
+            if (!light.isConnected()) telemetry.addLine("No \"light\" servo in the config, so the light is off.");
             telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing, odometry aiming is off");
             telemetry.addData("Route", "%d steps, about %.0f s if nothing goes wrong (the park timer trims it)",
                     route.size(), estimate);
@@ -219,6 +236,7 @@ public class CycleAuto extends LinearOpMode {
         PoseStorage.save(follower.pose(), turret.getAngleDeg());
         turret.stop();
         shooter.stop();
+        light.off();
         saveLog();
     }
 
@@ -259,8 +277,18 @@ public class CycleAuto extends LinearOpMode {
 
     private void addTrip(Flower f) {
         String name = f == Flower.GARDEN ? "garden" : f == Flower.ALLIANCE_WALL ? "wall flower" : "far flower";
-        route.add(new Step("pick up at the " + name, Job.PICKUP, f, map.flower(f)));
+        route.add(new Step("pick up at the " + name, Job.PICKUP, f, pickupSpot(f)));
         route.add(new Step("shoot after the " + name, Job.SHOOT, null, shootSpotAfter(f)));
+    }
+
+    /** Where the intake ends up at a pickup. */
+    private Pose pickupSpot(Flower f) {
+        return f == Flower.GARDEN ? map.pose(GARDEN_PICKUP) : map.flower(f);
+    }
+
+    /** Where it turns to face a pickup before creeping in. */
+    private Pose approachFor(Flower f) {
+        return f == Flower.GARDEN ? map.pose(GARDEN_TURN) : map.flowerApproach(f);
     }
 
     /** A shooting spot turned to face the hive. */
@@ -305,7 +333,7 @@ public class CycleAuto extends LinearOpMode {
             return drive.estimateSec(from, spot) + SHOOT_EST_SEC + parkCost(spot);
         }
         if (s.job == Job.PICKUP) {
-            Pose approach = map.flowerApproach(s.flower), in = map.flower(s.flower);
+            Pose approach = approachFor(s.flower), in = s.spot;
             double t = drive.estimateSec(from, approach) + drive.estimateSec(approach, in) + PICKUP_DWELL_SEC;
             Pose shot = nextShootSpot(i);
             return shot == null ? t + parkCost(in) : t + drive.estimateSec(in, shot) + SHOOT_EST_SEC + parkCost(shot);
@@ -321,7 +349,7 @@ public class CycleAuto extends LinearOpMode {
                 if (s.spot != null) { t += drive.estimateSec(from, s.spot); from = s.spot; }
                 t += SHOOT_EST_SEC;
             } else if (s.job == Job.PICKUP) {
-                Pose approach = map.flowerApproach(s.flower);
+                Pose approach = approachFor(s.flower);
                 t += drive.estimateSec(from, approach) + drive.estimateSec(approach, s.spot) + PICKUP_DWELL_SEC;
                 from = s.spot;
             } else {
@@ -360,6 +388,9 @@ public class CycleAuto extends LinearOpMode {
 
         phaseTimer.reset();
         firedOnTheMove = false;
+        // Shooting: aim at the hive by odometry when the camera can't see it. Anything else: no
+        // tags for a while means face forward and lock, like drive.
+        turret.setForwardWhenLost(s.job != Job.SHOOT);
         switch (s.job) {
             case SHOOT:
                 if (s.spot == null) {
@@ -372,7 +403,9 @@ public class CycleAuto extends LinearOpMode {
                 break;
             case PICKUP:
                 intakeOn = true;
-                drive.goTo(map.flowerApproach(s.flower), DRIVE_POWER, true);
+                // Garden: stop at the turn spot so it's fully turned before creeping in.
+                // Flowers: roll through the approach point.
+                drive.goTo(approachFor(s.flower), DRIVE_POWER, s.flower != Flower.GARDEN);
                 phase = Phase.DRIVE;
                 break;
             case PARK:
@@ -504,6 +537,9 @@ public class CycleAuto extends LinearOpMode {
         shooter.setFeeding(firing);
         shooter.update();
         counter.update(shooter);
+        if (shooter.isAtSpeed()) light.set(IndicatorLight.GREEN);
+        else if (turret.getState() == Turret.State.LOCKED) light.set(IndicatorLight.TEAL);
+        else light.off();
         PoseStorage.save(follower.pose(), turret.getAngleDeg());   // teleop starts here, even after a crash
     }
 

@@ -67,9 +67,19 @@ public class Turret {
      * faster encoder aim.
      */
     public static double LEARN_DEG = 15;
-    /** Frames only count while the robot turns slower than this (deg/s). The robot's own turn is
-     *  taken out using the Pinpoint heading, so normal turning is fine. */
-    public static double LEARN_MAX_ROBOT_TURN = 120;
+    /** Frames only count while the robot turns slower than this (deg/s). Was 120: fast turns
+     *  in CycleAuto taught it a wrong scale and the turret went round about 180. */
+    public static double LEARN_MAX_ROBOT_TURN = 30;
+    /** ...and drives slower than this (in/s). Driving slides the hive across the picture, which
+     *  looked like the encoder over-counting. */
+    public static double LEARN_MAX_ROBOT_SPEED = 6;
+    /** Let the camera change the encoder's scale. Off: the Axon reads the turret directly, so the
+     *  scale is known, and a wrong learned scale let the turret run past its limits. */
+    public static boolean LEARN_SCALE = false;
+    /** Never scale the encoder further than this from 1 (if LEARN_SCALE is on). */
+    public static double MAX_SCALE_CHANGE = 0.2;
+    /** An encoder reading that jumps more than this in one loop is a glitch and is skipped. */
+    public static double ENCODER_MAX_STEP_DEG = 90;
 
     // ---- Aim (camera-led, with encoder and Pinpoint help) ----
     /** Power per degree off, minimum push and top speed once the encoder is helping. */
@@ -253,6 +263,7 @@ public class Turret {
 
     // ---- encoder learning state ----
     private double encoderSign = 1, encoderScale = 1;
+    private int encoderGlitches = 0;
     private boolean encoderWorks = true, directionLearned = false;
     private double sumProduct = 0, sumAngleMoved = 0, sumCameraMoved = 0;
     private double prevFrameTx = Double.NaN, prevFrameAngle = 0, prevFrameHeading = 0;
@@ -271,7 +282,8 @@ public class Turret {
         double headingThen = historyHeading(tracker.getFrameAgeMs(), motion.getHeadingDeg());
         boolean usable = !Double.isNaN(tx) && !Double.isNaN(prevFrameTx)
                 && tracker.getTargetCell() == prevFrameCell
-                && Math.abs(motion.getYawRateDegPerSec()) < LEARN_MAX_ROBOT_TURN;
+                && Math.abs(motion.getYawRateDegPerSec()) < LEARN_MAX_ROBOT_TURN
+                && Math.hypot(motion.getRobotVxForward(), motion.getRobotVyLeft()) < LEARN_MAX_ROBOT_SPEED;
         if (usable) {
             double dAngle = angleThen - prevFrameAngle;
             // The hive slides right in the picture when the turret turns left AND when the robot
@@ -303,13 +315,14 @@ public class Turret {
             encoderSign = -encoderSign;
             angleDeg = -angleDeg;
         }
-        if (ratio < 0.7 || ratio > 1.4) {
+        boolean rescale = LEARN_SCALE && (ratio < 0.7 || ratio > 1.4);
+        if (rescale) {
             // Scale toward what the camera saw (half the gap each time, so one noisy batch can't swing it).
-            double newScale = encoderScale * (1 + 0.5 * (ratio - 1));
+            double newScale = Range.clip(encoderScale * (1 + 0.5 * (ratio - 1)), 1 - MAX_SCALE_CHANGE, 1 + MAX_SCALE_CHANGE);
             angleDeg = angleDeg / encoderScale * newScale;
             encoderScale = newScale;
         }
-        if (backwards || ratio < 0.7 || ratio > 1.4) {
+        if (backwards || rescale) {
             histN = 0;   // older angles were counted the old way
             haveBearing = false;
             haveFrame = false;   // the last picture's turret angle is in the old units
@@ -732,6 +745,12 @@ public class Turret {
             double d = raw - lastRawDeg;
             if (d > 180) d -= 360;
             if (d < -180) d += 360;
+            if (Math.abs(d) > ENCODER_MAX_STEP_DEG && encoderGlitches < 2) {
+                encoderGlitches++;   // a one-off bad reading: skip it, keep the last good one
+                lastServoStepDeg = 0;
+                return;
+            }
+            encoderGlitches = 0;
             servoTotalDeg += d;
             lastServoStepDeg = d;
         }
