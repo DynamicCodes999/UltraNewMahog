@@ -164,7 +164,7 @@ public class AutoTest extends LinearOpMode {
         drive.addObstacle(map.frameZone());
         drive.setShortcutZone(map.underHiveZone());
         drive.setShortcutAllowed(true);   // same rule as the autos: under the hive only if it's clearly faster
-        double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
+        double fast = 1.0, slow = SmartAuto.INTAKE_POWER;
 
         // Same route as ScrimmageAuto. Every shot is from the start spot because the turret
         // aims at whichever cell is up.
@@ -297,7 +297,7 @@ public class AutoTest extends LinearOpMode {
         drive.addObstacle(map.frameZone());
         drive.setShortcutZone(map.underHiveZone());
         drive.setShortcutAllowed(true);
-        double fast = 0.6, slow = SmartAuto.INTAKE_POWER;
+        double fast = 1.0, slow = SmartAuto.INTAKE_POWER;
 
         Shooter shooter = new Shooter(hardwareMap);
         BallCounter counter = new BallCounter();
@@ -860,7 +860,7 @@ public class AutoTest extends LinearOpMode {
         Pose b = new Pose(72 + distance, 72, 0);
         follower.setPose(a);
         if (test == Test.AVOID_OBSTACLE) drive.addObstacle(new CircleZone(new Point(72 + distance / 2.0, 72), 5));
-        drive.setMaxPower(test == Test.BLOCKED_RECOVERY ? 0.4 : 0.7);
+        drive.setMaxPower(test == Test.BLOCKED_RECOVERY ? 0.4 : 1.0);
 
         while (opModeInInit()) {
             telemetry.addLine(String.valueOf(test));

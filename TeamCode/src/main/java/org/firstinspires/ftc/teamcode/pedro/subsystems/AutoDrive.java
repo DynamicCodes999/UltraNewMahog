@@ -82,7 +82,7 @@ public class AutoDrive {
     private final List<Zone> fixedObstacles = new ArrayList<>();
     private final List<Zone> learnedObstacles = new ArrayList<>();
     private final List<Long> learnedAt = new ArrayList<>();
-    private double maxPower = 0.6;
+    private double maxPower = 1.0;   // full speed; creeps into flowers pass their own slower power
     private double avgSpeed = START_AVG_SPEED_IN_PER_SEC;
 
     private Pose target = null;

@@ -27,9 +27,12 @@ import java.util.Locale;
 
 /**
  * A fixed route, the same every match, copied from team 21229's 248-point practice match video:
- * shoot the preloads from the start spot, pick up at the alliance wall flower, back out and
- * shoot, pick up at the scoring side flower, shoot, then go round again while time allows and
- * park in the loading zone. From the far wall it does the scoring side flower first.
+ * shoot the preloads from the start spot, sweep the garden, drive to the other side and shoot,
+ * pick up at the scoring side flower, shoot, pick up at the alliance wall flower, shoot, then go
+ * round the flowers again while time allows and park in the loading zone. From the far wall it
+ * does the flowers first and the garden last.
+ *
+ * Red or blue: pick it in the menu, or press X (blue) or B (red) on gamepad 1 after the menu.
  *
  * It doesn't plan like SmartAuto. The route is fixed. These run on top of it:
  * - The turret aims the whole time (camera first, odometry when the camera can't see the hive).
@@ -52,6 +55,8 @@ import java.util.Locale;
 public class CycleAuto extends LinearOpMode {
 
     // ---------- route (red side, inches) ----------
+    /** Where it shoots after the garden: across on the other side of our half, facing the hive. */
+    public static double[] SHOOT_AFTER_GARDEN = {30, 112};
     /** Where it shoots after the alliance wall flower: backed out from the wall, facing the hive. */
     public static double[] SHOOT_AFTER_WALL_FLOWER = {20, 36};
     /** Where it shoots after the scoring side flower. */
@@ -61,7 +66,7 @@ public class CycleAuto extends LinearOpMode {
 
     // ---------- speed and timing ----------
     public static double AUTO_LENGTH_SEC = 30;
-    public static double DRIVE_POWER = 0.8;
+    public static double DRIVE_POWER = 1.0;   // full speed
     /** Speed creeping into a flower with the intake on. */
     public static double INTAKE_POWER = 0.35;
     /** Give up creeping in after this long and pick up from where it is. */
@@ -90,9 +95,9 @@ public class CycleAuto extends LinearOpMode {
 
     // ---------- menu ----------
     enum Plan {
-        EVERYTHING("Both flowers, then round again while time allows"),
-        BOTH_FLOWERS("Preloads and both flowers once"),
-        ONE_FLOWER("Preloads and the nearest flower"),
+        EVERYTHING("Garden, both flowers, then round again while time allows"),
+        ONCE("Garden and both flowers once"),
+        GARDEN("Preloads and the garden"),
         PRELOADS("Preloads only, then park");
         final String label;
         Plan(String l) { label = l; }
@@ -119,6 +124,10 @@ public class CycleAuto extends LinearOpMode {
     private ShotSolver solver;
 
     // ---------- run state ----------
+    private Alliance alliance = Alliance.RED;
+    private StartSpot start = StartSpot.AUDIENCE_WALL;
+    private Plan plan = Plan.EVERYTHING;
+    private Pose startPose;
     private final List<Step> route = new ArrayList<>();
     private int index = 0;
     private Phase phase = Phase.DRIVE;
@@ -141,11 +150,10 @@ public class CycleAuto extends LinearOpMode {
                 .prompt("delay", new ValuePrompt<>("Wait at the start (s)", Integer.class, 0, 15, 0, 1))
                 .showSummary();
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
-        Alliance alliance = prompter.getOrDefault("alliance", Alliance.RED);
-        StartSpot start = prompter.getOrDefault("start", StartSpot.AUDIENCE_WALL);
-        Plan plan = prompter.getOrDefault("plan", Plan.EVERYTHING);
+        alliance = prompter.getOrDefault("alliance", Alliance.RED);
+        start = prompter.getOrDefault("start", StartSpot.AUDIENCE_WALL);
+        plan = prompter.getOrDefault("plan", Plan.EVERYTHING);
         int delaySec = prompter.getOrDefault("delay", 0);
-        PoseStorage.alliance = alliance;   // drive starts on the same alliance
 
         try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
         if (follower == null) {
@@ -155,10 +163,6 @@ public class CycleAuto extends LinearOpMode {
             }
             return;
         }
-        map = new FieldMap(alliance);
-        drive = new AutoDrive(follower);
-        drive.addObstacle(map.frameZone());
-        drive.setMaxPower(DRIVE_POWER);
         shooter = new Shooter(hardwareMap);
         counter = new BallCounter();
         tracker = new HiveTracker(hardwareMap, alliance);
@@ -166,20 +170,18 @@ public class CycleAuto extends LinearOpMode {
         turret = new Turret(hardwareMap, "axon");
         motion = new RobotMotion(hardwareMap, follower);
         solver = new ShotSolver(new ShotTable());
-        double[] hive = map.hiveCenter();
-        turret.setHiveFieldPosition(hive[0], hive[1]);
-
-        Pose startPose = map.start(start);
-        buildRoute(start, plan);
-        follower.setPose(startPose);
-        double estimate = estimateRouteSec(startPose) + delaySec;
+        setUp(alliance);
 
         while (opModeInInit()) {
             for (LynxModule hub : hubs) hub.clearBulkCache();
+            if (gamepad1.xWasPressed() && alliance != Alliance.BLUE) setUp(Alliance.BLUE);
+            if (gamepad1.bWasPressed() && alliance != Alliance.RED) setUp(Alliance.RED);
+            double estimate = estimateRouteSec(startPose) + delaySec;
             follower.update();
             tracker.update();
             telemetry.addLine("CycleAuto is ready. Point the turret straight forward, load 4.");
-            telemetry.addData("Plan", "%s, %s, %s", alliance, start == StartSpot.AUDIENCE_WALL ? "audience wall" : "far wall", plan);
+            telemetry.addData("Alliance", "%s (X blue, B red)", alliance);
+            telemetry.addData("Plan", "%s, %s", start == StartSpot.AUDIENCE_WALL ? "audience wall" : "far wall", plan);
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED, aiming by odometry only"
                     : tracker.hasTarget() ? "sees our hive" : "can't see our hive (wrong alliance or spot?)");
             telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing, odometry aiming is off");
@@ -222,28 +224,49 @@ public class CycleAuto extends LinearOpMode {
 
     // ================= route =================
 
-    private void buildRoute(StartSpot start, Plan plan) {
-        boolean fromFar = start == StartSpot.FAR_WALL;
-        Flower first = fromFar ? Flower.SCORING_SIDE : Flower.ALLIANCE_WALL;
-        Flower second = fromFar ? Flower.ALLIANCE_WALL : Flower.SCORING_SIDE;
+    /** Field, drive, camera, turret and route for one alliance. Called again if X or B changes it in INIT. */
+    private void setUp(Alliance a) {
+        alliance = a;
+        PoseStorage.alliance = a;   // drive starts on the same alliance
+        map = new FieldMap(a);
+        drive = new AutoDrive(follower);
+        drive.addObstacle(map.frameZone());
+        drive.setMaxPower(DRIVE_POWER);
+        tracker.setAlliance(a);
+        double[] hive = map.hiveCenter();
+        turret.setHiveFieldPosition(hive[0], hive[1]);
+        startPose = map.start(start);
+        follower.setPose(startPose);
+        buildRoute();
+    }
+
+    private void buildRoute() {
+        route.clear();
         route.add(new Step("shoot the preloads", Job.SHOOT, null, null));
-        if (plan != Plan.PRELOADS) addTrip(first);
-        if (plan == Plan.BOTH_FLOWERS || plan == Plan.EVERYTHING) addTrip(second);
+        if (start == StartSpot.FAR_WALL) {
+            // From the far wall the flowers are close and the garden is across the field.
+            if (plan == Plan.ONCE || plan == Plan.EVERYTHING) { addTrip(Flower.SCORING_SIDE); addTrip(Flower.ALLIANCE_WALL); }
+            if (plan != Plan.PRELOADS) addTrip(Flower.GARDEN);
+        } else {
+            if (plan != Plan.PRELOADS) addTrip(Flower.GARDEN);
+            if (plan == Plan.ONCE || plan == Plan.EVERYTHING) { addTrip(Flower.SCORING_SIDE); addTrip(Flower.ALLIANCE_WALL); }
+        }
         if (plan == Plan.EVERYTHING) {
-            for (int k = 0; k < EXTRA_ROUNDS; k++) { addTrip(first); addTrip(second); }
+            for (int k = 0; k < EXTRA_ROUNDS; k++) { addTrip(Flower.SCORING_SIDE); addTrip(Flower.ALLIANCE_WALL); }
         }
         route.add(new Step("park", Job.PARK, null, null));
     }
 
     private void addTrip(Flower f) {
-        String name = f == Flower.ALLIANCE_WALL ? "wall flower" : "far flower";
+        String name = f == Flower.GARDEN ? "garden" : f == Flower.ALLIANCE_WALL ? "wall flower" : "far flower";
         route.add(new Step("pick up at the " + name, Job.PICKUP, f, map.flower(f)));
         route.add(new Step("shoot after the " + name, Job.SHOOT, null, shootSpotAfter(f)));
     }
 
     /** A shooting spot turned to face the hive. */
     private Pose shootSpotAfter(Flower f) {
-        double[] xy = f == Flower.ALLIANCE_WALL ? SHOOT_AFTER_WALL_FLOWER : SHOOT_AFTER_FAR_FLOWER;
+        double[] xy = f == Flower.GARDEN ? SHOOT_AFTER_GARDEN
+                : f == Flower.ALLIANCE_WALL ? SHOOT_AFTER_WALL_FLOWER : SHOOT_AFTER_FAR_FLOWER;
         double hx = FieldMap.HIVE_FACE_X, hy = (FieldMap.AUDIENCE_CELL[1] + FieldMap.FAR_CELL[1]) / 2;
         double deg = Math.toDegrees(Math.atan2(hy - xy[1], hx - xy[0]));
         return map.pose(new double[]{xy[0], xy[1], deg});

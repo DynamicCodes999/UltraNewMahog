@@ -94,7 +94,6 @@ public class AutoSettings {
     }
 
     public enum Speed {
-        SAFE("Slow and safe (60%)", 0.6),
         FAST("Full speed", 1.0);
         public final String label; public final double maxPower;
         Speed(String l, double p) { label = l; maxPower = p; }
@@ -134,7 +133,7 @@ public class AutoSettings {
     public PartnerSide partnerSide = PartnerSide.NONE;
     public ParkSpot park = ParkSpot.NEAREST;
     public int parkMarginSec = 2;
-    public Speed speed = Speed.SAFE;
+    public Speed speed = Speed.FAST;   // autos always run at full speed
     public PretendTip pretendTip = PretendTip.REALISTIC;
     public ShootSpot shootSpot = ShootSpot.SMART;
     /** Go to the garden on the first trip (it's next to the audience-wall start). Off because our 3 in intake only reaches 1 or 2 garden balls. */
@@ -156,7 +155,6 @@ public class AutoSettings {
              .prompt("shootSpot", new OptionPrompt<>("Where to shoot from?", ShootSpot.class))
              .prompt("underHive", new BooleanPrompt("Drive under our hive when it's faster? (never stops there)", true))
              .prompt("pretendTip", new OptionPrompt<>("Pretend the hive tips?", PretendTip.class))
-             .prompt("speed", new OptionPrompt<>("How fast?", Speed.class))
              .showSummary();
             return;
         }
@@ -179,7 +177,6 @@ public class AutoSettings {
          .prompt("partner", new OptionPrompt<>("Where does our partner drive? (we stay out)", PartnerSide.class))
          .prompt("park", new OptionPrompt<>("Where to park at the end?", ParkSpot.class))
          .prompt("parkMargin", new ValuePrompt<>("Extra seconds to save for parking?", Integer.class, 0, 6, 2, 1))
-         .prompt("speed", new OptionPrompt<>("How fast?", Speed.class))
          .showSummary();
     }
 
