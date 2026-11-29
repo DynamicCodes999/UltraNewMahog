@@ -151,7 +151,7 @@ public class Turret {
      * they came unplugged at about 180).
      */
     public static boolean USE_LIMITS = true;
-    public static double MIN_ANGLE_DEG = -90, MAX_ANGLE_DEG = 90;   // was -25 / 45
+    public static double MIN_ANGLE_DEG = -60, MAX_ANGLE_DEG = 60;   // was -90 / 90, before that -25 / 45
     /** Slow down when heading out and this close to a limit, so it stops on it instead of past it. */
     public static double LIMIT_SLOW_DEG = 20;
     /** Slowest it goes right at the limit. */
@@ -176,7 +176,7 @@ public class Turret {
      *  makes the estimate reach the limits early, which is safer. */
     public static double EST_DEG_PER_SEC_AT_FULL = 400;
     /** Tighter limits for the estimate, since it drifts. */
-    public static double EST_MIN_ANGLE_DEG = -80, EST_MAX_ANGLE_DEG = 80;
+    public static double EST_MIN_ANGLE_DEG = -55, EST_MAX_ANGLE_DEG = 55;
 
     private final CRServo servo;
     private final AnalogInput encoder;   // null if it's not in the config
