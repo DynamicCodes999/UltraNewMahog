@@ -1,0 +1,534 @@
+package org.firstinspires.ftc.teamcode.pedro.auto;
+
+import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
+import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
+
+import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Pose;
+import com.qualcomm.hardware.lynx.LynxModule;
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.ReadWriteFile;
+import com.skeletonarmy.marrow.prompts.OptionPrompt;
+import com.skeletonarmy.marrow.prompts.Prompter;
+import com.skeletonarmy.marrow.prompts.ValuePrompt;
+
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.Flower;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.StartSpot;
+import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * A fixed route, the same every match, copied from team 21229's 248-point practice match video:
+ * shoot the preloads from the start spot, pick up at the alliance wall flower, back out and
+ * shoot, pick up at the scoring side flower, shoot, then go round again while time allows and
+ * park in the loading zone. From the far wall it does the scoring side flower first.
+ *
+ * It doesn't plan like SmartAuto. The route is fixed. These run on top of it:
+ * - The turret aims the whole time (camera first, odometry when the camera can't see the hive).
+ * - Launcher speed comes from the distance (ShotSolver), corrected for driving toward the hive.
+ * - The launcher never stops, so shots don't wait for it to spin up.
+ * - Shooting on the move: on the way to a shooting spot it fires as soon as it's close, the
+ *   launcher is ready and the turret is locked on, without stopping first.
+ * - A volley ends 1 s after the last ball goes out, right away once 4 are counted, or 1.5 s with none.
+ * - Park timer: before each step it checks the step still leaves time to park. If not, it shoots
+ *   whatever it's holding from where it is (if there's time) and parks. It also leaves for park
+ *   in the middle of a step if time runs short.
+ * - Stuck or pushed short: it counts the spot as reached and carries on instead of stalling.
+ * - Teleop (drive) starts with this auto's pose, turret angle and alliance.
+ * - Writes cycle_auto_log.txt with the time of every step, to compare against the video.
+ *
+ * Spots are red-side numbers; blue is worked out from them. Shooting spots only need x and y,
+ * the robot turns to face the hive on its own.
+ */
+@Autonomous(name = "CycleAuto", group = "auto", preselectTeleOp = "drive")
+public class CycleAuto extends LinearOpMode {
+
+    // ---------- route (red side, inches) ----------
+    /** Where it shoots after the alliance wall flower: backed out from the wall, facing the hive. */
+    public static double[] SHOOT_AFTER_WALL_FLOWER = {20, 36};
+    /** Where it shoots after the scoring side flower. */
+    public static double[] SHOOT_AFTER_FAR_FLOWER = {30, 112};
+    /** Extra rounds of both flowers after the first, if time allows (the park timer cuts it short). */
+    public static int EXTRA_ROUNDS = 2;
+
+    // ---------- speed and timing ----------
+    public static double AUTO_LENGTH_SEC = 30;
+    public static double DRIVE_POWER = 0.8;
+    /** Speed creeping into a flower with the intake on. */
+    public static double INTAKE_POWER = 0.35;
+    /** Give up creeping in after this long and pick up from where it is. */
+    public static double CREEP_MAX_SEC = 2.0;
+    /** Time in the flower with the intake on. */
+    public static double PICKUP_DWELL_SEC = 1.5;
+    /** Leave the flower early when the ball counter says 4 are in. The grab count isn't tuned yet. */
+    public static boolean TRUST_GRAB_COUNT = false;
+
+    /** Start shooting this close to the shooting spot, while still driving. 0 turns it off. */
+    public static double SHOOT_EARLY_IN = 12;
+    /** At the spot, wait this long for a camera lock before firing on the odometry aim. */
+    public static double AIM_WAIT_SEC = 1.0;
+    /** Fire anyway if the launcher isn't ready after this long. */
+    public static double SPIN_UP_MAX_SEC = 4.0;
+    public static double VOLLEY_DONE_SEC = 1.0;
+    public static double NO_SHOT_SEC = 1.5;
+    public static double VOLLEY_MAX_SEC = 4.0;
+    /** End the volley the moment 4 shots are counted. */
+    public static boolean END_AT_FOUR_SHOTS = true;
+
+    /** Time a volley usually takes, for the park timer. */
+    public static double SHOOT_EST_SEC = 2.0;
+    /** Spare time the park timer keeps. */
+    public static double PARK_MARGIN_SEC = 1.0;
+
+    // ---------- menu ----------
+    enum Plan {
+        EVERYTHING("Both flowers, then round again while time allows"),
+        BOTH_FLOWERS("Preloads and both flowers once"),
+        ONE_FLOWER("Preloads and the nearest flower"),
+        PRELOADS("Preloads only, then park");
+        final String label;
+        Plan(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    private enum Job { SHOOT, PICKUP, PARK }
+    private enum Phase { DRIVE, CREEP, DWELL, AIM, FIRE, PARKED }
+
+    private static class Step {
+        final String name; final Job job; final Flower flower; final Pose spot;
+        Step(String n, Job j, Flower f, Pose s) { name = n; job = j; flower = f; spot = s; }
+    }
+
+    // ---------- robot ----------
+    private Follower follower;
+    private AutoDrive drive;
+    private FieldMap map;
+    private Shooter shooter;
+    private BallCounter counter;
+    private HiveTracker tracker;
+    private Turret turret;
+    private RobotMotion motion;
+    private ShotSolver solver;
+
+    // ---------- run state ----------
+    private final List<Step> route = new ArrayList<>();
+    private int index = 0;
+    private Phase phase = Phase.DRIVE;
+    private final ElapsedTime clock = new ElapsedTime();
+    private final ElapsedTime phaseTimer = new ElapsedTime();
+    private boolean firing = false, intakeOn = false, loaded = true, firedOnTheMove = false;
+    private int volleyStartShots = 0, pickupStartGrabs = 0, scored = 0;
+    private String lastNote = "", parkReason = "";
+    private final List<String> log = new ArrayList<>();
+
+    @Override
+    public void runOpMode() {
+        List<LynxModule> hubs = hardwareMap.getAll(LynxModule.class);
+        for (LynxModule hub : hubs) hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
+
+        Prompter prompter = new Prompter(this);
+        prompter.prompt("alliance", new OptionPrompt<>("Alliance", Alliance.RED, Alliance.BLUE))
+                .prompt("start", new OptionPrompt<>("Start spot", StartSpot.class))
+                .prompt("plan", new OptionPrompt<>("How much to do", Plan.class))
+                .prompt("delay", new ValuePrompt<>("Wait at the start (s)", Integer.class, 0, 15, 0, 1))
+                .showSummary();
+        while (opModeInInit() && !prompter.isCompleted()) prompter.run();
+        Alliance alliance = prompter.getOrDefault("alliance", Alliance.RED);
+        StartSpot start = prompter.getOrDefault("start", StartSpot.AUDIENCE_WALL);
+        Plan plan = prompter.getOrDefault("plan", Plan.EVERYTHING);
+        int delaySec = prompter.getOrDefault("delay", 0);
+        PoseStorage.alliance = alliance;   // drive starts on the same alliance
+
+        try { follower = Constants.create(hardwareMap); } catch (Exception e) { follower = null; }
+        if (follower == null) {
+            while (opModeInInit()) {
+                telemetry.addLine("Pedro isn't set up (Constants.create() returned null). Can't run this auto.");
+                telemetry.update();
+            }
+            return;
+        }
+        map = new FieldMap(alliance);
+        drive = new AutoDrive(follower);
+        drive.addObstacle(map.frameZone());
+        drive.setMaxPower(DRIVE_POWER);
+        shooter = new Shooter(hardwareMap);
+        counter = new BallCounter();
+        tracker = new HiveTracker(hardwareMap, alliance);
+        new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags
+        turret = new Turret(hardwareMap, "axon");
+        motion = new RobotMotion(hardwareMap, follower);
+        solver = new ShotSolver(new ShotTable());
+        double[] hive = map.hiveCenter();
+        turret.setHiveFieldPosition(hive[0], hive[1]);
+
+        Pose startPose = map.start(start);
+        buildRoute(start, plan);
+        follower.setPose(startPose);
+        double estimate = estimateRouteSec(startPose) + delaySec;
+
+        while (opModeInInit()) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            follower.update();
+            tracker.update();
+            telemetry.addLine("CycleAuto is ready. Point the turret straight forward, load 4.");
+            telemetry.addData("Plan", "%s, %s, %s", alliance, start == StartSpot.AUDIENCE_WALL ? "audience wall" : "far wall", plan);
+            telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED, aiming by odometry only"
+                    : tracker.hasTarget() ? "sees our hive" : "can't see our hive (wrong alliance or spot?)");
+            telemetry.addData("Turret encoder", turret.hasEncoder() ? "found" : "missing, odometry aiming is off");
+            telemetry.addData("Route", "%d steps, about %.0f s if nothing goes wrong (the park timer trims it)",
+                    route.size(), estimate);
+            for (int n = 0; n < route.size() && n < 12; n++) telemetry.addLine((n + 1) + ". " + route.get(n).name);
+            telemetry.update();
+        }
+        if (isStopRequested()) return;
+
+        follower.setPose(startPose);
+        clock.reset();
+        shooter.setSpinning(true);   // spins the whole auto, so it's ready at every shooting spot
+        note("start" + (delaySec > 0 ? ", waiting " + delaySec + " s" : ""));
+        while (opModeIsActive() && clock.seconds() < delaySec) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            senseAndAct();
+            telemetry.addData("Waiting", "%.1f s", delaySec - clock.seconds());
+            telemetry.update();
+        }
+        startStep();
+
+        ElapsedTime telemetryTimer = new ElapsedTime();
+        while (opModeIsActive()) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            if (phase != Phase.PARKED && current().job != Job.PARK && mustParkNow()) {
+                parkReason = String.format(Locale.US, "%.1f s left, parking takes %.1f s", timeLeft(), parkCost(follower.pose()));
+                jumpToPark();
+            }
+            runStep();
+            senseAndAct();
+            if (telemetryTimer.milliseconds() > 100) { telemetryTimer.reset(); showTelemetry(); }
+        }
+
+        PoseStorage.save(follower.pose(), turret.getAngleDeg());
+        turret.stop();
+        shooter.stop();
+        saveLog();
+    }
+
+    // ================= route =================
+
+    private void buildRoute(StartSpot start, Plan plan) {
+        boolean fromFar = start == StartSpot.FAR_WALL;
+        Flower first = fromFar ? Flower.SCORING_SIDE : Flower.ALLIANCE_WALL;
+        Flower second = fromFar ? Flower.ALLIANCE_WALL : Flower.SCORING_SIDE;
+        route.add(new Step("shoot the preloads", Job.SHOOT, null, null));
+        if (plan != Plan.PRELOADS) addTrip(first);
+        if (plan == Plan.BOTH_FLOWERS || plan == Plan.EVERYTHING) addTrip(second);
+        if (plan == Plan.EVERYTHING) {
+            for (int k = 0; k < EXTRA_ROUNDS; k++) { addTrip(first); addTrip(second); }
+        }
+        route.add(new Step("park", Job.PARK, null, null));
+    }
+
+    private void addTrip(Flower f) {
+        String name = f == Flower.ALLIANCE_WALL ? "wall flower" : "far flower";
+        route.add(new Step("pick up at the " + name, Job.PICKUP, f, map.flower(f)));
+        route.add(new Step("shoot after the " + name, Job.SHOOT, null, shootSpotAfter(f)));
+    }
+
+    /** A shooting spot turned to face the hive. */
+    private Pose shootSpotAfter(Flower f) {
+        double[] xy = f == Flower.ALLIANCE_WALL ? SHOOT_AFTER_WALL_FLOWER : SHOOT_AFTER_FAR_FLOWER;
+        double hx = FieldMap.HIVE_FACE_X, hy = (FieldMap.AUDIENCE_CELL[1] + FieldMap.FAR_CELL[1]) / 2;
+        double deg = Math.toDegrees(Math.atan2(hy - xy[1], hx - xy[0]));
+        return map.pose(new double[]{xy[0], xy[1], deg});
+    }
+
+    private Pose parkFrom(Pose p) {
+        Pose a = map.park(AutoSettings.ParkSpot.A), b = map.park(AutoSettings.ParkSpot.B);
+        return p.distance(a) <= p.distance(b) ? a : b;
+    }
+
+    private Step current() { return route.get(Math.min(index, route.size() - 1)); }
+
+    /** The next shooting spot after step i, or null. */
+    private Pose nextShootSpot(int i) {
+        for (int k = i + 1; k < route.size(); k++) {
+            Step s = route.get(k);
+            if (s.job == Job.SHOOT) return s.spot;
+            if (s.job == Job.PARK) return null;
+        }
+        return null;
+    }
+
+    // ================= park timer =================
+
+    private double timeLeft() { return AUTO_LENGTH_SEC - clock.seconds(); }
+
+    private double parkCost(Pose from) { return drive.estimateSec(from, parkFrom(from)); }
+
+    private boolean mustParkNow() { return timeLeft() < parkCost(follower.pose()) + PARK_MARGIN_SEC; }
+
+    /** Seconds for step i from 'from', including what has to follow it (the shot after a pickup, then park). */
+    private double stepCost(int i, Pose from) {
+        Step s = route.get(i);
+        if (s.job == Job.SHOOT) {
+            Pose spot = s.spot == null ? from : s.spot;
+            return drive.estimateSec(from, spot) + SHOOT_EST_SEC + parkCost(spot);
+        }
+        if (s.job == Job.PICKUP) {
+            Pose approach = map.flowerApproach(s.flower), in = map.flower(s.flower);
+            double t = drive.estimateSec(from, approach) + drive.estimateSec(approach, in) + PICKUP_DWELL_SEC;
+            Pose shot = nextShootSpot(i);
+            return shot == null ? t + parkCost(in) : t + drive.estimateSec(in, shot) + SHOOT_EST_SEC + parkCost(shot);
+        }
+        return parkCost(from);
+    }
+
+    /** Rough total for the INIT screen, at the starting speed guess. */
+    private double estimateRouteSec(Pose from) {
+        double t = 0;
+        for (Step s : route) {
+            if (s.job == Job.SHOOT) {
+                if (s.spot != null) { t += drive.estimateSec(from, s.spot); from = s.spot; }
+                t += SHOOT_EST_SEC;
+            } else if (s.job == Job.PICKUP) {
+                Pose approach = map.flowerApproach(s.flower);
+                t += drive.estimateSec(from, approach) + drive.estimateSec(approach, s.spot) + PICKUP_DWELL_SEC;
+                from = s.spot;
+            } else {
+                t += parkCost(from);
+            }
+        }
+        return t;
+    }
+
+    private void jumpToPark() {
+        note("leaving for park: " + parkReason);
+        index = route.size() - 1;
+        firing = false;
+        startStep();
+    }
+
+    // ================= steps =================
+
+    private void startStep() {
+        Step s = current();
+        Pose here = follower.pose();
+        // Skip a shot with nothing to shoot, and anything that would leave no time to park.
+        while (s.job != Job.PARK) {
+            if (s.job == Job.SHOOT && !loaded) { index++; s = current(); continue; }
+            double need = stepCost(index, here) + PARK_MARGIN_SEC;
+            if (need <= timeLeft()) break;
+            note(String.format(Locale.US, "skipping '%s' (needs %.1f s, %.1f left)", s.name, need, timeLeft()));
+            boolean shootHere = loaded && SHOOT_EST_SEC + parkCost(here) + PARK_MARGIN_SEC <= timeLeft();
+            index = route.size() - 1;
+            if (shootHere) {
+                route.add(index, new Step("shoot from here before parking", Job.SHOOT, null, null));
+            }
+            parkReason = "out of time for the next step";
+            s = current();
+        }
+
+        phaseTimer.reset();
+        firedOnTheMove = false;
+        switch (s.job) {
+            case SHOOT:
+                if (s.spot == null) {
+                    drive.holdHere();
+                    phase = Phase.AIM;
+                } else {
+                    drive.goTo(s.spot, DRIVE_POWER, false);
+                    phase = Phase.DRIVE;
+                }
+                break;
+            case PICKUP:
+                intakeOn = true;
+                drive.goTo(map.flowerApproach(s.flower), DRIVE_POWER, true);
+                phase = Phase.DRIVE;
+                break;
+            case PARK:
+                intakeOn = false;
+                drive.goTo(parkFrom(here), DRIVE_POWER, false);
+                phase = Phase.DRIVE;
+                break;
+        }
+    }
+
+    private void nextStep() {
+        index++;
+        if (index >= route.size()) { phase = Phase.PARKED; return; }
+        startStep();
+    }
+
+    private boolean aimOk() {
+        return tracker.hasTarget() && tracker.isShotAllowed() && turret.isSteadyOnTarget() && !turret.atRangeLimit();
+    }
+
+    private void startVolley(String how) {
+        firing = true;
+        intakeOn = true;
+        volleyStartShots = counter.shotsTotal();
+        counter.resetShotTimer();
+        phaseTimer.reset();
+        phase = Phase.FIRE;
+        note("firing" + how + ", " + solver.describe());
+    }
+
+    private void runStep() {
+        Step s = current();
+        boolean stuck = drive.isStuck() || drive.stoppedShort();
+        switch (phase) {
+            case DRIVE: {
+                boolean there = drive.arrived() || stuck;
+                if (s.job == Job.SHOOT) {
+                    // Shoot on the move: close, ready and locked on, so don't wait to stop.
+                    boolean close = drive.distanceToTarget() <= SHOOT_EARLY_IN;
+                    if (!there && close && shooter.isReadyToFeed() && aimOk()) {
+                        firedOnTheMove = true;
+                        startVolley(String.format(Locale.US, " on the move, %.0f in out", drive.distanceToTarget()));
+                    } else if (there) {
+                        if (stuck) note("stopped " + inches(drive.distanceToTarget()) + " short of the shooting spot, shooting from here");
+                        phaseTimer.reset();
+                        phase = Phase.AIM;
+                    }
+                } else if (s.job == Job.PICKUP && there) {
+                    if (stuck) note("stopped short of the flower, creeping in from here");
+                    drive.goTo(s.spot, INTAKE_POWER, false);
+                    phaseTimer.reset();
+                    phase = Phase.CREEP;
+                } else if (s.job == Job.PARK && there) {
+                    drive.holdHere();
+                    note("parked" + (parkReason.isEmpty() ? "" : " (" + parkReason + ")"));
+                    phase = Phase.PARKED;
+                }
+                break;
+            }
+            case CREEP:
+                if (drive.arrived() || stuck || phaseTimer.seconds() > CREEP_MAX_SEC) {
+                    drive.holdHere();
+                    pickupStartGrabs = counter.grabsTotal();
+                    phaseTimer.reset();
+                    phase = Phase.DWELL;
+                }
+                break;
+            case DWELL: {
+                int got = counter.grabsTotal() - pickupStartGrabs;
+                if (phaseTimer.seconds() > PICKUP_DWELL_SEC || (TRUST_GRAB_COUNT && counter.isFull())) {
+                    loaded = true;   // shoot after every pickup, the grab count can miss
+                    note(s.name + ": counted " + got + " in");
+                    nextStep();
+                }
+                break;
+            }
+            case AIM: {
+                boolean ready = shooter.isReadyToFeed();
+                if (!ready && clock.seconds() > SPIN_UP_MAX_SEC && phaseTimer.seconds() > 0.5) {
+                    shooter.skipWarmUp();
+                    note(String.format(Locale.US, "launcher only at %.0f of %.0f RPM, firing anyway",
+                            shooter.getLauncherRpm(), shooter.getTargetRpm()));
+                    ready = true;
+                }
+                if (ready && aimOk()) startVolley("");
+                else if (ready && phaseTimer.seconds() > AIM_WAIT_SEC) {
+                    startVolley(tracker.hasTarget() ? " (" + whyNotAimed() + ", fired anyway)" : " on the odometry aim (no camera lock)");
+                }
+                break;
+            }
+            case FIRE: {
+                int shot = counter.shotsTotal() - volleyStartShots;
+                boolean done = (shot > 0 && counter.secSinceShot() > VOLLEY_DONE_SEC)
+                        || (shot == 0 && phaseTimer.seconds() > NO_SHOT_SEC)
+                        || (END_AT_FOUR_SHOTS && shot >= BallCounter.CAPACITY)
+                        || phaseTimer.seconds() > VOLLEY_MAX_SEC;
+                if (done) {
+                    firing = false;
+                    loaded = false;
+                    scored += shot;
+                    counter.set(0);
+                    note(String.format(Locale.US, "%s: %d out%s", s.name, shot, firedOnTheMove ? " (started on the move)" : ""));
+                    nextStep();
+                }
+                break;
+            }
+            case PARKED:
+                break;
+        }
+    }
+
+    private String whyNotAimed() {
+        if (!tracker.isShotAllowed()) return tracker.shotBlockReason();
+        if (turret.atRangeLimit()) return "turret at the end of its range";
+        return "turret still settling";
+    }
+
+    /** Sensors, turret, launcher speed and the shooter, once per loop. */
+    private void senseAndAct() {
+        follower.update();
+        drive.update();
+        motion.update();
+        tracker.update();
+        turret.update(tracker, motion, 0);
+        shooter.setTargetRpm(solver.update(tracker, turret, motion));
+        boolean parked = phase == Phase.PARKED;
+        shooter.setSpinning(!parked);
+        shooter.setIntaking(intakeOn && !parked);
+        shooter.setFeeding(firing);
+        shooter.update();
+        counter.update(shooter);
+        PoseStorage.save(follower.pose(), turret.getAngleDeg());   // teleop starts here, even after a crash
+    }
+
+    // ================= screen and log =================
+
+    private void showTelemetry() {
+        Step s = current();
+        String doing;
+        switch (phase) {
+            case DRIVE: doing = s.job == Job.PICKUP ? "driving to the flower" : s.job == Job.PARK ? "driving to park" : "driving to shoot"; break;
+            case CREEP: doing = "creeping into the flower, intake on"; break;
+            case DWELL: doing = String.format(Locale.US, "picking up, %d counted", counter.grabsTotal() - pickupStartGrabs); break;
+            case AIM: doing = !shooter.isReadyToFeed() ? "waiting for the launcher" : "aiming, " + whyNotAimed(); break;
+            case FIRE: doing = String.format(Locale.US, "shooting, %d out", counter.shotsTotal() - volleyStartShots); break;
+            default: doing = "parked, done"; break;
+        }
+        telemetry.addData("Doing", doing);
+        telemetry.addData("Step", phase == Phase.PARKED ? "done" : String.format(Locale.US, "%d of %d: %s", index + 1, route.size(), s.name));
+        telemetry.addData("Time left", "%.1f s (park takes %.1f)", timeLeft(), parkCost(follower.pose()));
+        telemetry.addData("Shot out", "%d this auto", scored);
+        if (!lastNote.isEmpty()) telemetry.addData("Last", lastNote);
+        telemetry.addLine();
+        telemetry.addData("Shot", solver.describe());
+        telemetry.addData("Launcher", "%.0f of %.0f RPM%s", shooter.getLauncherRpm(), shooter.getTargetRpm(),
+                shooter.isReadyToFeed() ? ", ready" : "");
+        telemetry.addData("Turret", "%s, %.1f deg off", turret.getState(), turret.getErrorDeg());
+        telemetry.addData("Camera", !tracker.isConnected() ? "not connected" : tracker.hasTarget() ? "sees the hive" : "can't see the hive");
+        Pose p = follower.pose();
+        telemetry.addData("Robot", "x %.0f, y %.0f, %.0f deg (%s)", p.x(), p.y(), Math.toDegrees(p.heading()), drive.note());
+        telemetry.update();
+    }
+
+    private void note(String what) {
+        lastNote = what;
+        log.add(String.format(Locale.US, "%5.1f s  %s", clock.seconds(), what));
+    }
+
+    private static String inches(double d) { return String.format(Locale.US, "%.0f in", d); }
+
+    private void saveLog() {
+        try {
+            StringBuilder sb = new StringBuilder("CycleAuto, " + scored + " shots counted\n");
+            for (String line : log) sb.append(line).append('\n');
+            File f = new File(AppUtil.ROBOT_DATA_DIR, "cycle_auto_log.txt");
+            //noinspection ResultOfMethodCallIgnored
+            f.getParentFile().mkdirs();
+            ReadWriteFile.writeFile(f, sb.toString());
+        } catch (Exception ignored) {
+        }
+    }
+}
