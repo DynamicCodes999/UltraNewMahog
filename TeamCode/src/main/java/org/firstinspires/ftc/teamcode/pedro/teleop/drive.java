@@ -20,9 +20,9 @@ import java.util.Locale;
  *
  *   Left stick        drive and strafe           Right stick X     turn
  *   Right trigger     hold for slow, precise driving (the harder you press, the slower)
- *   Left trigger      press to start shooting: it spins up with only the feeder running (intake
- *                     off, gate closed), then opens the gate with everything on (it doesn't wait
- *                     for the turret) and keeps shooting. Between balls it waits for the launcher
+ *   Left trigger      press to start shooting: only the launcher spins up (intake and feeder off,
+ *                     gate closed), then the gate opens with everything on (it doesn't wait for
+ *                     the turret) and it keeps shooting. Between balls it waits for the launcher
  *                     to get back up to speed. It doesn't stop on its own: press again to stop.
  *   Y                 gate open/closed by hand, for clearing a jam
  *   Right bumper      intake on/off (intake only, the feeder stays off)
@@ -336,9 +336,9 @@ public class drive extends LinearOpMode {
 
             shooter.setSpinning(keepSpinning || shot != Shot.IDLE);
             shooter.setFeeding(shot == Shot.FIRING);
-            // Spinning up, gate closed: feeder only (stages balls under the gate), intake off.
+            // Spinning up, gate closed: only the launcher runs (intake and feeder off).
             // Gate open: feeder and intake both full (setFeeding). RB: intake only.
-            shooter.setStaging(shot == Shot.WAITING);
+            shooter.setStaging(false);
             shooter.setIntaking(intakeOn && shot == Shot.IDLE);
             shooter.setStageFeeder(false);
             shooter.setEjecting(ejecting);
