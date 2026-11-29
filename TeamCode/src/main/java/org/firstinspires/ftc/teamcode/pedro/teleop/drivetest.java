@@ -19,7 +19,7 @@ import com.qualcomm.robotcore.util.Range;
  * Mechanism test teleop (gamepad 1):
  *   Sticks             drive / strafe / turn
  *   Dpad L/R (tap)     turret small step; turret stays locked otherwise
- *   Right bumper       intake toggle (feeder runs slow to stage balls)
+ *   Right bumper       intake toggle (intake only, feeder off)
  *   Left trigger       press ONCE to shoot: launcher spins up, gate opens 2 s after it's at
  *                      speed, stays open until no ball has gone out for 1.5 s (2 to 5 s in all),
  *                      then closes and everything stops. Press again to stop early.
@@ -72,8 +72,8 @@ public class drivetest extends LinearOpMode {
     private boolean intaking = false;
     private boolean lastRightBumper = false;
 
-    // Feeder: goBILDA 1150 RPM motor ("feeder"). Runs slow while intaking so the
-    // first ball rides up and sits under the gate; full speed during spin-up.
+    // Feeder: goBILDA 1150 RPM motor ("feeder"). Off while intaking. In the launch sequence it runs
+    // slow to stage the balls under the gate, then full speed once the gate opens.
     private DcMotorEx feederMotor;
     private static final double FEEDER_TICKS_PER_REV = 145.1; // goBILDA 5203 1150 RPM
     private static final double FEEDER_INTAKE_RPM = 225;      // "stage the balls" speed (was 150, before that 100)
@@ -326,8 +326,7 @@ public class drivetest extends LinearOpMode {
                     feederSlow = true;                  // gate closed: just stage the balls against it
                 }
             } else if (intaking) {
-                intakePower = INTAKE_SPEED;
-                feederSlow = true;
+                intakePower = INTAKE_SPEED;     // intake only, feeder stays off
             }
 
             // Test buttons (hold): run one motor on its own, overrides the above
