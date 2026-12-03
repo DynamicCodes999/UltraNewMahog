@@ -150,7 +150,21 @@ public class AutoTest extends LinearOpMode {
 
     private static class Leg {
         final String name; final Pose pose; final double power; final boolean rollThrough; final boolean stopHere;
-        Leg(String n, Pose p, double pw, boolean r, boolean stop) { name = n; pose = p; power = pw; rollThrough = r; stopHere = stop; }
+        final int plow;   // 1 = fold the plow down here, -1 = fold it up, 0 = leave it
+        Leg(String n, Pose p, double pw, boolean r, boolean stop) { this(n, p, pw, r, stop, 0); }
+        Leg(String n, Pose p, double pw, boolean r, boolean stop, int plw) { name = n; pose = p; power = pw; rollThrough = r; stopHere = stop; plow = plw; }
+    }
+
+    /** Drive to a pickup and creep in. With the plow: stop out front, plow down, creep, back out, plow up. */
+    private static void addPickupLegs(java.util.List<Leg> legs, FieldMap map, AutoSettings.Flower f, String creepName, double fast, double slow) {
+        boolean plow = Plow.usedAt(f);
+        legs.add(new Leg("drive to " + f, map.flowerApproach(f), fast, !plow, false));
+        if (plow) legs.add(new Leg("fold the plow down", null, 0, false, false, 1));
+        legs.add(new Leg(creepName, map.flower(f), plow ? Plow.CREEP_POWER : slow, false, true));
+        if (plow) {
+            legs.add(new Leg("back out with the plow down", map.flowerApproach(f), Plow.BACK_OUT_POWER, false, false));
+            legs.add(new Leg("fold the plow up", null, 0, false, false, -1));
+        }
     }
 
     /** Wait for A at each stop in the full route. */
@@ -177,20 +191,19 @@ public class AutoTest extends LinearOpMode {
         Pose parkA = map.park(AutoSettings.ParkSpot.A), parkB = map.park(AutoSettings.ParkSpot.B);
         Pose park = shootSpot.distance(parkA) <= shootSpot.distance(parkB) ? parkA : parkB;
 
-        Leg[] legs = {
-                new Leg("shoot 4 preloads (pretend, the 3rd tips the hive)", null, 0, false, true),
-                new Leg("drive to the garden", map.flowerApproach(garden), fast, true, false),
-                new Leg("pick up at the garden (pretend)", map.flower(garden), slow, false, true),
-                new Leg("back to the start spot, shoot at the new up cell (pretend, 5 of 8)", shootSpot, fast, false, true),
-                new Leg("drive to " + flower, map.flowerApproach(flower), fast, true, false),
-                new Leg("creep into " + flower + " (pretend pickup)", map.flower(flower), slow, false, true),
-                new Leg("back to the start spot, shoot (pretend, tips again)", shootSpot, fast, false, true),
-                new Leg("park in the loading zone", park, fast, false, false),
-        };
+        Plow plow = new Plow(hardwareMap);
+        java.util.List<Leg> legList = new java.util.ArrayList<>();
+        legList.add(new Leg("shoot 4 preloads (pretend, the 3rd tips the hive)", null, 0, false, true));
+        addPickupLegs(legList, map, garden, "pick up at the garden (pretend)", fast, slow);
+        legList.add(new Leg("back to the start spot, shoot at the new up cell (pretend, 5 of 8)", shootSpot, fast, false, true));
+        addPickupLegs(legList, map, flower, "creep into " + flower + " (pretend pickup)", fast, slow);
+        legList.add(new Leg("back to the start spot, shoot (pretend, tips again)", shootSpot, fast, false, true));
+        legList.add(new Leg("park in the loading zone", park, fast, false, false));
+        Leg[] legs = legList.toArray(new Leg[0]);
 
         follower.setPose(map.start(startSpot));
         while (opModeInInit()) {
-            telemetry.addLine("Full route. Drive only, mechanisms are off.");
+            telemetry.addLine("Full route. Drive and plow only, the other mechanisms are off.");
             telemetry.addData("Put the robot on", "%s %s", alliance, startSpot);
             telemetry.addLine();
             for (int n = 0; n < legs.length; n++) telemetry.addLine((n + 1) + ". " + legs[n].name);
@@ -204,6 +217,7 @@ public class AutoTest extends LinearOpMode {
         boolean stopped = false;
         String note = "";
         if (legs[0].pose != null) drive.goTo(legs[0].pose, legs[0].power, legs[0].rollThrough); else stopped = true;
+        if (legs[0].plow != 0) { if (legs[0].plow > 0) plow.down(); else plow.up(); }
         while (opModeIsActive() && i < legs.length) {
             for (LynxModule hub : hubs) hub.clearBulkCache();
             follower.update();
@@ -226,13 +240,15 @@ public class AutoTest extends LinearOpMode {
             // A pretend shot or grab is done once the robot has come to a stop.
             boolean still = follower.velocity().linSpeed() < SmartAuto.PRETEND_SETTLED_SPEED;
             boolean waitingForA = stopped && leg.stopHere && still && stepMode;
-            boolean legDone = !leg.stopHere || (still && (!stepMode || aPressed));
+            boolean legDone = (!leg.stopHere || (still && (!stepMode || aPressed))) && (leg.plow == 0 || plow.isSettled());
             if (stopped && legDone) {
                 i++;
                 stopped = false;
                 if (i < legs.length) {
                     if (legs[i].pose != null) drive.goTo(legs[i].pose, legs[i].power, legs[i].rollThrough);
                     else stopped = true;
+                    if (legs[i].plow > 0) plow.down();
+                    else if (legs[i].plow < 0) plow.up();
                 }
             }
 
@@ -243,6 +259,7 @@ public class AutoTest extends LinearOpMode {
                     i < legs.length ? legs[i].name : "finished");
             telemetry.addData("Time", "%.1f s", clock.seconds());
             telemetry.addLine();
+            telemetry.addData("Plow", plow.describe());
             telemetry.addData("Robot", inches(follower.pose()));
             telemetry.addData("Path", "%s (%.0f ms to plan)", drive.note(), drive.lastPlanMs());
             telemetry.update();
@@ -280,14 +297,26 @@ public class AutoTest extends LinearOpMode {
     /** After a ball comes in, wait this long for another before moving on. */
     public static double PICKUP_MORE_SEC = 0.6;
 
-    private enum Job { SHOOT, DRIVE, PICKUP, PARK }
+    private enum Job { SHOOT, DRIVE, PICKUP, PARK, PLOW_DOWN, PLOW_UP }
 
     private static class Step9 {
         final String name; final Job job; final Pose pose; final double power; final boolean rollThrough;
         Step9(String n, Job j, Pose p, double pw, boolean r) { name = n; job = j; pose = p; power = pw; rollThrough = r; }
     }
 
-    private enum Phase { DRIVING, SPINNING_UP, AIMING, FIRING, WAITING_FOR_BALLS, DONE_HERE }
+    /** Drive to a pickup and pick up. With the plow: stop out front, plow down, creep, back out, plow up. */
+    private static void addPickupSteps(java.util.List<Step9> steps, FieldMap map, AutoSettings.Flower f, double fast, double slow) {
+        boolean plow = Plow.usedAt(f);
+        steps.add(new Step9("drive to " + f, Job.DRIVE, map.flowerApproach(f), fast, !plow));
+        if (plow) steps.add(new Step9("fold the plow down", Job.PLOW_DOWN, null, 0, false));
+        steps.add(new Step9("pick up at " + f, Job.PICKUP, map.flower(f), plow ? Plow.CREEP_POWER : slow, false));
+        if (plow) {
+            steps.add(new Step9("back out with the plow down", Job.DRIVE, map.flowerApproach(f), Plow.BACK_OUT_POWER, false));
+            steps.add(new Step9("fold the plow up", Job.PLOW_UP, null, 0, false));
+        }
+    }
+
+    private enum Phase { DRIVING, PLOWING, SPINNING_UP, AIMING, FIRING, WAITING_FOR_BALLS, DONE_HERE }
 
     private void runFullRouteSystems(Alliance alliance, AutoSettings.StartSpot startSpot, List<LynxModule> hubs) {
         Follower follower = makeFollower();
@@ -318,18 +347,17 @@ public class AutoTest extends LinearOpMode {
         Pose parkA = map.park(AutoSettings.ParkSpot.A), parkB = map.park(AutoSettings.ParkSpot.B);
         Pose park = shootSpot.distance(parkA) <= shootSpot.distance(parkB) ? parkA : parkB;
 
-        Step9[] steps = {
-                new Step9("shoot the 4 preloads", Job.SHOOT, null, 0, false),
-                new Step9("drive to the garden", Job.DRIVE, map.flowerApproach(garden), fast, true),
-                new Step9("pick up at the garden", Job.PICKUP, map.flower(garden), slow, false),
-                new Step9("back to the start spot", Job.DRIVE, shootSpot, fast, false),
-                new Step9("shoot what it picked up", Job.SHOOT, null, 0, false),
-                new Step9("drive to " + flower, Job.DRIVE, map.flowerApproach(flower), fast, true),
-                new Step9("pick up at " + flower, Job.PICKUP, map.flower(flower), slow, false),
-                new Step9("back to the start spot", Job.DRIVE, shootSpot, fast, false),
-                new Step9("shoot what it picked up", Job.SHOOT, null, 0, false),
-                new Step9("park in the loading zone", Job.PARK, park, fast, false),
-        };
+        Plow plow = new Plow(hardwareMap);
+        java.util.List<Step9> stepList = new java.util.ArrayList<>();
+        stepList.add(new Step9("shoot the 4 preloads", Job.SHOOT, null, 0, false));
+        addPickupSteps(stepList, map, garden, fast, slow);
+        stepList.add(new Step9("back to the start spot", Job.DRIVE, shootSpot, fast, false));
+        stepList.add(new Step9("shoot what it picked up", Job.SHOOT, null, 0, false));
+        addPickupSteps(stepList, map, flower, fast, slow);
+        stepList.add(new Step9("back to the start spot", Job.DRIVE, shootSpot, fast, false));
+        stepList.add(new Step9("shoot what it picked up", Job.SHOOT, null, 0, false));
+        stepList.add(new Step9("park in the loading zone", Job.PARK, park, fast, false));
+        Step9[] steps = stepList.toArray(new Step9[0]);
 
         follower.setPose(map.start(startSpot));
         while (opModeInInit()) {
@@ -383,6 +411,12 @@ public class AutoTest extends LinearOpMode {
                         if (!launcherOn) { launcherOn = true; spinTimer.reset(); }
                         phase = Phase.SPINNING_UP;
                         break;
+                    case PLOW_DOWN:
+                    case PLOW_UP:
+                        drive.holdHere();
+                        if (step.job == Job.PLOW_DOWN) plow.down(); else plow.up();
+                        phase = Phase.PLOWING;
+                        break;
                     case DRIVE:
                     case PICKUP:
                     case PARK:
@@ -419,6 +453,10 @@ public class AutoTest extends LinearOpMode {
                     status = step.job == Job.PICKUP ? "creeping in with the intake on" : "driving, intake on";
                     break;
                 }
+                case PLOWING:
+                    status = "folding the plow " + (step.job == Job.PLOW_DOWN ? "down" : "up");
+                    if (plow.isSettled()) phase = Phase.DONE_HERE;
+                    break;
                 case WAITING_FOR_BALLS: {
                     int got = counter.grabsTotal() - pickupStartGrabs;
                     boolean timeUp = got == 0 ? phaseTimer.seconds() > PICKUP_WAIT_SEC
@@ -476,7 +514,7 @@ public class AutoTest extends LinearOpMode {
                 }
                 case DONE_HERE: {
                     // Pickups and shots wait for A in step mode; drives just keep going.
-                    boolean stops = step.job != Job.DRIVE;
+                    boolean stops = step.job != Job.DRIVE && step.job != Job.PLOW_DOWN && step.job != Job.PLOW_UP;
                     waitingForA = stops && stepMode;
                     status = waitingForA ? "done, press A for the next step" : "done";
                     if (!stops || !stepMode || aPressed) stepDone = true;
@@ -518,6 +556,7 @@ public class AutoTest extends LinearOpMode {
             if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED FOR SAFETY: " + turret.safetyStop());
             if (turret.encoderNote() != null) telemetry.addLine(turret.encoderNote());
             telemetry.addData("Camera", tracker.hasTarget() ? "sees the hive" : "can't see the hive");
+            telemetry.addData("Plow", plow.describe());
             telemetry.addLine();
             telemetry.addData("Robot", inches(follower.pose()));
             telemetry.addData("Path", drive.note());

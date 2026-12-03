@@ -50,6 +50,8 @@ import java.util.Locale;
  *   in the middle of a step if time runs short.
  * - Stuck or pushed short: it counts the spot as reached and carries on instead of stalling.
  * - Teleop (drive) starts with this auto's pose, turret angle and alliance.
+ * - Plow (servo "plow", see Plow.java) at the two flowers: stop out front, plow down, creep in
+ *   slowly, wait for the pollen, back out with the plow down, plow up, carry on.
  * - Writes cycle_auto_log.txt with the time of every step, to compare against the video.
  * - "Does our partner shoot first? Yes": it holds the preloads with the launcher spinning and the
  *   turret aimed, watching which cell of the hive is up. The moment the camera sees the hive tip
@@ -148,7 +150,7 @@ public class CycleAuto extends LinearOpMode {
     }
 
     private enum Job { SHOOT, PICKUP, PARK }
-    private enum Phase { DRIVE, CREEP, DWELL, WAIT_PARTNER, AIM, FIRE, PARKED }
+    private enum Phase { DRIVE, PLOW_DOWN, CREEP, DWELL, BACK_OUT, PLOW_UP, WAIT_PARTNER, AIM, FIRE, PARKED }
 
     private static class Step {
         final String name; final Job job; final Flower flower; final Pose spot;
@@ -166,6 +168,7 @@ public class CycleAuto extends LinearOpMode {
     private RobotMotion motion;
     private ShotSolver solver;
     private IndicatorLight light;
+    private Plow plow;
 
     // ---------- run state ----------
     private Alliance alliance = Alliance.RED;
@@ -231,6 +234,7 @@ public class CycleAuto extends LinearOpMode {
         tracker.setCameraPitchDeg(HiveTracker.CAMERA_PITCH_DEG - CAMERA_DOWN_DEG);  // so heights and distance stay right
         turret = new Turret(hardwareMap, "axon");
         light = new IndicatorLight(hardwareMap, "light");
+        plow = new Plow(hardwareMap);   // folds up now, in INIT
         motion = new RobotMotion(hardwareMap, follower);
         solver = new ShotSolver(new ShotTable());
         setUp(alliance);
@@ -253,6 +257,7 @@ public class CycleAuto extends LinearOpMode {
                     : tracker.seesOtherHive() ? "sees the OTHER alliance's hive. Wrong alliance? X blue, B red"
                     : "can't see our hive");
             if (!light.isConnected()) telemetry.addLine("No \"light\" servo in the config, so the light is off.");
+            if (!plow.isConnected()) telemetry.addLine("No \"plow\" servo in the config, flowers are picked up without it.");
             telemetry.addData("Camera tilt", finder.hasTilt()
                     ? String.format(Locale.US, "%.0f deg up (%.0f lower than drive)", tracker.getCameraPitchDeg(), CAMERA_DOWN_DEG)
                     : "can't tilt: " + finder.tiltStatus());
@@ -390,7 +395,7 @@ public class CycleAuto extends LinearOpMode {
         }
         if (s.job == Job.PICKUP) {
             Pose approach = approachFor(s.flower), in = s.spot;
-            double t = drive.estimateSec(from, approach) + drive.estimateSec(approach, in) + PICKUP_DWELL_SEC;
+            double t = drive.estimateSec(from, approach) + drive.estimateSec(approach, in) + PICKUP_DWELL_SEC + Plow.extraSec(s.flower);
             Pose shot = nextShootSpot(i);
             return shot == null ? t + parkCost(in) : t + drive.estimateSec(in, shot) + SHOOT_EST_SEC + parkCost(shot);
         }
@@ -411,7 +416,7 @@ public class CycleAuto extends LinearOpMode {
                 t += SHOOT_EST_SEC;
             } else if (s.job == Job.PICKUP) {
                 Pose approach = approachFor(s.flower);
-                t += drive.estimateSec(from, approach) + drive.estimateSec(approach, s.spot) + PICKUP_DWELL_SEC;
+                t += drive.estimateSec(from, approach) + drive.estimateSec(approach, s.spot) + PICKUP_DWELL_SEC + Plow.extraSec(s.flower);
                 from = s.spot;
             } else {
                 t += parkCost(from);
@@ -452,6 +457,7 @@ public class CycleAuto extends LinearOpMode {
         // Shooting
         // tags for a while means face forward and lock, like drive.
         turret.setForwardWhenLost(s.job != Job.SHOOT);
+        if (s.job != Job.PICKUP) plow.up();   // the plow is only ever down at a flower
         switch (s.job) {
             case SHOOT:
                 if (s.spot == null) {
@@ -472,7 +478,8 @@ public class CycleAuto extends LinearOpMode {
                 intakeOn = true;
 
                 // flower
-                drive.goTo(approachFor(s.flower), DRIVE_POWER, s.flower != Flower.GARDEN);
+                // Flowers with the plow: stop out front so the plow can fold down before creeping in.
+                drive.goTo(approachFor(s.flower), DRIVE_POWER, s.flower != Flower.GARDEN && !Plow.usedAt(s.flower));
                 phase = Phase.DRIVE;
                 break;
             case PARK:
@@ -524,9 +531,15 @@ public class CycleAuto extends LinearOpMode {
                     }
                 } else if (s.job == Job.PICKUP && there) {
                     if (stuck) note("stopped short of the flower, creeping in from here");
-                    drive.goTo(s.spot, INTAKE_POWER, false);
                     phaseTimer.reset();
-                    phase = Phase.CREEP;
+                    if (Plow.usedAt(s.flower)) {
+                        drive.holdHere();
+                        plow.down();
+                        phase = Phase.PLOW_DOWN;
+                    } else {
+                        drive.goTo(s.spot, INTAKE_POWER, false);
+                        phase = Phase.CREEP;
+                    }
                 } else if (s.job == Job.PARK && there) {
                     drive.holdHere();
                     note("parked" + (parkReason.isEmpty() ? "" : " (" + parkReason + ")"));
@@ -534,6 +547,13 @@ public class CycleAuto extends LinearOpMode {
                 }
                 break;
             }
+            case PLOW_DOWN:
+                if (plow.isSettled()) {
+                    drive.goTo(s.spot, Plow.CREEP_POWER, false);   // slow, plow down
+                    phaseTimer.reset();
+                    phase = Phase.CREEP;
+                }
+                break;
             case CREEP:
                 if (drive.arrived() || stuck || phaseTimer.seconds() > CREEP_MAX_SEC) {
                     drive.holdHere();
@@ -547,10 +567,27 @@ public class CycleAuto extends LinearOpMode {
                 if (phaseTimer.seconds() > PICKUP_DWELL_SEC || (TRUST_GRAB_COUNT && counter.isFull())) {
                     loaded = true;   // shoot after every pickup, the grab count can miss
                     note(s.name + ": counted " + got + " in");
-                    nextStep();
+                    if (plow.isDown()) {
+                        // Back straight out with the plow still down, then fold it up.
+                        drive.goTo(approachFor(s.flower), Plow.BACK_OUT_POWER, false);
+                        phaseTimer.reset();
+                        phase = Phase.BACK_OUT;
+                    } else {
+                        nextStep();
+                    }
                 }
                 break;
             }
+            case BACK_OUT:
+                if (drive.arrived() || stuck || phaseTimer.seconds() > Plow.BACK_OUT_MAX_SEC) {
+                    drive.holdHere();
+                    plow.up();
+                    phase = Phase.PLOW_UP;
+                }
+                break;
+            case PLOW_UP:
+                if (plow.isSettled()) nextStep();
+                break;
             case WAIT_PARTNER: {
                 // Launcher spins and the turret stays aimed the whole time. When the partner's balls tip
                 // the hive, the up cell changes: shoot right then (AIM fires as soon as the turret is
@@ -640,7 +677,10 @@ public class CycleAuto extends LinearOpMode {
         String doing;
         switch (phase) {
             case DRIVE: doing = s.job == Job.PICKUP ? "driving to the flower" : s.job == Job.PARK ? "driving to park" : "driving to shoot"; break;
-            case CREEP: doing = "creeping into the flower, intake on"; break;
+            case PLOW_DOWN: doing = "folding the plow down"; break;
+            case CREEP: doing = plow.isDown() ? "creeping into the flower, plow down, intake on" : "creeping in, intake on"; break;
+            case BACK_OUT: doing = "backing out, plow still down"; break;
+            case PLOW_UP: doing = "folding the plow up"; break;
             case DWELL: doing = String.format(Locale.US, "picking up, %d counted", counter.grabsTotal() - pickupStartGrabs); break;
             case WAIT_PARTNER: doing = String.format(Locale.US, "waiting for the hive to tip (%s up), shoots anyway in %.1f s",
                     upAtStart == null ? "up cell not seen yet" : cellName(upAtStart), Math.max(0, partnerSec - clock.seconds())); break;

@@ -98,6 +98,7 @@ public class AutoDrive {
     private double lastPlanMs = 0;
     private int planCount = 0;
     private boolean passThrough = false;
+    private double lastPower = 1.0;
     private String lastNote = "";
 
     public AutoDrive(Follower follower) {
@@ -140,6 +141,7 @@ public class AutoDrive {
     public void goTo(Pose target, double power, boolean passThrough) {
         this.target = target;
         this.passThrough = passThrough;
+        this.lastPower = power;
         Pose from = follower.pose();
         // Only full-speed drives teach the average speed. Slow creeps into a flower would make
         // every later trip look too long, so the auto would park early.
@@ -387,6 +389,11 @@ public class AutoDrive {
     }
 
     public double estimateFromHere(Pose b) { return estimateSec(follower.pose(), b); }
+
+    /** Where it's driving to now (null while holding still), with the power and roll-through it was given. */
+    public Pose getTarget() { return target; }
+    public double getPower() { return lastPower; }
+    public boolean isPassThrough() { return passThrough; }
 
     /** Stop and hold where the robot is. */
     public void holdHere() {

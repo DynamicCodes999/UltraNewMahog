@@ -178,7 +178,7 @@ public class SmartAuto extends LinearOpMode {
     public static double BACK_OFF_IN = 5;
     public static int MAX_STUCK_PER_TARGET = 2;
 
-    enum Step { DELAY, DRIVE_TO_SHOOT, SHOOT, JAM_CLEAR, DRIVE_TO_FLOWER, INTAKE, RETRY_INTAKE, SEARCH, CHASE, BACK_OFF, PARK, PARKED, DONE }
+    enum Step { DELAY, DRIVE_TO_SHOOT, SHOOT, JAM_CLEAR, DRIVE_TO_FLOWER, PLOW_DOWN, INTAKE, RETRY_INTAKE, PLOW_OUT, SEARCH, CHASE, BACK_OFF, PARK, PARKED, DONE }
 
     // hardware / subsystems
     private Follower follower;
@@ -187,6 +187,16 @@ public class SmartAuto extends LinearOpMode {
     private HiveTracker tracker;
     private Turret turret;
     private Shooter shooter;
+    private Plow plow;
+    // Plow: where to creep once it's down, and where the auto was headed when it left the flower.
+    private Pose creepTarget;
+    private double creepPower;
+    private String creepWhy = "";
+    private Flower plowFlower;
+    private Step afterPlowStep;
+    private Pose afterPlowTarget;
+    private double afterPlowPower;
+    private boolean afterPlowPass, plowRaising = false;
     private ShotSolver solver;
     private BallCounter balls = new BallCounter();
     private BallFinder ballFinder;
@@ -286,6 +296,7 @@ public class SmartAuto extends LinearOpMode {
         tracker = new HiveTracker(hardwareMap, settings.alliance);
         turret = new Turret(hardwareMap, "axon");
         shooter = new Shooter(hardwareMap);
+        plow = new Plow(hardwareMap);   // folds up now, in INIT
         shooter.setOutputsEnabled(!pretend());
         ballFinder = new BallFinder(hardwareMap, tracker.getLimelight());
         ShotTable table = new ShotTable();
@@ -368,6 +379,7 @@ public class SmartAuto extends LinearOpMode {
             }
             if (pedro) drive.setShortcutAllowed(shortcutOk());
             runStep(pedro);
+            if (pedro) checkPlowExit();
             if (pedro && drive.planCount() != loggedPlan) {   // log each route under the hive once
                 loggedPlan = drive.planCount();
                 if (drive.lastUsedShortcut()) note("route: " + drive.note());
@@ -484,20 +496,46 @@ public class SmartAuto extends LinearOpMode {
                             && tripCost(currentFlower) - tripCost(best) > SWITCH_GAIN_SEC) {
                         String from = String.valueOf(currentFlower);
                         currentFlower = best;
-                        drive.goTo(map.flowerApproach(best), settings.speed.maxPower, true);
+                        drive.goTo(map.flowerApproach(best), settings.speed.maxPower, !Plow.usedAt(best));
                         note("switched from " + from + " to " + best + ", faster with " + upCell() + " up");
                     }
                 }
                 if (drive.distanceToTarget() < INTAKE_EARLY_IN) shooter.setIntaking(true);
                 if (drive.arrived()) {
-                    drive.goTo(map.flower(currentFlower), INTAKE_POWER);
                     attemptStartBalls = balls.balls();
-                    enter(Step.INTAKE, "creeping into " + currentFlower);
+                    startCreep(map.flower(currentFlower), INTAKE_POWER, "creeping into " + currentFlower);
+                }
+                break;
+
+            case PLOW_DOWN:
+                // Stopped out in front of the flower, waiting for the plow to fold down.
+                shooter.setIntaking(true);
+                if (plow.isSettled()) {
+                    drive.goTo(creepTarget, creepPower);
+                    enter(Step.INTAKE, creepWhy + ", plow down");
                 }
                 break;
 
             case INTAKE:
                 runIntake();
+                break;
+
+            case PLOW_OUT:
+                // Done at the flower: back straight out with the plow down, fold it up, then go on
+                // to whatever the auto had picked next.
+                shooter.setIntaking(true);
+                if (!plowRaising) {
+                    if (drive.arrived() || drive.isStuck() || drive.stoppedShort() || stepTimer.seconds() > Plow.BACK_OUT_MAX_SEC) {
+                        drive.holdHere();
+                        plow.up();
+                        plowRaising = true;
+                    }
+                } else if (plow.isSettled()) {
+                    plowRaising = false;
+                    if (afterPlowTarget == null) drive.holdHere();
+                    else drive.goTo(afterPlowTarget, afterPlowPower, afterPlowPass);
+                    enter(afterPlowStep, "plow up, going on to " + afterPlowStep);
+                }
                 break;
 
             case RETRY_INTAKE:
@@ -511,11 +549,11 @@ public class SmartAuto extends LinearOpMode {
                 }
                 if (drive.isStuck()) { handleStuck(); break; }
                 if (drive.arrived()) {
-                    drive.goTo(retryPose(currentFlower, intakeTry), INTAKE_POWER * RETRY_CREEP_SCALE);
                     creepDone = false;
                     lastGrabs = balls.grabsTotal();
                     attemptStartBalls = balls.balls();
-                    enter(Step.INTAKE, "creeping into " + currentFlower + " again (try " + (intakeTry + 1)
+                    startCreep(retryPose(currentFlower, intakeTry), INTAKE_POWER * RETRY_CREEP_SCALE,
+                            "creeping into " + currentFlower + " again (try " + (intakeTry + 1)
                             + " of " + (MAX_INTAKE_RETRIES + 1) + ")");
                 }
                 break;
@@ -836,6 +874,49 @@ public class SmartAuto extends LinearOpMode {
         return true;
     }
 
+    /**
+     * Creep into a pickup spot. At a flower that uses the plow it first stops and folds the plow
+     * down (PLOW_DOWN), and creeps in at the plow's slower speed.
+     */
+    private void startCreep(Pose target, double power, String why) {
+        if (Plow.usedAt(currentFlower)) {
+            double p = Plow.CREEP_POWER * (power / INTAKE_POWER);   // keeps the slower retry creep slower
+            if (!plow.isDown()) {
+                drive.holdHere();
+                plow.down();
+                plowFlower = currentFlower;
+                creepTarget = target;
+                creepPower = p;
+                creepWhy = why;
+                enter(Step.PLOW_DOWN, "folding the plow down at " + currentFlower);
+                return;
+            }
+            power = p;
+        }
+        drive.goTo(target, power);
+        enter(Step.INTAKE, why);
+    }
+
+    /**
+     * Called every loop. If the plow is down but the auto just left the flower (to shoot, park,
+     * search, another flower...), it remembers where it was headed and backs out first (PLOW_OUT).
+     */
+    private void checkPlowExit() {
+        if (!plow.isDown()) return;
+        if (step == Step.PLOW_DOWN || step == Step.INTAKE || step == Step.RETRY_INTAKE
+                || step == Step.BACK_OFF || step == Step.PLOW_OUT) return;
+        afterPlowStep = step;
+        afterPlowTarget = drive.getTarget();
+        afterPlowPower = drive.getPower();
+        afterPlowPass = drive.isPassThrough();
+        Flower f = plowFlower != null ? plowFlower : currentFlower;
+        drive.goTo(map.flowerApproach(f), Plow.BACK_OUT_POWER);
+        plowRaising = false;
+        step = Step.PLOW_OUT;
+        stepTimer.reset();
+        note("backing out of " + f + " with the plow down, then " + afterPlowStep);
+    }
+
     /** RETRY_BACK_IN straight back out of the flower. For the garden, back to where the sweep starts. */
     private Pose backOutPose(Flower f) {
         if (f == Flower.GARDEN) {
@@ -962,7 +1043,7 @@ public class SmartAuto extends LinearOpMode {
         intakeTry = 0;
         lastGrabs = balls.grabsTotal();
         replanTimer.reset();
-        drive.goTo(map.flowerApproach(f), settings.speed.maxPower, true);   // roll through without stopping
+        drive.goTo(map.flowerApproach(f), settings.speed.maxPower, !Plow.usedAt(f));   // roll through unless the plow has to fold down
         enter(Step.DRIVE_TO_FLOWER, String.format(Locale.US, "%s. Trip %d to %s%s, takes %.1f s, %.1f s left",
                 reason, tripsDone + 1, f,
                 f == Flower.GARDEN && settings.gardenFirst && tripsDone == 0 ? " (garden first)" : " (fastest)",
@@ -971,7 +1052,7 @@ public class SmartAuto extends LinearOpMode {
 
     /** Seconds to drive to the flower, grab, and drive to the shooting spot for the current up cell. */
     private double tripCost(Flower f) {
-        return drive.estimateFromHere(map.flowerApproach(f)) + INTAKE_EST_SEC
+        return drive.estimateFromHere(map.flowerApproach(f)) + INTAKE_EST_SEC + Plow.extraSec(f)
                 + drive.estimateSec(map.flower(f), shootSpotFor(upCell(), false, map.flower(f)));
     }
 
@@ -1037,7 +1118,7 @@ public class SmartAuto extends LinearOpMode {
     }
 
     private boolean mustParkNow() {
-        if (step == Step.PARK || step == Step.PARKED || step == Step.DONE || step == Step.BACK_OFF) return false;
+        if (step == Step.PARK || step == Step.PARKED || step == Step.DONE || step == Step.BACK_OFF || step == Step.PLOW_OUT) return false;
         boolean due = timeLeft() <= parkCost();
         if (due) {
             lockedPark = parkPose();
@@ -1289,6 +1370,7 @@ public class SmartAuto extends LinearOpMode {
         }
         telemetry.addLine();
 
+        telemetry.addData("Plow", plow.describe());
         telemetry.addData("Balls", balls.describe() + (pretend() ? " (pretend)" : ", counted from the motors"));
         telemetry.addData("Trips", "%d of %s, now %s, empty: %s", tripsDone,
                 settings.trips.count == 99 ? "max" : String.valueOf(settings.trips.count),
