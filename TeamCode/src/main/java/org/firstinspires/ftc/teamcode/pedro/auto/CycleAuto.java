@@ -51,9 +51,10 @@ import java.util.Locale;
  * - Stuck or pushed short: it counts the spot as reached and carries on instead of stalling.
  * - Teleop (drive) starts with this auto's pose, turret angle and alliance.
  * - Writes cycle_auto_log.txt with the time of every step, to compare against the video.
- * - "Partner shoots first" in the menu: it holds the preloads with the launcher spinning and the
- *   turret aimed until the partner's time is up and the hive has sat still for HIVE_STILL_SEC,
- *   then shoots at whichever cell is up (the camera reads it, however the hive started).
+ * - "Does our partner shoot first? Yes": it holds the preloads with the launcher spinning and the
+ *   turret aimed, watching which cell of the hive is up. The moment the camera sees the hive tip
+ *   (the up cell changes), it shoots at the new up cell, then goes to collect. If no tip is seen
+ *   by the time picked in the menu, it shoots anyway.
  *
  * Spots are red-side numbers; blue is worked out from them. Shooting spots only need x and y,
  * the robot turns to face the hive on its own.
@@ -104,12 +105,6 @@ public class CycleAuto extends LinearOpMode {
     /** End the volley the moment 4 shots are counted. */
     public static boolean END_AT_FOUR_SHOTS = true;
 
-    /** Partner shoots first: after their time is up, wait for the hive to sit still this long
-     *  (camera sees which cell is up and nothing is moving) before shooting the preloads. */
-    public static double HIVE_STILL_SEC = 0.75;
-    /** Partner shoots first: shoot anyway this long after their time, even if the hive never looked still. */
-    public static double PARTNER_MAX_EXTRA_SEC = 4.0;
-
     /** Time a volley usually takes, for the park timer. */
     public static double SHOOT_EST_SEC = 2.0;
     /** Spare time the park timer keeps. */
@@ -117,21 +112,39 @@ public class CycleAuto extends LinearOpMode {
 
     // ---------- menu ----------
     enum Plan {
-        EVERYTHING("Garden, both flowers, then round again while time allows"),
-        ONCE("Garden and both flowers once"),
-        GARDEN("Preloads and the garden"),
-        PRELOADS("Preloads only, then park");
+        EVERYTHING("Everything: preloads, garden, both flowers, then flowers again until time runs out"),
+        ONCE("One round: preloads, garden, both flowers, park"),
+        GARDEN("Preloads and garden, park"),
+        PRELOADS("Preloads only, park");
         final String label;
         Plan(String l) { label = l; }
         @Override public String toString() { return label; }
     }
 
     enum FirstShot {
-        US("We shoot our preloads right away"),
-        PARTNER("Partner shoots first, we wait for them");
+        US("No, we shoot right away"),
+        PARTNER("Yes, hold our shots until the hive tips");
         final String label;
         FirstShot(String l) { label = l; }
         @Override public String toString() { return label; }
+    }
+
+    /** A start spot with a name that says what's next to it, which depends on the alliance. */
+    private static class StartChoice {
+        final StartSpot spot; final String label;
+        StartChoice(StartSpot s, String l) { spot = s; label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    private static StartChoice[] startChoices(Alliance a) {
+        boolean red = a == Alliance.RED;
+        return new StartChoice[]{
+                new StartChoice(StartSpot.AUDIENCE_WALL, red
+                        ? "Crowd wall, near our garden (garden first)"
+                        : "Crowd wall, next to our flower (flowers first)"),
+                new StartChoice(StartSpot.FAR_WALL, red
+                        ? "Back wall, next to our flower (flowers first)"
+                        : "Back wall, near our garden (garden first)")};
     }
 
     private enum Job { SHOOT, PICKUP, PARK }
@@ -166,7 +179,7 @@ public class CycleAuto extends LinearOpMode {
     private Phase phase = Phase.DRIVE;
     private final ElapsedTime clock = new ElapsedTime();
     private final ElapsedTime phaseTimer = new ElapsedTime();
-    private final ElapsedTime stillTimer = new ElapsedTime();   // how long the hive has looked still
+    private HiveTracker.Cell upAtStart = null;   // partner first: which cell was up before their shots
     private boolean firing = false, intakeOn = false, loaded = true, firedOnTheMove = false;
     private int volleyStartShots = 0, pickupStartGrabs = 0, scored = 0, volleys = 0;
     private double gateWait = 0;   // this volley's extra gate wait
@@ -179,22 +192,24 @@ public class CycleAuto extends LinearOpMode {
         for (LynxModule hub : hubs) hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
 
         Prompter prompter = new Prompter(this);
-        prompter.prompt("alliance", new OptionPrompt<>("Alliance", Alliance.RED, Alliance.BLUE))
-                .prompt("start", new OptionPrompt<>("Start spot", StartSpot.class))
-                .prompt("plan", new OptionPrompt<>("How much to do", Plan.class))
-                .prompt("delay", new ValuePrompt<>("Wait at the start (s)", Integer.class, 0, 15, 0, 1))
-                .prompt("first", new OptionPrompt<>("Who shoots first", FirstShot.class))
+        prompter.prompt("alliance", new OptionPrompt<>("Our alliance color", Alliance.RED, Alliance.BLUE))
+                .prompt("start", () -> new OptionPrompt<>("Where is the robot sitting?",
+                        startChoices(prompter.getOrDefault("alliance", Alliance.RED))))
+                .prompt("plan", new OptionPrompt<>("What should it do?", Plan.class))
+                .prompt("delay", new ValuePrompt<>("Wait before moving (seconds)", Integer.class, 0, 15, 0, 1))
+                .prompt("first", new OptionPrompt<>("Does our partner shoot first?", FirstShot.class))
                 .prompt("partnerSec", () -> prompter.getOrDefault("first", FirstShot.US) == FirstShot.PARTNER
-                        ? new ValuePrompt<>("How long the partner takes to shoot (s)", Integer.class, 1, 20, 5, 1)
+                        ? new ValuePrompt<>("Longest to wait for the tip (seconds)", Integer.class, 1, 25, 10, 1)
                         : null)
                 .showSummary();
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
         alliance = prompter.getOrDefault("alliance", Alliance.RED);
-        start = prompter.getOrDefault("start", StartSpot.AUDIENCE_WALL);
+        StartChoice picked = prompter.getOrDefault("start", null);
+        start = picked == null ? StartSpot.AUDIENCE_WALL : picked.spot;
         plan = prompter.getOrDefault("plan", Plan.EVERYTHING);
         int delaySec = prompter.getOrDefault("delay", 0);
         partnerFirst = prompter.getOrDefault("first", FirstShot.US) == FirstShot.PARTNER;
-        partnerSec = partnerFirst ? prompter.getOrDefault("partnerSec", 5) : 0;
+        partnerSec = partnerFirst ? prompter.getOrDefault("partnerSec", 10) : 0;
         // The menu buttons count as presses too. Clear them, or a B from the menu switches to red below.
         for (com.qualcomm.robotcore.hardware.Gamepad g : new com.qualcomm.robotcore.hardware.Gamepad[]{gamepad1, gamepad2}) {
             g.xWasPressed(); g.bWasPressed(); g.aWasPressed(); g.yWasPressed();
@@ -229,8 +244,10 @@ public class CycleAuto extends LinearOpMode {
             tracker.update();
             telemetry.addLine("CycleAuto is ready. Point the turret straight forward, load 4.");
             telemetry.addData("Alliance", "%s (X blue, B red)", alliance);
-            telemetry.addData("Plan", "%s, %s", start == StartSpot.AUDIENCE_WALL ? "audience wall" : "far wall", plan);
-            if (partnerFirst) telemetry.addData("Partner first", "waits %.0f s, then for the hive to sit still", partnerSec);
+            telemetry.addData("Start", startChoices(alliance)[start == StartSpot.AUDIENCE_WALL ? 0 : 1]);
+            telemetry.addData("Plan", plan);
+            if (partnerFirst) telemetry.addData("Partner first", "shoots when the hive tips (%s up now), or after %.0f s",
+                    tracker.getUpCell() == null ? "don't know which cell" : cellName(tracker.getUpCell()), partnerSec);
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED, aiming by odometry only"
                     : tracker.hasTarget() ? "sees our hive"
                     : tracker.seesOtherHive() ? "sees the OTHER alliance's hive. Wrong alliance? X blue, B red"
@@ -383,11 +400,11 @@ public class CycleAuto extends LinearOpMode {
 
     /** Partner shoots first: the wait before our preloads (only the first step, before any volley). */
     private double partnerWait(int i) {
-        return partnerFirst && i == 0 && volleys == 0 ? Math.max(0, partnerSec - clock.seconds()) + HIVE_STILL_SEC : 0;
+        return partnerFirst && i == 0 && volleys == 0 ? Math.max(0, partnerSec - clock.seconds()) : 0;
     }
 
     private double estimateRouteSec(Pose from) {
-        double t = partnerFirst ? partnerSec + HIVE_STILL_SEC : 0;
+        double t = partnerFirst ? partnerSec : 0;
         for (Step s : route) {
             if (s.job == Job.SHOOT) {
                 if (s.spot != null) { t += drive.estimateSec(from, s.spot); from = s.spot; }
@@ -440,8 +457,8 @@ public class CycleAuto extends LinearOpMode {
                 if (s.spot == null) {
                     drive.holdHere();
                     if (partnerFirst && index == 0 && volleys == 0) {
-                        note("waiting for the partner to shoot");
-                        stillTimer.reset();
+                        upAtStart = tracker.isTipConfirmed() ? tracker.getUpCell() : null;
+                        note("waiting for the hive to tip, " + (upAtStart == null ? "up cell not seen yet" : cellName(upAtStart) + " up"));
                         phase = Phase.WAIT_PARTNER;
                     } else {
                         phase = Phase.AIM;
@@ -535,17 +552,17 @@ public class CycleAuto extends LinearOpMode {
                 break;
             }
             case WAIT_PARTNER: {
-                // Launcher spins and the turret aims the whole time. The partner's balls may tip the
-                // hive, so wait for it to sit still, then the normal aim picks whichever cell is up.
-                if (!hiveLooksStill()) stillTimer.reset();
-                double t = clock.seconds();
-                boolean still = !tracker.isConnected() || stillTimer.seconds() >= HIVE_STILL_SEC;
-                if (t >= partnerSec && still) {
-                    note(String.format(Locale.US, "partner done, hive still, %s up", tracker.getUpCell() == null ? "unknown cell" : tracker.getUpCell().toString().toLowerCase(Locale.US)));
+                // Launcher spins and the turret stays aimed the whole time. When the partner's balls tip
+                // the hive, the up cell changes: shoot right then (AIM fires as soon as the turret is
+                // on the new up cell and the hive stops moving, about 0.3 s).
+                HiveTracker.Cell up = tracker.isTipConfirmed() ? tracker.getUpCell() : null;
+                if (upAtStart == null && up != null) upAtStart = up;   // first good look, if INIT didn't get one
+                if (upAtStart != null && up != null && up != upAtStart) {
+                    note("hive tipped, " + cellName(up) + " up now, shooting");
                     phaseTimer.reset();
                     phase = Phase.AIM;
-                } else if (t >= partnerSec + PARTNER_MAX_EXTRA_SEC) {
-                    note("hive never looked still after the partner, shooting anyway");
+                } else if (clock.seconds() >= partnerSec) {
+                    note(String.format(Locale.US, "no tip seen in %.0f s, shooting anyway", partnerSec));
                     phaseTimer.reset();
                     phase = Phase.AIM;
                 }
@@ -586,9 +603,8 @@ public class CycleAuto extends LinearOpMode {
         }
     }
 
-    /** Camera knows which cell is up and nothing on the hive is moving. */
-    private boolean hiveLooksStill() {
-        return tracker.hasTarget() && tracker.isTipConfirmed() && !tracker.isTipUnsettled();
+    private static String cellName(HiveTracker.Cell c) {
+        return c == HiveTracker.Cell.AUDIENCE ? "crowd-side cell" : "back cell";
     }
 
     private String whyNotAimed() {
@@ -626,9 +642,8 @@ public class CycleAuto extends LinearOpMode {
             case DRIVE: doing = s.job == Job.PICKUP ? "driving to the flower" : s.job == Job.PARK ? "driving to park" : "driving to shoot"; break;
             case CREEP: doing = "creeping into the flower, intake on"; break;
             case DWELL: doing = String.format(Locale.US, "picking up, %d counted", counter.grabsTotal() - pickupStartGrabs); break;
-            case WAIT_PARTNER: doing = clock.seconds() < partnerSec
-                    ? String.format(Locale.US, "partner shooting, %.1f s more", partnerSec - clock.seconds())
-                    : hiveLooksStill() ? "hive is still, about to shoot" : "waiting for the hive to stop moving"; break;
+            case WAIT_PARTNER: doing = String.format(Locale.US, "waiting for the hive to tip (%s up), shoots anyway in %.1f s",
+                    upAtStart == null ? "up cell not seen yet" : cellName(upAtStart), Math.max(0, partnerSec - clock.seconds())); break;
             case AIM: doing = !shooter.isReadyToFeed() ? "waiting for the launcher" : "aiming, " + whyNotAimed(); break;
             case FIRE: doing = String.format(Locale.US, "shooting, %d out", counter.shotsTotal() - volleyStartShots); break;
             default: doing = "parked, done"; break;
