@@ -95,6 +95,9 @@ public class CycleAuto extends LinearOpMode {
 
     /** Start shooting this close to the shooting spot, while still driving. 0 turns it off. */
     public static double SHOOT_EARLY_IN = 12;
+    /** The launcher must be at speed this long before the gate first opens (the preloads).
+     *  Shooter's default is 2 s; shorter so the first shot doesn't wait as long. */
+    public static double FIRST_GATE_WAIT_SEC = 1.25;
     /** At the spot, wait this long for a camera lock before firing on the odometry aim. */
     public static double AIM_WAIT_SEC = 1.0;
     /** Fire anyway if the launcher isn't ready after this long. */
@@ -229,6 +232,7 @@ public class CycleAuto extends LinearOpMode {
             return;
         }
         shooter = new Shooter(hardwareMap);
+        shooter.setGateOpenWaitSec(FIRST_GATE_WAIT_SEC);
         counter = new BallCounter();
         tracker = new HiveTracker(hardwareMap, alliance);
         BallFinder finder = new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags

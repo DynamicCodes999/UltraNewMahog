@@ -119,6 +119,8 @@ public class drive extends LinearOpMode {
         Shooter shooter = new Shooter(hardwareMap);
         Plow plow = new Plow(hardwareMap, false);   // folds up at start, not in INIT
         shooter.setDirectGate(true);                           // drive times the gate itself (drivetest's timing)
+        shooter.setPauseBetweenBalls(false);                   // feeder and intake keep going when the launcher dips
+        shooter.setHoldFeedSpeed(true);                        // ...and hold their speed instead of sagging with it
         ShotTable table = new ShotTable();
 
         // After an auto: start where it ended (used once).

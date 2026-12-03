@@ -33,6 +33,11 @@ public class Shooter {
     public static double FEEDER_TICKS_PER_REV = 145.1;
     public static double FEEDER_STAGE_RPM = 225;     // while intaking: stage balls under the gate
     public static double FEEDER_SHOOT_POWER = 0.75;  // while shooting (was 1.0)
+    // Hold-speed feeding (drive turns it on): while shooting, the feeder and intake run on speed
+    // control instead of plain power, so they keep their speed when the launcher pulls the battery
+    // down or a ball drags on them. Each is set below its top speed so there's power left to push.
+    public static double FEEDER_SHOOT_RPM = 860;     // 75% of the 1150 RPM motor
+    public static double INTAKE_SHOOT_RPM = 1000;    // about 87% of the 1150 RPM motor
     // Launcher
     public static double LAUNCHER_TICKS_PER_REV = 28;
     public static double LAUNCHER_P = 14.0,   // was 65; 14 is drivetest's tuned value
@@ -67,6 +72,9 @@ public class Shooter {
     private boolean warmedUp = false, wasAtSpeed = false;
     private boolean gateOpen = false, closing = false;   // closing: volley over, gate open 1 more second
     private boolean directGate = false;   // the OpMode does the gate timing itself (drive)
+    private boolean pauseBetweenBalls = WAIT_FOR_SPEED_BETWEEN_BALLS;
+    private boolean holdFeedSpeed = false;
+    private double gateOpenWaitSec = GATE_OPEN_WAIT_SEC;
     private boolean gateHeld = false;     // gate button: servo open, motors unchanged
     private final ElapsedTime atSpeedTimer = new ElapsedTime();
     private final ElapsedTime closeTimer = new ElapsedTime();
@@ -107,6 +115,15 @@ public class Shooter {
      * the gate right away and closing it is immediate, with no warm-up wait or extra second.
      */
     public void setDirectGate(boolean on) { directGate = on; }
+    /**
+     * False: keep the feeder and intake running while shooting even when the launcher dips.
+     * True (autos): stop them until the launcher is back up to speed (WAIT_FOR_SPEED_BETWEEN_BALLS).
+     */
+    public void setPauseBetweenBalls(boolean on) { pauseBetweenBalls = on; }
+    /** True: feeder and intake hold FEEDER_SHOOT_RPM / INTAKE_SHOOT_RPM while shooting instead of a fixed power. */
+    public void setHoldFeedSpeed(boolean on) { holdFeedSpeed = on; }
+    /** How long the launcher must be at speed, after it's turned on, before the gate first opens (GATE_OPEN_WAIT_SEC by default). */
+    public void setGateOpenWaitSec(double sec) { gateOpenWaitSec = sec; }
     /** Gate button, for clearing a jam: opens the servo without running the feeder. */
     public void setGateHeldOpen(boolean on) { gateHeld = on; }
     public boolean isGateHeldOpen() { return gateHeld; }
@@ -165,7 +182,7 @@ public class Shooter {
         else if (!warmedUp) {
             if (atSpeedNow && !wasAtSpeed) atSpeedTimer.reset();
             wasAtSpeed = atSpeedNow;
-            if (atSpeedNow && atSpeedTimer.seconds() >= GATE_OPEN_WAIT_SEC) warmedUp = true;
+            if (atSpeedNow && atSpeedTimer.seconds() >= gateOpenWaitSec) warmedUp = true;
         }
         if (directGate) {
             gateOpen = feeding && isSpinning();
@@ -205,7 +222,7 @@ public class Shooter {
             intake.setVelocity(-intakeTps);
             feeder.setVelocity(-intakeTps);
         } else if (isFeeding()) {
-            if (!WAIT_FOR_SPEED_BETWEEN_BALLS) recovering = false;
+            if (!pauseBetweenBalls) recovering = false;
             else if (recovering) {
                 if (rpm >= targetRpm - RESUME_WITHIN_RPM || pauseTimer.seconds() >= MAX_PAUSE_SEC) recovering = false;
             } else if (rpm < targetRpm - PAUSE_BELOW_RPM) {
@@ -215,8 +232,11 @@ public class Shooter {
             if (recovering) {
                 intake.setPower(0);                // let the launcher get back up to speed
                 feeder.setPower(0);
+            } else if (holdFeedSpeed) {
+                intake.setVelocity(INTAKE_SHOOT_RPM * INTAKE_TICKS_PER_REV / 60.0);
+                feeder.setVelocity(FEEDER_SHOOT_RPM * FEEDER_TICKS_PER_REV / 60.0);
             } else {
-                intake.setPower(INTAKE_SHOOT_POWER);   // shooting: both at max
+                intake.setPower(INTAKE_SHOOT_POWER);   // shooting: intake full, feeder FEEDER_SHOOT_POWER
                 feeder.setPower(FEEDER_SHOOT_POWER);
             }
         } else if (staging) {
