@@ -39,12 +39,19 @@ public class Plow {
     private boolean down = false, first = true;
     private final ElapsedTime moved = new ElapsedTime();
 
-    public Plow(HardwareMap hardwareMap) {
+    /** Autos: folds the plow up right away, in INIT. */
+    public Plow(HardwareMap hardwareMap) { this(hardwareMap, true); }
+
+    /** foldUpNow false: nothing moves until up() or down() (TeleOp calls up() after start). */
+    public Plow(HardwareMap hardwareMap, boolean foldUpNow) {
         Servo s;
         try { s = hardwareMap.get(Servo.class, "plow"); } catch (Exception e) { s = null; }
         servo = s;
-        up();
+        if (foldUpNow) up();
     }
+
+    /** Flip between down and up. */
+    public void toggle() { if (down) up(); else down(); }
 
     public boolean isConnected() { return servo != null; }
 

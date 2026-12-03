@@ -115,6 +115,7 @@ public class drive extends LinearOpMode {
         turret.setForwardWhenLost(true);   // no tags: face forward and lock there
         IndicatorLight light = new IndicatorLight(hardwareMap, "light");   // goBILDA RGB light
         Shooter shooter = new Shooter(hardwareMap);
+        Plow plow = new Plow(hardwareMap, false);   // folds up at start, not in INIT
         shooter.setDirectGate(true);                           // drive times the gate itself (drivetest's timing)
         ShotTable table = new ShotTable();
 
@@ -149,15 +150,17 @@ public class drive extends LinearOpMode {
             telemetry.addLine("RB intake on/off. Hold LB spit out. Hold RT slow.");
             telemetry.addLine("A keep launcher spinning. X auto-aim on/off.");
             telemetry.addLine("Dpad L/R turret by hand. Y gate open/closed.");
+            telemetry.addLine("Dpad down plow down/up.");
             telemetry.addLine("Gamepad 2 can use the same buttons, except driving.");
             telemetry.update();
         }
         if (isStopRequested()) return;
+        plow.up();   // start with the plow folded up
         PoseStorage.alliance = alliance;   // the next OpMode starts on this alliance too
         // Clear any presses from INIT, so none of them count as a button press now.
         for (Gamepad g : new Gamepad[]{gamepad1, gamepad2}) {
             g.xWasPressed(); g.aWasPressed(); g.yWasPressed(); g.bWasPressed();
-            g.rightBumperWasPressed(); g.dpadUpWasPressed();
+            g.rightBumperWasPressed(); g.dpadUpWasPressed(); g.dpadDownWasPressed();
         }
 
         FieldMap map = new FieldMap(alliance);
@@ -202,6 +205,7 @@ public class drive extends LinearOpMode {
             boolean aPressed = gamepad1.aWasPressed() | gamepad2.aWasPressed();
             boolean yPressed = gamepad1.yWasPressed() | gamepad2.yWasPressed();
             boolean rbPressed = gamepad1.rightBumperWasPressed() | gamepad2.rightBumperWasPressed();
+            if (gamepad1.dpadDownWasPressed() | gamepad2.dpadDownWasPressed()) plow.toggle();
             boolean lt = gamepad1.left_trigger > 0.5 || gamepad2.left_trigger > 0.5;
             boolean ltPressed = lt && !lastLT;
             lastLT = lt;
@@ -389,6 +393,7 @@ public class drive extends LinearOpMode {
             double ang = turret.getAngleDeg();
             telemetry.addData("Turret", "%s, %.0f deg %s", turretWord(turret.getState()),
                     Math.abs(ang), ang >= 0 ? "left" : "right");
+            telemetry.addData("Plow", "%s (dpad down)", plow.describe());
             telemetry.addData("Hive", !tracker.isConnected() ? "camera not connected"
                     : tracker.hasTarget() ? String.format(Locale.US, "%s cell, %d tags, %s",
                             tracker.getTargetCell() == HiveTracker.Cell.AUDIENCE ? "audience" : "far",
