@@ -61,6 +61,7 @@ public class Shooter {
     private boolean boosting = false;
     private boolean recovering = false;
     private boolean stageFeeder = true;
+    private double stageFeederRpm = FEEDER_STAGE_RPM;
     private boolean staging = false;
     private final ElapsedTime pauseTimer = new ElapsedTime();
     private boolean warmedUp = false, wasAtSpeed = false;
@@ -113,6 +114,8 @@ public class Shooter {
     public void setIntaking(boolean on) { intaking = on; }
     /** While intaking, also run the feeder slowly to stage balls under the gate (on by default). */
     public void setStageFeeder(boolean on) { stageFeeder = on; }
+    /** Feeder speed while intaking with setStageFeeder on (FEEDER_STAGE_RPM unless changed). */
+    public void setStageFeederRpm(double rpm) { stageFeederRpm = rpm; }
     /** Feeder only, slowly, with the intake off: stages balls under the closed gate while spinning up. */
     public void setStaging(boolean on) { staging = on; }
     public void setEjecting(boolean on) { ejecting = on; }
@@ -221,7 +224,7 @@ public class Shooter {
             feeder.setVelocity(FEEDER_STAGE_RPM * FEEDER_TICKS_PER_REV / 60.0);
         } else if (intaking) {
             intake.setVelocity(intakeTps);
-            if (stageFeeder) feeder.setVelocity(FEEDER_STAGE_RPM * FEEDER_TICKS_PER_REV / 60.0);
+            if (stageFeeder) feeder.setVelocity(stageFeederRpm * FEEDER_TICKS_PER_REV / 60.0);
             else feeder.setPower(0);
         } else {
             intake.setVelocity(0);
