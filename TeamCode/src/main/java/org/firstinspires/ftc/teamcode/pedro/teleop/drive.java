@@ -53,8 +53,8 @@ public class drive extends LinearOpMode {
     // Drive
     // Top speed. Lower = less sliding when you let go (the robot is light and slides on its
     // rollers). The autos don't slide because Pedro actively holds the spot when it stops.
-    static final double MAX_DRIVE_POWER = 0.7;      // driving and strafing (was 1.0)
-    static final double MAX_TURN_POWER = 0.6;       // turning (was 1.0)
+    static final double MAX_DRIVE_POWER = 0.9;      // driving and strafing (was 1.0)
+    static final double MAX_TURN_POWER = 0.9;       // turning (was 1.0)
     static final double SLOW_MIN = 0.35;            // right trigger all the way = 35% of that
     // Heading hold: while you drive or strafe without turning, the Pinpoint keeps the robot
     // pointing the same way, so a straight strafe stays straight.
