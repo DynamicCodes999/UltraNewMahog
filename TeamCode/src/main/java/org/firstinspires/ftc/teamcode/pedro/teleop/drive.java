@@ -61,18 +61,6 @@ public class drive extends LinearOpMode {
     // Sticks inside this count as centered, so the power is exactly 0 and the wheels brake.
     // A worn stick resting at 0.03 used to send a tiny power, and the wheels rolled instead of braking.
     static final double STICK_DEADZONE = 0.08;
-    // Active brake: when you let go of the sticks, push the wheels against the motion the Pinpoint
-    // measures until the robot stops. BRAKE mode alone only shorts the motors, and a heavy robot
-    // at full speed slides a long way on that.
-    static final boolean ACTIVE_BRAKE = true;
-    static final double BRAKE_P = 0.025;               // power per inch/s of sliding
-    static final double BRAKE_TURN_P = 0.005;          // turn power per deg/s of spinning
-    static final double BRAKE_MAX = 0.5;               // most power the brake uses
-    static final double BRAKE_STOP_SPEED = 3;          // in/s: slower than this counts as stopped
-    static final double BRAKE_STOP_SPIN = 15;          // deg/s
-    static final double BRAKE_MAX_SEC = 1.0;           // only right after letting go, so it doesn't fight pushes later
-    static final double BRAKE_RUNAWAY = 8;             // in/s faster than at let-go means it's pushing the wrong way: stop braking
-
     // Intake
     static final double RB_FEEDER_RPM = 100;           // feeder speed while RB has the intake on
 
@@ -211,10 +199,6 @@ public class drive extends LinearOpMode {
         ElapsedTime sinceTurn = new ElapsedTime();
         double holdDeg = motion.getHeadingDeg();
         boolean holding = false;
-        ElapsedTime brakeTimer = new ElapsedTime();
-        boolean braking = false, brakeOff = false;
-        double brakeStartSpeed = 0, brakeStartSpin = 0;
-        String brakeNote = "";
 
         while (opModeIsActive()) {
             // Buttons: gamepad 1, or gamepad 2 for everything except driving.
@@ -256,28 +240,6 @@ public class drive extends LinearOpMode {
                     off = 0;
                 }
                 turn = Math.max(-HOLD_MAX, Math.min(HOLD_MAX, HOLD_P * off));   // + turn = turn right
-            }
-
-            // Active brake (see ACTIVE_BRAKE). Robot-relative speeds from the Pinpoint.
-            boolean sticksIdle = !moving && !turning;
-            double vF = motion.getRobotVxForward(), vL = motion.getRobotVyLeft();
-            double speed = Math.hypot(vF, vL), spin = motion.getYawRateDegPerSec();
-            if (!sticksIdle) {
-                braking = false;
-                brakeOff = false;
-                brakeNote = "";
-            } else if (ACTIVE_BRAKE && motion.hasOdometry() && !brakeOff) {
-                if (!braking) { braking = true; brakeTimer.reset(); brakeStartSpeed = speed; brakeStartSpin = Math.abs(spin); }
-                if (speed > brakeStartSpeed + BRAKE_RUNAWAY || Math.abs(spin) > brakeStartSpin + 60) {
-                    brakeOff = true;   // safety: getting faster, so the brake is pushing the wrong way
-                    brakeNote = "active brake turned itself off (sped up instead of slowing)";
-                } else if (brakeTimer.seconds() < BRAKE_MAX_SEC) {
-                    if (speed > BRAKE_STOP_SPEED) {
-                        y = clip(-BRAKE_P * vF, BRAKE_MAX);   // moving forward: push back
-                        x = clip(BRAKE_P * vL, BRAKE_MAX);    // sliding left: push right (+x strafes right)
-                    }
-                    if (Math.abs(spin) > BRAKE_STOP_SPIN) turn = clip(BRAKE_TURN_P * spin, BRAKE_MAX);   // spinning left: turn right
-                }
             }
 
             // Scale down together so a full strafe plus a correction keeps its direction.
@@ -445,11 +407,6 @@ public class drive extends LinearOpMode {
                     shooter.getLauncherRpm(), targetRpm);
             telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
                     : String.format(Locale.US, "%.0f in (%s)", distance, distanceSource));
-            telemetry.addData("Wheels", "%.0f in/s, %.0f deg/s, %s", speed, spin,
-                    !sticksIdle ? "driving" : brakeOff || !ACTIVE_BRAKE || !motion.hasOdometry() ? "power 0, brake mode"
-                            : braking && brakeTimer.seconds() < BRAKE_MAX_SEC && (speed > BRAKE_STOP_SPEED || Math.abs(spin) > BRAKE_STOP_SPIN)
-                            ? "active braking" : "stopped");
-            if (!brakeNote.isEmpty()) telemetry.addLine(brakeNote);
             telemetry.addData("Heading hold", !HEADING_HOLD ? "off" : !motion.hasOdometry() ? "off, no Pinpoint"
                     : holding ? "holding straight" : "ready");
             telemetry.addData("Intake", ejecting ? "spitting out" : shooter.isFeeding() ? "feeding the launcher"
@@ -465,8 +422,6 @@ public class drive extends LinearOpMode {
         shooter.stop();
         light.off();
     }
-
-    private static double clip(double v, double max) { return Math.max(-max, Math.min(max, v)); }
 
     /** 0 inside the deadzone, then 0 to 1 over the rest of the stick, so small moves still work. */
     private static double deadzone(double v) {
