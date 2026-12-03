@@ -51,10 +51,14 @@ import java.util.Locale;
 public class drive extends LinearOpMode {
 
     // Drive
-    static final double SLOW_MIN = 0.35;            // right trigger all the way = 35% speed
+    // Top speed. Lower = less sliding when you let go (the robot is light and slides on its
+    // rollers). The autos don't slide because Pedro actively holds the spot when it stops.
+    static final double MAX_DRIVE_POWER = 0.7;      // driving and strafing (was 1.0)
+    static final double MAX_TURN_POWER = 0.6;       // turning (was 1.0)
+    static final double SLOW_MIN = 0.35;            // right trigger all the way = 35% of that
     // Heading hold: while you drive or strafe without turning, the Pinpoint keeps the robot
     // pointing the same way, so a straight strafe stays straight.
-    static final boolean HEADING_HOLD = true;
+    static final boolean HEADING_HOLD = false;      // off to keep driving simple; true turns it back on
     static final double HOLD_P = 0.02;              // turn power per degree off
     static final double HOLD_MAX = 0.3;             // most turn power it adds
     static final double HOLD_AFTER_TURN_SEC = 0.3;  // after you let go of turn, wait this long before locking
@@ -223,9 +227,9 @@ public class drive extends LinearOpMode {
             double sx = deadzone(gamepad1.left_stick_x);
             double sy = deadzone(gamepad1.left_stick_y);
             double sr = deadzone(gamepad1.right_stick_x);
-            double x = Math.pow(sx, 3) * slow;
-            double y = -Math.pow(sy, 3) * slow;
-            double turn = Math.pow(sr, 3) * slow;
+            double x = Math.pow(sx, 3) * slow * MAX_DRIVE_POWER;
+            double y = -Math.pow(sy, 3) * slow * MAX_DRIVE_POWER;
+            double turn = Math.pow(sr, 3) * slow * MAX_TURN_POWER;
 
             boolean turning = sr != 0;
             boolean moving = sx != 0 || sy != 0;
