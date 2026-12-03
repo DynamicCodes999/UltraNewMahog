@@ -102,8 +102,10 @@ public class CycleAuto extends LinearOpMode {
     public static double VOLLEY_DONE_SEC = 1.0;
     public static double NO_SHOT_SEC = 1.5;
     public static double VOLLEY_MAX_SEC = 4.0;
-    /** Every volley after the first: keep the gate closed this much longer before feeding. */
-    public static double LATER_VOLLEY_GATE_WAIT_SEC = 0.5;
+    /** Shots at the far-side spot (SHOOT_AFTER_GARDEN / SHOOT_AFTER_FAR_FLOWER, across the field
+     *  from the audience wall): keep the gate closed this much longer before feeding. Not the
+     *  preloads, and not the near spot after the wall flower. Was 0.5 s on every shot after the first. */
+    public static double FAR_SIDE_GATE_WAIT_SEC = 1.0;
     /** End the volley the moment 4 shots are counted. */
     public static boolean END_AT_FOUR_SHOTS = true;
 
@@ -502,7 +504,7 @@ public class CycleAuto extends LinearOpMode {
 
     private void startVolley(String how) {
         firing = true;
-        gateWait = volleys > 0 ? LATER_VOLLEY_GATE_WAIT_SEC : 0;
+        gateWait = volleys > 0 && isFarSideShot(current()) ? FAR_SIDE_GATE_WAIT_SEC : 0;
         volleys++;
         intakeOn = true;
         volleyStartShots = counter.shotsTotal();
@@ -510,6 +512,13 @@ public class CycleAuto extends LinearOpMode {
         phaseTimer.reset();
         phase = Phase.FIRE;
         note("firing" + how + ", " + solver.describe());
+    }
+
+    /** A shooting step at a spot in the far half of the field (red numbers, y over 72). */
+    private boolean isFarSideShot(Step s) {
+        if (s.job != Job.SHOOT || s.spot == null) return false;
+        double redY = alliance == Alliance.BLUE ? 144 - s.spot.y() : s.spot.y();
+        return redY > 72;
     }
 
     private void runStep() {

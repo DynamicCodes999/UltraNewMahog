@@ -32,7 +32,7 @@ public class Shooter {
     // Feeder
     public static double FEEDER_TICKS_PER_REV = 145.1;
     public static double FEEDER_STAGE_RPM = 225;     // while intaking: stage balls under the gate
-    public static double FEEDER_SHOOT_POWER = 1.0;   // while shooting
+    public static double FEEDER_SHOOT_POWER = 0.75;  // while shooting (was 1.0)
     // Launcher
     public static double LAUNCHER_TICKS_PER_REV = 28;
     public static double LAUNCHER_P = 14.0,   // was 65; 14 is drivetest's tuned value
@@ -51,7 +51,7 @@ public class Shooter {
     /** The gate first opens only once the launcher has been at speed this long since it was turned on. */
     public static double GATE_OPEN_WAIT_SEC = 2.0;
     /** After feeding stops, the gate (and feeder and launcher) stay on this much longer for the last ball. */
-    public static double GATE_CLOSE_DELAY_SEC = 1.0;
+    public static double GATE_CLOSE_DELAY_SEC = 0.5;   // was 1.0
 
     private final DcMotorEx intake, feeder, launcher;
     private final Servo gate;   // null if it's not in the config
