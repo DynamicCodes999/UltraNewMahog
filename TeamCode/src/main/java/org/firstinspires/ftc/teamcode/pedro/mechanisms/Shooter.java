@@ -44,9 +44,25 @@ public class Shooter {
              LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
     public static double BOOST_BELOW_RPM = 80;       // full power when this far below target...
     public static double BOOST_UNTIL_RPM = 25;       // ...until this close (P 14 alone barely pushes the last 100 RPM)
-    // Between balls: after a ball goes out the launcher slows down. Stop pushing balls until it's
-    // back up to speed, so balls 2 to 4 leave as fast as the first one.
-    public static boolean WAIT_FOR_SPEED_BETWEEN_BALLS = true;
+    // Between balls: after a ball goes out the launcher slows down. This rule stopped the feeder
+    // and intake dead until it was back up to speed. Off everywhere now: stopping left the next
+    // ball sitting half under the gate, which is where the balls were jamming. drive had it off already.
+    public static boolean WAIT_FOR_SPEED_BETWEEN_BALLS = false;
+    /** Feeder and intake hold FEEDER_SHOOT_RPM / INTAKE_SHOOT_RPM while shooting (drive's setting, now the autos' too). */
+    public static boolean HOLD_FEED_SPEED = true;
+    // Jam: while shooting, the feeder nearly stopped means a ball is stuck. Back the feeder and
+    // intake off for a moment so the ball drops loose, then push again.
+    public static boolean UNJAM = true;
+    public static double JAM_RPM = 200;              // feeder slower than this while shooting = stuck
+    public static double JAM_SEC = 0.25;             // ...for this long
+    public static double JAM_IGNORE_SEC = 0.3;       // not right after the gate opens (feeder still speeding up)
+    public static double UNJAM_RPM = 400;            // backwards at this speed
+    public static double UNJAM_SEC = 0.2;            // for this long
+    public static int UNJAM_TRIES = 3;               // most back-offs in one volley
+    // Gate closing: run the feeder backwards slowly for a moment with the gate still open, so a
+    // leftover ball drops back down and the gate doesn't close on it. 0 = close right away.
+    public static double PULL_BACK_SEC = 0.15;
+    public static double PULL_BACK_RPM = 300;
     public static double PAUSE_BELOW_RPM = 100;      // a ball just went out: pause the feeder and intake
     public static double RESUME_WITHIN_RPM = 50;     // back within this of the target: feed the next ball
     public static double MAX_PAUSE_SEC = 0.6;        // never pause longer than this (low battery)
@@ -73,7 +89,13 @@ public class Shooter {
     private boolean gateOpen = false, closing = false;   // closing: volley over, gate open 1 more second
     private boolean directGate = false;   // the OpMode does the gate timing itself (drive)
     private boolean pauseBetweenBalls = WAIT_FOR_SPEED_BETWEEN_BALLS;
-    private boolean holdFeedSpeed = false;
+    private boolean holdFeedSpeed = HOLD_FEED_SPEED;
+    private boolean wasGateOpen = false, pullingBack = false, unjamming = false, slow = false;
+    private int unjamsThisVolley = 0, unjamsTotal = 0;
+    private final ElapsedTime openedTimer = new ElapsedTime();
+    private final ElapsedTime slowTimer = new ElapsedTime();
+    private final ElapsedTime unjamTimer = new ElapsedTime();
+    private final ElapsedTime pullBackTimer = new ElapsedTime();
     private double gateOpenWaitSec = GATE_OPEN_WAIT_SEC;
     private boolean gateHeld = false;     // gate button: servo open, motors unchanged
     private final ElapsedTime atSpeedTimer = new ElapsedTime();
@@ -108,7 +130,12 @@ public class Shooter {
 
     public boolean hasGate() { return gate != null; }
     /** The gate servo is open: while feeding, or held open with the gate button. */
-    public boolean isGateOpen() { return isFeeding() || gateHeld; }
+    public boolean isGateOpen() { return isFeeding() || gateHeld || pullingBack; }
+    /** Times the feeder backed off a stuck ball since the OpMode started. */
+    public int getUnjamCount() { return unjamsTotal; }
+    /** Backing off a stuck ball right now. */
+    public boolean isUnjamming() { return unjamming; }
+    public double getFeederRpm() { return feeder.getVelocity() * 60.0 / FEEDER_TICKS_PER_REV; }
 
     /**
      * True: the OpMode times the gate itself (drive does drivetest's timing). Feeding then opens
@@ -198,6 +225,19 @@ public class Shooter {
             closing = false;
             gateOpen = false;
         }
+        // Gate just opened: new volley. Gate just shut: pull the balls back before it really closes.
+        if (gateOpen && !wasGateOpen) {
+            openedTimer.reset();
+            unjamsThisVolley = 0;
+            unjamming = slow = pullingBack = false;
+        }
+        if (!gateOpen && wasGateOpen && PULL_BACK_SEC > 0 && !ejecting) {
+            pullingBack = true;
+            pullBackTimer.reset();
+        }
+        wasGateOpen = gateOpen;
+        if (pullingBack && (gateOpen || ejecting || pullBackTimer.seconds() >= PULL_BACK_SEC)) pullingBack = false;
+        if (!gateOpen) unjamming = slow = false;
         if (gate != null) gate.setPosition(outputsEnabled && isGateOpen() ? GATE_OPEN_POS : GATE_CLOSED_POS);
         if (!outputsEnabled) {
             intake.setPower(0);
@@ -229,7 +269,30 @@ public class Shooter {
                 recovering = true;
                 pauseTimer.reset();
             }
-            if (recovering) {
+            // Jam check: feeder pushing but barely turning
+            if (UNJAM && !recovering && !unjamming && unjamsThisVolley < UNJAM_TRIES
+                    && openedTimer.seconds() >= JAM_IGNORE_SEC) {
+                boolean nowSlow = getFeederRpm() < JAM_RPM;
+                if (nowSlow && !slow) slowTimer.reset();
+                slow = nowSlow;
+                if (slow && slowTimer.seconds() >= JAM_SEC) {
+                    unjamming = true;
+                    slow = false;
+                    unjamsThisVolley++;
+                    unjamsTotal++;
+                    unjamTimer.reset();
+                }
+            }
+            if (unjamming && unjamTimer.seconds() >= UNJAM_SEC) {
+                unjamming = false;
+                openedTimer.reset();               // give it the same head start as a fresh open
+            }
+
+            if (unjamming) {
+                double back = -UNJAM_RPM * FEEDER_TICKS_PER_REV / 60.0;
+                feeder.setVelocity(back);          // let the stuck ball drop loose
+                intake.setVelocity(back);
+            } else if (recovering) {
                 intake.setPower(0);                // let the launcher get back up to speed
                 feeder.setPower(0);
             } else if (holdFeedSpeed) {
@@ -239,6 +302,9 @@ public class Shooter {
                 intake.setPower(INTAKE_SHOOT_POWER);   // shooting: intake full, feeder FEEDER_SHOOT_POWER
                 feeder.setPower(FEEDER_SHOOT_POWER);
             }
+        } else if (pullingBack) {
+            feeder.setVelocity(-PULL_BACK_RPM * FEEDER_TICKS_PER_REV / 60.0);   // gate still open, balls drop back
+            intake.setVelocity(0);
         } else if (staging) {
             intake.setVelocity(0);
             feeder.setVelocity(FEEDER_STAGE_RPM * FEEDER_TICKS_PER_REV / 60.0);
@@ -255,6 +321,7 @@ public class Shooter {
     public void stop() {
         intaking = ejecting = spinning = feeding = false;
         gateOpen = closing = warmedUp = wasAtSpeed = gateHeld = false;
+        wasGateOpen = pullingBack = unjamming = slow = false;
         if (gate != null) gate.setPosition(GATE_CLOSED_POS);
         intake.setPower(0);
         feeder.setPower(0);
@@ -265,7 +332,9 @@ public class Shooter {
         telemetry.addData("Launcher", "%s, %.0f of %.0f RPM%s",
                 !isSpinning() ? "off" : isAtSpeed() ? (warmedUp ? "at speed" : "at speed, settling before the gate opens") : "spinning up",
                 getLauncherRpm(), targetRpm, boosting ? ", boost" : "");
-        telemetry.addData("Intake", ejecting ? "ejecting" : isFeeding() ? "feeding (shooting)"
+        telemetry.addData("Intake", ejecting ? "ejecting" : unjamming ? "ball stuck, backing off"
+                : isFeeding() ? "feeding (shooting)" : pullingBack ? "pulling balls back, gate closing"
                 : intaking ? "intaking" : "off");
+        if (unjamsTotal > 0) telemetry.addData("Jams cleared", unjamsTotal);
     }
 }

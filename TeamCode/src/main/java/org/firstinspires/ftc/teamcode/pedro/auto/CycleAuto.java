@@ -9,6 +9,7 @@ import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
 import com.qualcomm.robotcore.util.ReadWriteFile;
 import com.skeletonarmy.marrow.prompts.OptionPrompt;
 import com.skeletonarmy.marrow.prompts.Prompter;
@@ -72,6 +73,10 @@ public class CycleAuto extends LinearOpMode {
     public static double[] SHOOT_AFTER_WALL_FLOWER = {20, 36};
     /** Where it shoots after the scoring side flower. */
     public static double[] SHOOT_AFTER_FAR_FLOWER = {30.7, 117.5};   // same spot as after the garden
+    /** Every shooting spot above is moved this far straight back from the hive. They were about
+     *  33 to 35 in from the near cell, which was too close to shoot the same way every time; 10 in
+     *  back puts them at about 43 to 45 in. 0 = the spots exactly as written above. */
+    public static double SHOOT_BACK_IN = 10;
     /** Extra rounds of both flowers after the first, if time allows (the park timer cuts it short). */
     public static int EXTRA_ROUNDS = 2;
     /** Garden: turn to face the wall here, out from it, then creep straight in to GARDEN_PICKUP.
@@ -189,6 +194,7 @@ public class CycleAuto extends LinearOpMode {
     private final ElapsedTime phaseTimer = new ElapsedTime();
     private HiveTracker.Cell upAtStart = null;   // partner first: which cell was up before their shots
     private boolean firing = false, intakeOn = false, loaded = true, firedOnTheMove = false;
+    private int unjamsLogged = 0;
     private int volleyStartShots = 0, pickupStartGrabs = 0, scored = 0, volleys = 0;
     private double gateWait = 0;   // this volley's extra gate wait
     private String lastNote = "", parkReason = "";
@@ -363,8 +369,15 @@ public class CycleAuto extends LinearOpMode {
         double[] xy = f == Flower.GARDEN ? SHOOT_AFTER_GARDEN
                 : f == Flower.ALLIANCE_WALL ? SHOOT_AFTER_WALL_FLOWER : SHOOT_AFTER_FAR_FLOWER;
         double hx = FieldMap.HIVE_FACE_X, hy = (FieldMap.AUDIENCE_CELL[1] + FieldMap.FAR_CELL[1]) / 2;
-        double deg = Math.toDegrees(Math.atan2(hy - xy[1], hx - xy[0]));
-        return map.pose(new double[]{xy[0], xy[1], deg});
+        // Step back from the hive along the line to its center, staying 12 in off the walls.
+        double away = Math.hypot(xy[0] - hx, xy[1] - hy);
+        double x = xy[0], y = xy[1];
+        if (away > 0) {
+            x = Range.clip(x + (x - hx) / away * SHOOT_BACK_IN, 12, 132);
+            y = Range.clip(y + (y - hy) / away * SHOOT_BACK_IN, 12, 132);
+        }
+        double deg = Math.toDegrees(Math.atan2(hy - y, hx - x));
+        return map.pose(new double[]{x, y, deg});
     }
 
     private Pose parkFrom(Pose p) {
@@ -676,6 +689,10 @@ public class CycleAuto extends LinearOpMode {
         shooter.setIntaking(intakeOn && !parked);
         shooter.setFeeding(firing && (phase != Phase.FIRE || phaseTimer.seconds() >= gateWait));
         shooter.update();
+        if (shooter.getUnjamCount() > unjamsLogged) {
+            unjamsLogged = shooter.getUnjamCount();
+            note("ball stuck at the gate, backed the feeder off (" + unjamsLogged + " so far)");
+        }
         counter.update(shooter);
         if (shooter.isAtSpeed()) light.set(IndicatorLight.GREEN);
         else if (turret.getState() == Turret.State.LOCKED) light.set(IndicatorLight.TEAL);
@@ -711,6 +728,7 @@ public class CycleAuto extends LinearOpMode {
         telemetry.addData("Launcher", "%.0f of %.0f RPM%s", shooter.getLauncherRpm(), shooter.getTargetRpm(),
                 shooter.isReadyToFeed() ? ", ready" : "");
         telemetry.addData("Turret", "%s, %.1f deg off", turret.getState(), turret.getErrorDeg());
+        if (unjamsLogged > 0) telemetry.addData("Jams cleared", unjamsLogged);
         telemetry.addData("Camera", !tracker.isConnected() ? "not connected" : tracker.hasTarget() ? "sees the hive" : "can't see the hive");
         Pose p = follower.pose();
         telemetry.addData("Robot", "x %.0f, y %.0f, %.0f deg (%s)", p.x(), p.y(), Math.toDegrees(p.heading()), drive.note());

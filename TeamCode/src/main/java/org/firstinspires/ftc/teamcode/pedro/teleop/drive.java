@@ -411,6 +411,7 @@ public class drive extends LinearOpMode {
             telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !shooter.isSpinning() ? "off"
                             : warmedUp ? "ready" : shooter.isAtSpeed() ? "at speed, settling" : "spinning up",
                     shooter.getLauncherRpm(), targetRpm);
+            if (shooter.getUnjamCount() > 0) telemetry.addData("Jams cleared", shooter.getUnjamCount());
             telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
                     : String.format(Locale.US, "%.0f in (%s)", distance, distanceSource));
             telemetry.addData("Heading hold", !HEADING_HOLD ? "off" : !motion.hasOdometry() ? "off, no Pinpoint"
