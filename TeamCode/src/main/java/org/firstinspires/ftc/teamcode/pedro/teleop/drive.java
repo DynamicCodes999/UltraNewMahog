@@ -17,7 +17,7 @@ import java.util.Locale;
 
 /**
  * Competition TeleOp. One driver can do everything on gamepad 1. The turret aims at our hive by
- * itself, the launcher speed follows the distance, and one press of the left trigger shoots
+ * itself, the launcher runs at a fixed speed, and one press of the left trigger shoots
  * everything.
  *
  *   Left stick        drive and strafe           Right stick X     turn
@@ -62,7 +62,9 @@ public class drive extends LinearOpMode {
     static final double MANUAL_TURRET_POWER = 0.5;
     static final double REZERO_HOLD_SEC = 1.0;
 
-    // Launcher speed from distance
+    // Launcher speed: fixed at LAUNCHER_RPM. SPEED_FROM_DISTANCE true = follow the distance (shot table)
+    static final boolean SPEED_FROM_DISTANCE = false;   // was true (speed from the distance)
+    static final double LAUNCHER_RPM = 2250;          // every shot, while SPEED_FROM_DISTANCE is off
     static final double BALL_FLIGHT_SEC = 0.35;      // corrects the distance while driving toward or away
     static final double NO_DISTANCE_RPM = 2250;      // when the hive isn't seen (was 2450)
     static final double HOLD_DISTANCE_SEC = 2.0;     // keep the last camera distance this long
@@ -287,7 +289,8 @@ public class drive extends LinearOpMode {
             }
             double shotDistance = Double.isNaN(distance) ? Double.NaN
                     : Math.max(12, distance - turret.getSpeedTowardTarget(motion) * BALL_FLIGHT_SEC);
-            double targetRpm = Double.isNaN(shotDistance) ? NO_DISTANCE_RPM : table.rpmFor(shotDistance);
+            double targetRpm = !SPEED_FROM_DISTANCE ? LAUNCHER_RPM
+                    : Double.isNaN(shotDistance) ? NO_DISTANCE_RPM : table.rpmFor(shotDistance);
             shooter.setTargetRpm(targetRpm);
 
             // ---------------- Intake, launcher, gate button ----------------
