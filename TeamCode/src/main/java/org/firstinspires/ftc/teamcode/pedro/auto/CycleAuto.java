@@ -115,6 +115,16 @@ public class CycleAuto extends LinearOpMode {
     // than drive's so the auto is faster.
     public static int GATE_AT_SPEED_LOOPS = 3;          // same as drive
     public static double GATE_EXTRA_WAIT_SEC = 0.25;    // drive waits 0.5
+    /** The first volley (the preloads) waits longer: the launcher at speed this long first. */
+    public static double FIRST_GATE_WAIT_SEC = 2.0;     // back to the original 2 s (was 1.25, then 0.25)
+    /** Launcher speed for every shot in this auto. The speed from the distance was too hot and
+     *  changed from volley to volley, mostly on the far side after the tip. */
+    public static double LAUNCHER_RPM = 2250;
+    /** true = speed from the distance to the hive (the shot table) instead of LAUNCHER_RPM. */
+    public static boolean SPEED_FROM_DISTANCE = false;
+    /** Launcher PIDF for CycleAuto only (drive and the other autos keep Shooter's P 7, D 1, F 11.7). */
+    public static double LAUNCHER_P = 6.0, LAUNCHER_I = 0.0, LAUNCHER_D = 1.5, LAUNCHER_F = 11.7;
+    // Old CycleAuto PIDF (Shooter's): P = 7.0, I = 0.0, D = 1.0, F = 11.7
     /** Feeder speed while the intake runs (driving between pickup and shooting), same as drive's RB. */
     public static double INTAKE_FEEDER_RPM = 60;
     /** Fire anyway if the launcher still isn't ready after this long at the spot. */
@@ -256,6 +266,7 @@ public class CycleAuto extends LinearOpMode {
             return;
         }
         shooter = new Shooter(hardwareMap);
+        shooter.setLauncherPidf(LAUNCHER_P, LAUNCHER_I, LAUNCHER_D, LAUNCHER_F);
         shooter.setDirectGate(true);            // gate open = shooting, closed = not: drive's timing
         shooter.setPauseBetweenBalls(false);    // same as drive
         shooter.setHoldFeedSpeed(true);         // same as drive
@@ -566,7 +577,7 @@ public class CycleAuto extends LinearOpMode {
         counter.resetShotTimer();
         phaseTimer.reset();
         phase = Phase.FIRE;
-        note("firing" + how + ", " + solver.describe());
+        note("firing" + how + ", " + shotInfo());
     }
 
     /** A shooting step at a spot in the far half of the field (red numbers, y over 72). */
@@ -717,6 +728,14 @@ public class CycleAuto extends LinearOpMode {
         }
     }
 
+    /** Distance and launcher speed for the log and the screen. */
+    private String shotInfo() {
+        if (SPEED_FROM_DISTANCE) return solver.describe();
+        double d = solver.getDistance();
+        return String.format(Locale.US, "%.0f RPM (fixed)%s", LAUNCHER_RPM,
+                Double.isNaN(d) ? "" : String.format(Locale.US, ", %.0f in from the hive", d));
+    }
+
     private static String cellName(HiveTracker.Cell c) {
         return c == HiveTracker.Cell.AUDIENCE ? "crowd-side cell" : "back cell";
     }
@@ -734,7 +753,8 @@ public class CycleAuto extends LinearOpMode {
         motion.update();
         tracker.update();
         turret.update(tracker, motion, 0);
-        shooter.setTargetRpm(solver.update(tracker, turret, motion));
+        double tableRpm = solver.update(tracker, turret, motion);   // keeps the distance up to date either way
+        shooter.setTargetRpm(SPEED_FROM_DISTANCE ? tableRpm : LAUNCHER_RPM);
         boolean parked = phase == Phase.PARKED;
         shooter.setSpinning(!parked);
         // Like drive's LT: only the launcher runs while it waits to shoot (intake and feeder off).
@@ -745,7 +765,9 @@ public class CycleAuto extends LinearOpMode {
         // Warm-up, same as drive: at speed GATE_AT_SPEED_LOOPS loops in a row, then GATE_EXTRA_WAIT_SEC more.
         atSpeedLoops = shooter.isAtSpeed() ? atSpeedLoops + 1 : 0;
         if (atSpeedLoops == 1) atSpeedTimer.reset();
-        warmedUp = atSpeedLoops >= GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= GATE_EXTRA_WAIT_SEC;
+        // The first volley (the preloads) waits FIRST_GATE_WAIT_SEC instead.
+        double gateExtra = volleys == 0 ? FIRST_GATE_WAIT_SEC : GATE_EXTRA_WAIT_SEC;
+        warmedUp = atSpeedLoops >= GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= gateExtra;
         if (shooter.getUnjamCount() > unjamsLogged) {
             unjamsLogged = shooter.getUnjamCount();
             note("ball stuck at the gate, backed the feeder off (" + unjamsLogged + " so far)");
@@ -783,7 +805,7 @@ public class CycleAuto extends LinearOpMode {
         telemetry.addData("Shot out", "%d this auto", scored);
         if (!lastNote.isEmpty()) telemetry.addData("Last", lastNote);
         telemetry.addLine();
-        telemetry.addData("Shot", solver.describe());
+        telemetry.addData("Shot", shotInfo());
         telemetry.addData("Launcher", "%.0f of %.0f RPM%s", shooter.getLauncherRpm(), shooter.getTargetRpm(),
                 warmedUp ? ", ready" : "");
         telemetry.addData("Turret", "%s, %.1f deg off", turret.getState(), turret.getErrorDeg());

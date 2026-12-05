@@ -129,6 +129,14 @@ public class Shooter {
         gate = g;
     }
 
+    /**
+     * Launcher PIDF for this OpMode only (CycleAuto has its own). The LAUNCHER_P/I/D/F above stay
+     * the same, so the next OpMode (drive) still gets those.
+     */
+    public void setLauncherPidf(double p, double i, double d, double f) {
+        launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(p, i, d, f));
+    }
+
     public boolean hasGate() { return gate != null; }
     /** The gate servo is open: while feeding, or held open with the gate button. */
     public boolean isGateOpen() { return isFeeding() || gateHeld || pullingBack; }
