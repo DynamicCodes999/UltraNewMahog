@@ -299,6 +299,8 @@ public class CycleAuto extends LinearOpMode {
             telemetry.addLine("CycleAuto is ready. Point the turret straight forward, load 4.");
             telemetry.addData("Alliance", "%s (X blue, B red)", alliance);
             telemetry.addData("Start", startChoices(alliance)[start == StartSpot.AUDIENCE_WALL ? 0 : 1]);
+            telemetry.addData("Place it", placement());
+            telemetry.addData("First drive", firstDrive());
             telemetry.addData("Plan", plan);
             if (partnerFirst) telemetry.addData("Partner first", "shoots when the hive tips (%s up now), or after %.0f s",
                     tracker.getUpCell() == null ? "don't know which cell" : cellName(tracker.getUpCell()), partnerSec);
@@ -322,6 +324,8 @@ public class CycleAuto extends LinearOpMode {
         follower.setPose(startPose);
         clock.reset();
         shooter.setSpinning(true);   // spins the whole auto, so it's ready at every shooting spot
+        note(alliance + ", " + startChoices(alliance)[start == StartSpot.AUDIENCE_WALL ? 0 : 1]
+                + ", " + plan + ". Placed: " + placement() + ". First drive: " + firstDrive());
         note("start" + (delaySec > 0 ? ", waiting " + delaySec + " s" : ""));
         while (opModeIsActive() && clock.seconds() < delaySec) {
             for (LynxModule hub : hubs) hub.clearBulkCache();
@@ -771,6 +775,37 @@ public class CycleAuto extends LinearOpMode {
         double d = solver.getDistance();
         return String.format(Locale.US, "%.0f RPM (fixed)%s", LAUNCHER_RPM,
                 Double.isNaN(d) ? "" : String.format(Locale.US, ", %.0f in from the hive", d));
+    }
+
+    /** Where the code thinks the robot starts, in words, so the drive team can check it in INIT. */
+    private String placement() {
+        Pose p = startPose;
+        return String.format(Locale.US, "%s, %.0f in from the middle toward the %s wall, intake facing the %s",
+                p.y() < 72 ? "crowd wall" : "back wall", Math.abs(p.x() - 72), p.x() < 72 ? "red" : "blue",
+                wallFacing(p.heading()));
+    }
+
+    private static String wallFacing(double headingRad) {
+        double d = ((Math.toDegrees(headingRad) % 360) + 360) % 360;
+        if (d >= 45 && d < 135) return "back wall";
+        if (d >= 135 && d < 225) return "red wall";
+        if (d >= 225 && d < 315) return "crowd wall";
+        return "blue wall";
+    }
+
+    /** Which way the first drive goes, from the robot's point of view. */
+    private String firstDrive() {
+        for (Step st : route) {
+            Pose t = st.job == Job.PICKUP ? approachFor(st.flower) : st.spot;
+            if (t == null) continue;
+            double dx = t.x() - startPose.x(), dy = t.y() - startPose.y(), h = startPose.heading();
+            double ahead = Math.cos(h) * dx + Math.sin(h) * dy;
+            double left = -Math.sin(h) * dx + Math.cos(h) * dy;
+            return String.format(Locale.US, "%s, %.0f in to the robot's %s and %.0f in %s",
+                    st.name, Math.abs(left), left >= 0 ? "LEFT" : "RIGHT",
+                    Math.abs(ahead), ahead >= 0 ? "ahead" : "back");
+        }
+        return "none";
     }
 
     private static String cellName(HiveTracker.Cell c) {
