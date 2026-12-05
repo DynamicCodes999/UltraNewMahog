@@ -21,10 +21,10 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.Flower;
  */
 public class Plow {
 
-    /** Folded up and down (plowing) positions, from PlowServoTune. Cleared for new ones: until
-     *  both are set the plow servo is never moved. Old: UP_POS = 0.370, DOWN_POS = 0.780. */
-    public static double UP_POS = 0.305; //0.370
-    public static double DOWN_POS = 0.7;
+    /** Folded up and down (plowing) positions, from PlowServoTune. If either is set to
+     *  Double.NaN the plow servo is never moved. */
+    public static double UP_POS = 0.305;     // old: 0.370
+    public static double DOWN_POS = 0.7;     // old: 0.780
     /** Time for the plow to swing all the way down or up. */
     public static double FOLD_SEC = 0.5;
     /** Creep speed into a flower with the plow down (the old creep was 0.35). */
