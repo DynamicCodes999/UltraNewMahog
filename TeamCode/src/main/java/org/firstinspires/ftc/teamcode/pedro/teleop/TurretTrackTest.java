@@ -76,6 +76,10 @@ public class TurretTrackTest extends LinearOpMode {
         HiveTracker tracker = new HiveTracker(hardwareMap, alliance);
         new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags, if the tilt is set up
         RobotMotion motion = new RobotMotion(hardwareMap);
+        // Pedro (inside RobotMotion) sets the drive motors to FLOAT, so set BRAKE again after it.
+        for (DcMotor m : new DcMotor[]{leftFront, leftBack, rightFront, rightBack}) {
+            m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        }
         Turret turret = new Turret(hardwareMap, "axon");
         Shooter shooter = new Shooter(hardwareMap);
         ShotTable table = new ShotTable();

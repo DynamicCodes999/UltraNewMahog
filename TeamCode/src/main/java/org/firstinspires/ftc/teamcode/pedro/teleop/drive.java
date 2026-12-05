@@ -99,12 +99,6 @@ public class drive extends LinearOpMode {
         DcMotor leftBack = hardwareMap.get(DcMotor.class, "leftBack");
         DcMotor rightFront = hardwareMap.get(DcMotor.class, "rightFront");
         DcMotor rightBack = hardwareMap.get(DcMotor.class, "rightBack");
-        leftFront.setDirection(DcMotor.Direction.REVERSE);
-        leftBack.setDirection(DcMotor.Direction.REVERSE);
-        for (DcMotor m : new DcMotor[]{leftFront, leftBack, rightFront, rightBack}) {
-            m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);   // an auto can leave them in another mode
-            m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        }
 
         Alliance alliance = PoseStorage.alliance != null ? PoseStorage.alliance : Alliance.RED;
         HiveTracker tracker = new HiveTracker(hardwareMap, alliance);
@@ -119,6 +113,18 @@ public class drive extends LinearOpMode {
         shooter.setPauseBetweenBalls(false);                   // feeder and intake keep going when the launcher dips
         shooter.setHoldFeedSpeed(true);                        // ...and hold their speed instead of sagging with it
         ShotTable table = new ShotTable();
+
+        // Wheel motors: set up AFTER everything above. RobotMotion builds a Pedro Follower (for the
+        // Pinpoint), and Pedro's drivetrain setup switches all four drive motors to FLOAT. When
+        // this was done first, Pedro undid the BRAKE and the robot coasted when you let go.
+        leftFront.setDirection(DcMotor.Direction.REVERSE);
+        leftBack.setDirection(DcMotor.Direction.REVERSE);
+        rightFront.setDirection(DcMotor.Direction.FORWARD);
+        rightBack.setDirection(DcMotor.Direction.FORWARD);
+        for (DcMotor m : new DcMotor[]{leftFront, leftBack, rightFront, rightBack}) {
+            m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);   // an auto can leave them in another mode
+            m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        }
 
         // After an auto: start where it ended (used once).
         boolean fromAuto = PoseStorage.isFresh();
