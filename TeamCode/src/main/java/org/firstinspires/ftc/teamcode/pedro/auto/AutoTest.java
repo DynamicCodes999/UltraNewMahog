@@ -162,7 +162,7 @@ public class AutoTest extends LinearOpMode {
         if (plow) legs.add(new Leg("fold the plow down", null, 0, false, false, 1));
         legs.add(new Leg(creepName, map.flower(f), plow ? Plow.CREEP_POWER : slow, false, true));
         if (plow) {
-            legs.add(new Leg("back out with the plow down", map.flowerApproach(f), Plow.BACK_OUT_POWER, false, false));
+            legs.add(new Leg("back out with the plow down", Plow.backOutTarget(map.flower(f), map.flower(f).heading()), Plow.BACK_OUT_POWER, false, false));
             legs.add(new Leg("fold the plow up", null, 0, false, false, -1));
         }
     }
@@ -311,7 +311,7 @@ public class AutoTest extends LinearOpMode {
         if (plow) steps.add(new Step9("fold the plow down", Job.PLOW_DOWN, null, 0, false));
         steps.add(new Step9("pick up at " + f, Job.PICKUP, map.flower(f), plow ? Plow.CREEP_POWER : slow, false));
         if (plow) {
-            steps.add(new Step9("back out with the plow down", Job.DRIVE, map.flowerApproach(f), Plow.BACK_OUT_POWER, false));
+            steps.add(new Step9("back out with the plow down", Job.DRIVE, Plow.backOutTarget(map.flower(f), map.flower(f).heading()), Plow.BACK_OUT_POWER, false));
             steps.add(new Step9("fold the plow up", Job.PLOW_UP, null, 0, false));
         }
     }

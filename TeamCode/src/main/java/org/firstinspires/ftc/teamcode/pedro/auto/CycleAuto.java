@@ -223,6 +223,8 @@ public class CycleAuto extends LinearOpMode {
     private boolean firing = false, intakeOn = false, loaded = true, firedOnTheMove = false;
     private int unjamsLogged = 0;
     private int pumpsLeft = 0;
+    private Pose plowDeep = null;          // deepest point in the flower, where backing out starts
+    private boolean backOutPushing = false;
     // Launcher warm-up, counted the same way as drive.java
     private int atSpeedLoops = 0;
     private final ElapsedTime atSpeedTimer = new ElapsedTime();
@@ -334,7 +336,14 @@ public class CycleAuto extends LinearOpMode {
             for (LynxModule hub : hubs) hub.clearBulkCache();
             if (phase != Phase.PARKED && current().job != Job.PARK && mustParkNow()) {
                 parkReason = String.format(Locale.US, "%.1f s left, parking takes %.1f s", timeLeft(), parkCost(follower.pose()));
-                jumpToPark();
+                if (phase == Phase.BACK_OUT || phase == Phase.PLOW_UP) {
+                    // Plow still in or near the flower: finish backing out first, park right after.
+                } else if (plow.isDown()) {
+                    note("time to park, backing out of the flower first");
+                    startBackOut(current());
+                } else {
+                    jumpToPark();
+                }
             }
             runStep();
             senseAndAct();
@@ -545,6 +554,15 @@ public class CycleAuto extends LinearOpMode {
         }
     }
 
+    /** Back straight out of the flower with the plow down, measured from where the robot is now. */
+    private void startBackOut(Step s) {
+        plowDeep = follower.pose();
+        backOutPushing = false;
+        drive.goTo(Plow.backOutTarget(plowDeep, s.spot.heading()), Plow.BACK_OUT_POWER, false);
+        phaseTimer.reset();
+        phase = Phase.BACK_OUT;
+    }
+
     /** Back up PUMP_BACK_IN from the pickup spot, straight toward where it came in from. */
     private void startPumpBack(Step s) {
         Pose in = s.spot, out = approachFor(s.flower);
@@ -664,23 +682,34 @@ public class CycleAuto extends LinearOpMode {
                     loaded = true;   // shoot after every pickup, the grab count can miss
                     note(s.name + ": counted " + got + " in");
                     if (plow.isDown()) {
-                        // Back straight out with the plow still down, then fold it up.
-                        drive.goTo(approachFor(s.flower), Plow.BACK_OUT_POWER, false);
-                        phaseTimer.reset();
-                        phase = Phase.BACK_OUT;
+                        startBackOut(s);   // back straight out with the plow still down, then fold it up
                     } else {
                         nextStep();
                     }
                 }
                 break;
             }
-            case BACK_OUT:
-                if (drive.arrived() || stuck || phaseTimer.seconds() > Plow.BACK_OUT_MAX_SEC) {
+            case BACK_OUT: {
+                // Fold the plow only once the robot is really out: CLEAR_IN back from the deepest point.
+                // Slowing down or "stuck" doesn't count any more (that's the plow dragging, still in).
+                double backed = follower.pose().distance(plowDeep);
+                if (backed >= Plow.CLEAR_IN) {
                     drive.holdHere();
                     plow.up();
                     phase = Phase.PLOW_UP;
+                } else if (phaseTimer.seconds() > Plow.BACK_OUT_MAX_SEC) {
+                    note(String.format(Locale.US, "only got %.0f in out of the flower in %.0f s, lifting the plow anyway",
+                            backed, Plow.BACK_OUT_MAX_SEC));
+                    drive.holdHere();
+                    plow.up();
+                    phase = Phase.PLOW_UP;
+                } else if (!backOutPushing && (stuck || !drive.isDriving())) {
+                    backOutPushing = true;   // the plow is dragging: back out harder
+                    note(String.format(Locale.US, "plow dragging %.0f in out, backing out harder", backed));
+                    drive.goTo(Plow.backOutTarget(plowDeep, s.spot.heading()), Plow.BACK_OUT_PUSH_POWER, false);
                 }
                 break;
+            }
             case PLOW_UP:
                 if (plow.isSettled()) nextStep();
                 break;

@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.pedro.mechanisms;
 
+import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -26,10 +27,21 @@ public class Plow {
     public static double FOLD_SEC = 0.5;
     /** Creep speed into a flower with the plow down (the old creep was 0.35). */
     public static double CREEP_POWER = 0.25;
+    /** With the plow down the robot stops this much farther out of a flower than without it,
+     *  since the plow sticks out ahead of the intake. It was driving in too deep. */
+    public static double STOP_SHORT_IN = 4;
     /** Speed backing out of a flower with the plow down. */
     public static double BACK_OUT_POWER = 0.35;
-    /** Give up backing out after this long and lift the plow anyway. */
-    public static double BACK_OUT_MAX_SEC = 2.0;
+    /** Barely moving while backing out (the plow dragging): back out at this power instead. */
+    public static double BACK_OUT_PUSH_POWER = 0.6;
+    /** The plow only folds up once the robot is this far back from the deepest point it reached
+     *  in the flower. It used to fold as soon as the robot slowed down, still in the flower,
+     *  and snapped the plow off. */
+    public static double CLEAR_IN = 12;
+    /** Where it backs out to: this far back from the deepest point (past CLEAR_IN on purpose). */
+    public static double BACK_OUT_IN = 16;
+    /** Lift anyway after this long, so the auto can't freeze here. */
+    public static double BACK_OUT_MAX_SEC = 4.0;   // was 2.0
     /** Use the plow at the two flowers. */
     public static boolean AT_FLOWERS = true;
     /** Use the plow at the garden too. Off: the garden is a pickup off the floor, not a flower. */
@@ -60,6 +72,12 @@ public class Plow {
 
     /** Extra time the plow adds to a pickup, for the park timers. */
     public static double extraSec(Flower f) { return usedAt(f) ? 2 * FOLD_SEC + 1.0 : 0; }
+
+    /** The spot BACK_OUT_IN straight back from deep, for a robot facing headingRad into the flower. */
+    public static Pose backOutTarget(Pose deep, double headingRad) {
+        return new Pose(deep.x() - BACK_OUT_IN * Math.cos(headingRad),
+                deep.y() - BACK_OUT_IN * Math.sin(headingRad), headingRad);
+    }
 
     public void down() { set(true); }
     public void up() { set(false); }

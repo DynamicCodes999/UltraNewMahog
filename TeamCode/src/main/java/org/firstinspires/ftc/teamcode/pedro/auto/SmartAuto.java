@@ -193,6 +193,9 @@ public class SmartAuto extends LinearOpMode {
     private double creepPower;
     private String creepWhy = "";
     private Flower plowFlower;
+    private Pose plowDeep = null;          // deepest point in the flower, where backing out starts
+    private double plowHeading = 0;
+    private boolean plowPushing = false;
     private Step afterPlowStep;
     private Pose afterPlowTarget;
     private double afterPlowPower;
@@ -525,10 +528,17 @@ public class SmartAuto extends LinearOpMode {
                 // to whatever the auto had picked next.
                 shooter.setIntaking(true);
                 if (!plowRaising) {
-                    if (drive.arrived() || drive.isStuck() || drive.stoppedShort() || stepTimer.seconds() > Plow.BACK_OUT_MAX_SEC) {
+                    // Fold only once really out (CLEAR_IN back from the deepest point). Slowing down
+                    // or "stuck" is the plow dragging, still in the flower: back out harder instead.
+                    double backed = follower.pose().distance(plowDeep);
+                    if (backed >= Plow.CLEAR_IN || stepTimer.seconds() > Plow.BACK_OUT_MAX_SEC) {
+                        if (backed < Plow.CLEAR_IN) note(String.format(Locale.US, "only got %.0f in out of the flower, lifting the plow anyway", backed));
                         drive.holdHere();
                         plow.up();
                         plowRaising = true;
+                    } else if (!plowPushing && (drive.isStuck() || drive.stoppedShort() || !drive.isDriving())) {
+                        plowPushing = true;
+                        drive.goTo(Plow.backOutTarget(plowDeep, plowHeading), Plow.BACK_OUT_PUSH_POWER);
                     }
                 } else if (plow.isSettled()) {
                     plowRaising = false;
@@ -910,7 +920,10 @@ public class SmartAuto extends LinearOpMode {
         afterPlowPower = drive.getPower();
         afterPlowPass = drive.isPassThrough();
         Flower f = plowFlower != null ? plowFlower : currentFlower;
-        drive.goTo(map.flowerApproach(f), Plow.BACK_OUT_POWER);
+        plowDeep = follower.pose();
+        plowHeading = map.flower(f).heading();
+        plowPushing = false;
+        drive.goTo(Plow.backOutTarget(plowDeep, plowHeading), Plow.BACK_OUT_POWER);
         plowRaising = false;
         step = Step.PLOW_OUT;
         stepTimer.reset();
