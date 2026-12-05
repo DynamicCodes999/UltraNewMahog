@@ -75,9 +75,10 @@ public class CycleAuto extends LinearOpMode {
     public static double[] SHOOT_AFTER_FAR_FLOWER = {38.7, 117.5};   // same spot as after the garden (was {30.7, 117.5})
     /** Every shooting spot above is moved this far straight back from the hive. They were about
      *  33 to 35 in from the near cell, which was too close to shoot the same way every time; 10 in
-     *  back put them at about 43 to 45 in, which was too far. 5 in back: about 37 to 38 in.
-     *  0 = the spots exactly as written above. */
-    public static double SHOOT_BACK_IN = 5;   // was 10
+     *  back put them at about 43 to 45 in, which was too far, and 5 in (37 to 38 in) was still
+     *  too far. 0 = the spots exactly as written above, about 32 to 33 in. Negative moves them
+     *  closer still. */
+    public static double SHOOT_BACK_IN = 0;   // was 5, before that 10
     /** Extra rounds of both flowers after the first, if time allows (the park timer cuts it short). */
     public static int EXTRA_ROUNDS = 2;
     /** Garden: turn to face the wall here, out from it, then creep straight in to GARDEN_PICKUP.

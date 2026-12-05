@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedro.teleop;
 
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
+import org.firstinspires.ftc.teamcode.pedro.auto.CycleAuto;
 
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
@@ -22,10 +23,12 @@ import java.util.Locale;
  *
  *   Left stick        drive and strafe           Right stick X     turn
  *                     (90% top speed, wheels brake when you let go)
- *   Left trigger      press to start shooting: only the launcher spins up (intake and feeder off,
- *                     gate closed), then the gate opens with everything on (it doesn't wait for
- *                     the turret) and it keeps shooting. Between balls it waits for the launcher
- *                     to get back up to speed. It doesn't stop on its own: press again to stop.
+ *   Left trigger      press once to shoot, the same way CycleAuto shoots (it uses CycleAuto's
+ *                     numbers): the launcher spins up while the intake and feeder slowly stack the
+ *                     balls under the closed gate, the gate opens once the launcher has been at
+ *                     speed 1.25 s and the turret is on the hive (or after 1 s of waiting for the
+ *                     turret), then it stops by itself 1 s after the last ball, after 4 balls, or
+ *                     after 4 s. Press LT again to stop early.
  *   Y                 gate open/closed by hand, for clearing a jam
  *   Right bumper      intake on/off (intake only, the feeder stays off)
  *   Left bumper       hold to spit the pollen back out (intake + feeder backwards)
@@ -39,8 +42,8 @@ import java.util.Locale;
  *
  * Gamepad 2 is optional: a second person can use all the same buttons except driving.
  *
- * Gate timing: it opens once the launcher has been at speed for 0.5 s (drivetest waits 2 s),
- * and stays open until you press LT again.
+ * Gate timing is the Shooter's, same as the autos: after the volley it stays open 0.5 s more,
+ * runs the feeder backwards a moment so it doesn't close on a ball, then closes.
  *
  * Before start: X blue, B red. After an auto, it starts on the auto's alliance and position.
  * Gamepad light: green ready to shoot, yellow sees our hive, red no tags.
@@ -68,9 +71,8 @@ public class drive extends LinearOpMode {
     static final double HOLD_DISTANCE_SEC = 2.0;     // keep the last camera distance this long
 
     // Gate timing
-    static final int GATE_AT_SPEED_LOOPS = 3;        // launcher at speed this many loops in a row
-    static final double GATE_EXTRA_WAIT_SEC = 0.5;   // ...then this much longer before the gate opens (was 2.0)
-    static final double BALL_DIP_RPM = 150;          // launcher this far below target = a ball went out
+    // Shooting uses CycleAuto's numbers (CycleAuto.FIRST_GATE_WAIT_SEC, AIM_WAIT_SEC, SPIN_UP_MAX_SEC,
+    // VOLLEY_DONE_SEC, NO_SHOT_SEC, VOLLEY_MAX_SEC, END_AT_FOUR_SHOTS), so change them there.
 
     // Match clock
     static final double TELEOP_SEC = 120;
@@ -109,7 +111,8 @@ public class drive extends LinearOpMode {
         IndicatorLight light = new IndicatorLight(hardwareMap, "light");   // goBILDA RGB light
         Shooter shooter = new Shooter(hardwareMap);
         Plow plow = new Plow(hardwareMap, false);   // folds up at start, not in INIT
-        shooter.setDirectGate(true);                           // drive times the gate itself (drivetest's timing)
+        shooter.setGateOpenWaitSec(CycleAuto.FIRST_GATE_WAIT_SEC);   // gate timing exactly like CycleAuto
+        BallCounter counter = new BallCounter();               // counts the balls going out, like CycleAuto
         shooter.setPauseBetweenBalls(false);                   // feeder and intake keep going when the launcher dips
         shooter.setHoldFeedSpeed(true);                        // ...and hold their speed instead of sagging with it
         ShotTable table = new ShotTable();
@@ -153,7 +156,7 @@ public class drive extends LinearOpMode {
                             Turret.SERVO_FORWARD_POS, Turret.LEFT_LIMIT_POS, Turret.RIGHT_LIMIT_POS)
                     : "NOT SET UP, it won't move. Run TurretServoTune.");
             telemetry.addLine();
-            telemetry.addLine("LT shoot all, no aim wait (again to cancel).");
+            telemetry.addLine("LT shoot, same as CycleAuto, stops by itself (again to cancel).");
             telemetry.addLine("RB intake on/off. Hold LB spit out.");
             telemetry.addLine("A keep launcher spinning. X auto-aim on/off.");
             telemetry.addLine("Dpad L/R turret by hand. Y gate open/closed.");
@@ -193,13 +196,8 @@ public class drive extends LinearOpMode {
         ElapsedTime sinceCameraDistance = new ElapsedTime();
 
         Shot shot = Shot.IDLE;
-        boolean forced = false;
-        int atSpeedLoops = 0;
-        ElapsedTime atSpeedTimer = new ElapsedTime();
-        ElapsedTime openTimer = new ElapsedTime();
-        ElapsedTime lastBallTimer = new ElapsedTime();
-        boolean wasDip = false;
-        int ballsOut = 0;
+        ElapsedTime shotTimer = new ElapsedTime();   // since LT (waiting) or since the gate opened (firing)
+        int volleyStartShots = 0;
         String lastVolley = "";
 
         // Loop speed: read every motor encoder on each hub in one go per loop, instead of one
@@ -304,48 +302,62 @@ public class drive extends LinearOpMode {
                 rumbleBoth(150);
             }
 
-            // ---------------- One-press volley (drivetest's timing) ----------------
+            // ---------------- One-press volley, same as CycleAuto ----------------
+            int shotsOut = counter.shotsTotal() - volleyStartShots;
             if (ltPressed && shot != Shot.IDLE) {
-                lastVolley = shot == Shot.FIRING ? ballsOut + " out" : "stopped before the gate opened";
+                lastVolley = shot == Shot.FIRING ? shotsOut + " out, stopped with LT" : "stopped before the gate opened";
                 shot = Shot.IDLE;                       // pressed again: stop
                 rumbleBoth(300);
             } else if (ltPressed) {
                 shot = Shot.WAITING;
-                forced = true;                          // shoot without waiting for the turret
+                shotTimer.reset();
                 rumbleBoth(150);
             }
-            boolean spinning = keepSpinning || shot != Shot.IDLE;
 
-            // At speed GATE_AT_SPEED_LOOPS loops in a row, then GATE_EXTRA_WAIT_SEC more
-            atSpeedLoops = (spinning && shooter.isAtSpeed()) ? atSpeedLoops + 1 : 0;
-            if (atSpeedLoops == 1) atSpeedTimer.reset();
-            boolean warmedUp = atSpeedLoops >= GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= GATE_EXTRA_WAIT_SEC;
-
-            if (shot == Shot.WAITING && warmedUp && (forced || aimOk)) {
-                shot = Shot.FIRING;                     // open the gate
-                openTimer.reset();
-                lastBallTimer.reset();
-                wasDip = false;
-                ballsOut = 0;
-                rumbleBoth(100);
+            if (shot == Shot.WAITING) {
+                // CycleAuto's AIM step: launcher at speed long enough, then the turret on the hive,
+                // or fire anyway after AIM_WAIT_SEC. Never wait more than SPIN_UP_MAX_SEC for speed.
+                boolean ready = shooter.isReadyToFeed();
+                if (!ready && shotTimer.seconds() > CycleAuto.SPIN_UP_MAX_SEC) {
+                    shooter.skipWarmUp();
+                    ready = true;
+                }
+                boolean aimedOrWaited = !aimNeeded || aimOk || shotTimer.seconds() > CycleAuto.AIM_WAIT_SEC;
+                if (ready && aimedOrWaited) {
+                    shot = Shot.FIRING;                 // open the gate
+                    volleyStartShots = counter.shotsTotal();
+                    counter.resetShotTimer();
+                    shotTimer.reset();
+                    shotsOut = 0;
+                    rumbleBoth(100);
+                }
             } else if (shot == Shot.FIRING) {
-                // Each ball makes the launcher dip: count them. It keeps going until LT again.
-                boolean dip = shooter.getLauncherRpm() < targetRpm - BALL_DIP_RPM;
-                if (dip && !wasDip) { ballsOut++; lastBallTimer.reset(); }
-                wasDip = dip;
+                // CycleAuto's FIRE step: stop once the balls stop coming out.
+                boolean done = (shotsOut > 0 && counter.secSinceShot() > CycleAuto.VOLLEY_DONE_SEC)
+                        || (shotsOut == 0 && shotTimer.seconds() > CycleAuto.NO_SHOT_SEC)
+                        || (CycleAuto.END_AT_FOUR_SHOTS && shotsOut >= BallCounter.CAPACITY)
+                        || shotTimer.seconds() > CycleAuto.VOLLEY_MAX_SEC;
+                if (done) {
+                    lastVolley = shotsOut + " out";
+                    shot = Shot.IDLE;                   // the Shooter closes the gate the same way as in the autos
+                    counter.set(0);
+                    rumbleBoth(300);
+                }
             }
 
             shooter.setSpinning(keepSpinning || shot != Shot.IDLE);
             shooter.setFeeding(shot == Shot.FIRING);
-            // Spinning up, gate closed: only the launcher runs (intake and feeder off).
-            // Gate open: feeder and intake both full (setFeeding). RB: intake, and the feeder slow (RB_FEEDER_RPM).
+            // Spinning up, gate closed: intake on and the feeder slowly stacks the balls under the gate,
+            // like CycleAuto. Gate open: feeder and intake both full (setFeeding).
+            // RB on its own: intake, and the feeder slow (RB_FEEDER_RPM).
             shooter.setStaging(false);
-            shooter.setIntaking(intakeOn && shot == Shot.IDLE);
+            shooter.setIntaking((intakeOn && shot == Shot.IDLE) || shot == Shot.WAITING);
             shooter.setStageFeeder(true);
-            shooter.setStageFeederRpm(RB_FEEDER_RPM);
+            shooter.setStageFeederRpm(shot == Shot.WAITING ? Shooter.FEEDER_STAGE_RPM : RB_FEEDER_RPM);
             shooter.setEjecting(ejecting);
             shooter.setGateHeldOpen(gateHeld);
             shooter.update();
+            counter.update(shooter);
 
             // ---------------- Feedback: rumble and light ----------------
             if (locked && !wasLocked) rumbleBoth(150);
@@ -377,12 +389,11 @@ public class drive extends LinearOpMode {
                 if (why == null && aimNeeded && !turret.isSteadyOnTarget()) why = "turret not on target yet";
                 String status;
                 if (ejecting) status = "Spitting pollen out";
-                else if (shot == Shot.FIRING) status = "SHOOTING, " + ballsOut + " out so far. LT to stop.";
+                else if (shot == Shot.FIRING) status = "SHOOTING, " + (counter.shotsTotal() - volleyStartShots) + " out so far. LT to stop.";
                 else if (shot == Shot.WAITING) {
-                    if (!warmedUp) status = atSpeedLoops >= GATE_AT_SPEED_LOOPS
-                            ? String.format(Locale.US, "At speed, gate opens in %.1f s", Math.max(0, GATE_EXTRA_WAIT_SEC - atSpeedTimer.seconds()))
+                    if (!shooter.isReadyToFeed()) status = shooter.isAtSpeed() ? "At speed, settling before the gate opens"
                             : "Spinning up the launcher";
-                    else status = "Waiting to shoot: " + why;
+                    else status = "Waiting for the turret: " + why;
                 } else if (aimNeeded && aimOk) status = "Ready to shoot";
                 else status = "Driving";
                 telemetry.addLine(status);
@@ -400,7 +411,7 @@ public class drive extends LinearOpMode {
                                 tracker.getTargetTagCount(), why == null ? "OK to shoot" : why)
                         : "not in view");
                 telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !shooter.isSpinning() ? "off"
-                                : warmedUp ? "ready" : shooter.isAtSpeed() ? "at speed, settling" : "spinning up",
+                                : shooter.isReadyToFeed() ? "ready" : shooter.isAtSpeed() ? "at speed, settling" : "spinning up",
                         shooter.getLauncherRpm(), targetRpm);
                 if (shooter.getUnjamCount() > 0) telemetry.addData("Jams cleared", shooter.getUnjamCount());
                 telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
