@@ -56,7 +56,7 @@ public class drive extends LinearOpMode {
     static final double MAX_DRIVE_POWER = 0.9;      // driving and strafing (was 1.0)
     static final double MAX_TURN_POWER = 0.9;       // turning (was 1.0)
     // Intake
-    static final double RB_FEEDER_RPM = 100;           // feeder speed while RB has the intake on
+    static final double RB_FEEDER_RPM = 60;            // feeder speed while RB has the intake on (was 100)
 
     // Turret
     static final double MANUAL_TURRET_POWER = 0.5;
