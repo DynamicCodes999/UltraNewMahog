@@ -123,7 +123,7 @@ public class CycleAuto extends LinearOpMode {
     /** true = speed from the distance to the hive (the shot table) instead of LAUNCHER_RPM. */
     public static boolean SPEED_FROM_DISTANCE = false;
     /** Launcher PIDF for CycleAuto only (drive and the other autos keep Shooter's P 7, D 1, F 11.7). */
-    public static double LAUNCHER_P = 6.0, LAUNCHER_I = 0.0, LAUNCHER_D = 1.5, LAUNCHER_F = 11.7;
+    public static double LAUNCHER_P = 7.0, LAUNCHER_I = 0.0, LAUNCHER_D = 1.5, LAUNCHER_F = 11.7;   // P was 6
     // Old CycleAuto PIDF (Shooter's): P = 7.0, I = 0.0, D = 1.0, F = 11.7
     /** Feeder speed while the intake runs (driving between pickup and shooting), same as drive's RB. */
     public static double INTAKE_FEEDER_RPM = 60;
