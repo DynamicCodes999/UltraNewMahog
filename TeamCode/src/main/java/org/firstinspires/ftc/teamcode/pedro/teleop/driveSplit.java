@@ -62,6 +62,7 @@ public class driveSplit extends LinearOpMode {
     static final double MAX_TURN_POWER = 0.9;       // turning (was 1.0)
     // Intake
     static final double RB_FEEDER_RPM = 60;            // feeder speed while RB has the intake on (was 100)
+    static final double SHOOT_FEEDER_RPM = 400;        // feeder speed while shooting, drive split only (drive uses 860)
 
     // Turret
     static final double MANUAL_TURRET_POWER = 0.5;
@@ -117,6 +118,7 @@ public class driveSplit extends LinearOpMode {
         shooter.setDirectGate(true);                           // drive times the gate itself (drivetest's timing)
         shooter.setPauseBetweenBalls(false);                   // feeder and intake keep going when the launcher dips
         shooter.setHoldFeedSpeed(true);                        // ...and hold their speed instead of sagging with it
+        shooter.setFeederShootRpm(SHOOT_FEEDER_RPM);           // feeder 400 RPM while shooting (drive: 860)
         ShotTable table = new ShotTable();
 
         // Wheel motors: set up AFTER everything above. RobotMotion builds a Pedro Follower (for the

@@ -93,6 +93,7 @@ public class Shooter {
     private boolean directGate = false;   // the OpMode does the gate timing itself (drive)
     private boolean pauseBetweenBalls = WAIT_FOR_SPEED_BETWEEN_BALLS;
     private boolean holdFeedSpeed = HOLD_FEED_SPEED;
+    private double feederShootRpm = FEEDER_SHOOT_RPM;
     private boolean wasGateOpen = false, pullingBack = false, unjamming = false, slow = false;
     private int unjamsThisVolley = 0, unjamsTotal = 0;
     private final ElapsedTime openedTimer = new ElapsedTime();
@@ -163,6 +164,8 @@ public class Shooter {
     public void setPauseBetweenBalls(boolean on) { pauseBetweenBalls = on; }
     /** True: feeder and intake hold FEEDER_SHOOT_RPM / INTAKE_SHOOT_RPM while shooting instead of a fixed power. */
     public void setHoldFeedSpeed(boolean on) { holdFeedSpeed = on; }
+    /** Feeder speed while shooting, for this OpMode only (FEEDER_SHOOT_RPM unless changed). */
+    public void setFeederShootRpm(double rpm) { feederShootRpm = rpm; }
     /** How long the launcher must be at speed, after it's turned on, before the gate first opens (GATE_OPEN_WAIT_SEC by default). */
     public void setGateOpenWaitSec(double sec) { gateOpenWaitSec = sec; }
     /** Gate button, for clearing a jam: opens the servo without running the feeder. */
@@ -311,7 +314,7 @@ public class Shooter {
                 feeder.setPower(0);
             } else if (holdFeedSpeed) {
                 intake.setVelocity(INTAKE_SHOOT_RPM * INTAKE_TICKS_PER_REV / 60.0);
-                feeder.setVelocity(FEEDER_SHOOT_RPM * FEEDER_TICKS_PER_REV / 60.0);
+                feeder.setVelocity(feederShootRpm * FEEDER_TICKS_PER_REV / 60.0);
             } else {
                 intake.setPower(INTAKE_SHOOT_POWER);   // shooting: intake full, feeder FEEDER_SHOOT_POWER
                 feeder.setPower(FEEDER_SHOOT_POWER);
