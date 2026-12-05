@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.pedro.teleop;
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -11,6 +12,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker.Alliance;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -72,6 +74,9 @@ public class drive extends LinearOpMode {
 
     // Match clock
     static final double TELEOP_SEC = 120;
+    // Loop speed: the screen only updates this often. Sending ~20 lines every loop slowed the
+    // loop down, so the "stop" from the sticks reached the wheels late.
+    static final double TELEMETRY_MS = 100;
 
     private enum Shot { IDLE, WAITING, FIRING }
 
@@ -143,7 +148,7 @@ public class drive extends LinearOpMode {
                     : "NOT SET UP, it won't move. Run TurretServoTune.");
             telemetry.addLine();
             telemetry.addLine("LT shoot all, no aim wait (again to cancel).");
-            telemetry.addLine("RB intake on/off. Hold LB spit out. Hold RT slow.");
+            telemetry.addLine("RB intake on/off. Hold LB spit out.");
             telemetry.addLine("A keep launcher spinning. X auto-aim on/off.");
             telemetry.addLine("Dpad L/R turret by hand. Y gate open/closed.");
             telemetry.addLine("Dpad down plow down/up.");
@@ -191,7 +196,20 @@ public class drive extends LinearOpMode {
         int ballsOut = 0;
         String lastVolley = "";
 
+        // Loop speed: read every motor encoder on each hub in one go per loop, instead of one
+        // message to the hub for every single read (same as the autos).
+        List<LynxModule> hubs = hardwareMap.getAll(LynxModule.class);
+        for (LynxModule hub : hubs) hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
+        ElapsedTime telemetryTimer = new ElapsedTime();
+        ElapsedTime loopTimer = new ElapsedTime();
+        double loopMs = 0;
+        int lastLed = -1;   // gamepad light color sent last, so it's only sent when it changes
+
         while (opModeIsActive()) {
+            for (LynxModule hub : hubs) hub.clearBulkCache();
+            loopMs = 0.9 * loopMs + 0.1 * loopTimer.milliseconds();   // smoothed, so it's readable
+            loopTimer.reset();
+
             // Buttons: gamepad 1, or gamepad 2 for everything except driving.
             // Each "was pressed" is read once per loop per gamepad.
             boolean xPressed = gamepad1.xWasPressed() | gamepad2.xWasPressed();
@@ -335,53 +353,61 @@ public class drive extends LinearOpMode {
             if (aimNeeded && aimOk) { r = 0; g = 255; b = 0; }
             else if (tracker.hasTarget()) { r = 255; g = 200; b = 0; }
             else { r = 255; g = 0; b = 0; }
-            gamepad1.setLedColor(r, g, b, Gamepad.LED_DURATION_CONTINUOUS);
+            int led = (r << 16) | (g << 8) | b;
+            if (led != lastLed) {   // only when it changes: each one is a message to the Driver Station
+                lastLed = led;
+                gamepad1.setLedColor(r, g, b, Gamepad.LED_DURATION_CONTINUOUS);
+                gamepad2.setLedColor(r, g, b, Gamepad.LED_DURATION_CONTINUOUS);
+            }
             // Robot light: green = launcher up to speed, teal = camera locked on the tags, off otherwise.
             if (shooter.isAtSpeed()) light.set(IndicatorLight.GREEN);
             else if (locked) light.set(IndicatorLight.TEAL);
             else light.off();
-            gamepad2.setLedColor(r, g, b, Gamepad.LED_DURATION_CONTINUOUS);
 
             // ---------------- Telemetry ----------------
-            String why = aimNeeded ? tracker.shotBlockReason() : null;
-            if (why == null && aimNeeded && !turret.isSteadyOnTarget()) why = "turret not on target yet";
-            String status;
-            if (ejecting) status = "Spitting pollen out";
-            else if (shot == Shot.FIRING) status = "SHOOTING, " + ballsOut + " out so far. LT to stop.";
-            else if (shot == Shot.WAITING) {
-                if (!warmedUp) status = atSpeedLoops >= GATE_AT_SPEED_LOOPS
-                        ? String.format(Locale.US, "At speed, gate opens in %.1f s", Math.max(0, GATE_EXTRA_WAIT_SEC - atSpeedTimer.seconds()))
-                        : "Spinning up the launcher";
-                else status = "Waiting to shoot: " + why;
-            } else if (aimNeeded && aimOk) status = "Ready to shoot";
-            else status = "Driving";
-            telemetry.addLine(status);
-            if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED: " + turret.safetyStop());
-            if (turret.atRangeLimit()) telemetry.addLine("The hive is past the turret's range. Turn the robot.");
-            telemetry.addLine();
+            if (telemetryTimer.milliseconds() >= TELEMETRY_MS) {
+                telemetryTimer.reset();
+                String why = aimNeeded ? tracker.shotBlockReason() : null;
+                if (why == null && aimNeeded && !turret.isSteadyOnTarget()) why = "turret not on target yet";
+                String status;
+                if (ejecting) status = "Spitting pollen out";
+                else if (shot == Shot.FIRING) status = "SHOOTING, " + ballsOut + " out so far. LT to stop.";
+                else if (shot == Shot.WAITING) {
+                    if (!warmedUp) status = atSpeedLoops >= GATE_AT_SPEED_LOOPS
+                            ? String.format(Locale.US, "At speed, gate opens in %.1f s", Math.max(0, GATE_EXTRA_WAIT_SEC - atSpeedTimer.seconds()))
+                            : "Spinning up the launcher";
+                    else status = "Waiting to shoot: " + why;
+                } else if (aimNeeded && aimOk) status = "Ready to shoot";
+                else status = "Driving";
+                telemetry.addLine(status);
+                if (turret.safetyStop() != null) telemetry.addLine("TURRET STOPPED: " + turret.safetyStop());
+                if (turret.atRangeLimit()) telemetry.addLine("The hive is past the turret's range. Turn the robot.");
+                telemetry.addLine();
 
-            double ang = turret.getAngleDeg();
-            telemetry.addData("Turret", "%s, %.0f deg %s", turretWord(turret.getState()),
-                    Math.abs(ang), ang >= 0 ? "left" : "right");
-            telemetry.addData("Plow", "%s (dpad down)", plow.describe());
-            telemetry.addData("Hive", !tracker.isConnected() ? "camera not connected"
-                    : tracker.hasTarget() ? String.format(Locale.US, "%s cell, %d tags, %s",
-                            tracker.getTargetCell() == HiveTracker.Cell.AUDIENCE ? "audience" : "far",
-                            tracker.getTargetTagCount(), why == null ? "OK to shoot" : why)
-                    : "not in view");
-            telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !shooter.isSpinning() ? "off"
-                            : warmedUp ? "ready" : shooter.isAtSpeed() ? "at speed, settling" : "spinning up",
-                    shooter.getLauncherRpm(), targetRpm);
-            if (shooter.getUnjamCount() > 0) telemetry.addData("Jams cleared", shooter.getUnjamCount());
-            telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
-                    : String.format(Locale.US, "%.0f in (%s)", distance, distanceSource));
-            telemetry.addData("Intake", ejecting ? "spitting out" : shooter.isFeeding() ? "feeding the launcher"
-                    : intakeOn ? String.format(Locale.US, "on, feeder %.0f RPM", RB_FEEDER_RPM) : "off");
-            telemetry.addData("Gate", shooter.isFeeding() ? "open, shooting" : gateHeld ? "held open (Y to close)" : "closed");
-            if (keepSpinning) telemetry.addLine("Launcher kept spinning (A)");
-            if (!lastVolley.isEmpty()) telemetry.addData("Last volley", lastVolley);
-            telemetry.addData("Time left", "%d:%02d", (int) Math.max(0, left) / 60, (int) Math.max(0, left) % 60);
-            telemetry.update();
+                double ang = turret.getAngleDeg();
+                telemetry.addData("Turret", "%s, %.0f deg %s", turretWord(turret.getState()),
+                        Math.abs(ang), ang >= 0 ? "left" : "right");
+                telemetry.addData("Plow", "%s (dpad down)", plow.describe());
+                telemetry.addData("Hive", !tracker.isConnected() ? "camera not connected"
+                        : tracker.hasTarget() ? String.format(Locale.US, "%s cell, %d tags, %s",
+                                tracker.getTargetCell() == HiveTracker.Cell.AUDIENCE ? "audience" : "far",
+                                tracker.getTargetTagCount(), why == null ? "OK to shoot" : why)
+                        : "not in view");
+                telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !shooter.isSpinning() ? "off"
+                                : warmedUp ? "ready" : shooter.isAtSpeed() ? "at speed, settling" : "spinning up",
+                        shooter.getLauncherRpm(), targetRpm);
+                if (shooter.getUnjamCount() > 0) telemetry.addData("Jams cleared", shooter.getUnjamCount());
+                telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
+                        : String.format(Locale.US, "%.0f in (%s)", distance, distanceSource));
+                telemetry.addData("Intake", ejecting ? "spitting out" : shooter.isFeeding() ? "feeding the launcher"
+                        : intakeOn ? String.format(Locale.US, "on, feeder %.0f RPM", RB_FEEDER_RPM) : "off");
+                telemetry.addData("Gate", shooter.isFeeding() ? "open, shooting" : gateHeld ? "held open (Y to close)" : "closed");
+                if (keepSpinning) telemetry.addLine("Launcher kept spinning (A)");
+                if (!lastVolley.isEmpty()) telemetry.addData("Last volley", lastVolley);
+                telemetry.addData("Loop", "%.0f ms", loopMs);
+                telemetry.addData("Time left", "%d:%02d", (int) Math.max(0, left) / 60, (int) Math.max(0, left) % 60);
+                telemetry.update();
+            }
         }
 
         turret.stop();
