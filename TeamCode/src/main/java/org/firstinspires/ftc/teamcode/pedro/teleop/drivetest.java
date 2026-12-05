@@ -412,6 +412,7 @@ public class drivetest extends LinearOpMode {
             if (turret.atRangeLimit()) telemetry.addLine("The hive is past the turret's range. Turn the robot.");
             telemetry.addData("Camera", !tracker.isConnected() ? "not connected"
                     : tracker.hasTarget() ? tracker.getTargetTagCount() + " tags on our hive" : "no tags in view");
+            if (tracker.isConnected()) telemetry.addData("Tags seen", tracker.cellsSummary());
             telemetry.addData("Distance", Double.isNaN(distance) ? "unknown, launcher at " + (int) NO_DISTANCE_RPM
                     : String.format(java.util.Locale.US, "%.0f in (%s), wants %.0f RPM", distance, distanceSource, targetRpm));
             telemetry.addData("Last volley from", Double.isNaN(learnAt) ? "no volley yet"

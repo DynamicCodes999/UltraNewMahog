@@ -397,6 +397,7 @@ public class drive extends LinearOpMode {
                 telemetry.addData("Turret", "%s, %.0f deg %s", turretWord(turret.getState()),
                         Math.abs(ang), ang >= 0 ? "left" : "right");
                 telemetry.addData("Plow", "%s (dpad down)", plow.describe());
+                if (tracker.isConnected()) telemetry.addData("Tags seen", tracker.cellsSummary());
                 telemetry.addData("Hive", !tracker.isConnected() ? "camera not connected"
                         : tracker.hasTarget() ? String.format(Locale.US, "%s cell, %d tags, %s",
                                 tracker.getTargetCell() == HiveTracker.Cell.AUDIENCE ? "audience" : "far",

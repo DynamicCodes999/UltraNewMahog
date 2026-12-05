@@ -638,6 +638,21 @@ public class HiveTracker {
     /** Camera frames received per second. */
     public int getFps() { return fps; }
 
+    /** Tags seen on each of our cells this frame, by tag number, for checking the camera. */
+    public String cellsSummary() {
+        int a0 = firstIdOf(Cell.AUDIENCE), f0 = firstIdOf(Cell.FAR);
+        return String.format(java.util.Locale.US, "%d-%d: %s. %d-%d: %s. Other hive: %d",
+                a0, a0 + 3, cellWord(Cell.AUDIENCE), f0, f0 + 3, cellWord(Cell.FAR), otherHiveTags);
+    }
+
+    private String cellWord(Cell c) {
+        CellView v = view(c);
+        String s = v.seen() ? v.tagCount + " tags" : "none";
+        if (c == getUpCell()) s += ", up";
+        if (c == targetCell) s += ", aiming";
+        return s;
+    }
+
     public void addTelemetry(Telemetry telemetry) {
         telemetry.addData("Limelight", isConnected()
                 ? String.format(java.util.Locale.US, "%d fps, frames %.0f ms old", fps, frameAgeMs) : "NOT PLUGGED IN");
