@@ -44,7 +44,7 @@ public class TurretTrackTest extends LinearOpMode {
     /** Seconds the ball is in the air, to correct the distance while driving toward or away. */
     static final double BALL_FLIGHT_SEC = 0.35;
     /** RPM when the distance to the hive is unknown. */
-    static final double NO_DISTANCE_RPM = 2450;
+    static final double NO_DISTANCE_RPM = 2250;   // was 2450
     /** Keep using the last camera distance this long after the tags drop out. */
     static final double HOLD_DISTANCE_SEC = 2.0;
 

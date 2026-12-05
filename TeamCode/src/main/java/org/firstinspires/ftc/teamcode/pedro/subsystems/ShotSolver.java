@@ -14,7 +14,7 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  */
 public class ShotSolver {
     public static double BALL_FLIGHT_SEC = 0.35;
-    public static double NO_DISTANCE_RPM = 2450;
+    public static double NO_DISTANCE_RPM = 2250;   // hive not seen (was 2450, same as drive now)
     public static double HOLD_DISTANCE_SEC = 2.0;
 
     private final ShotTable table;

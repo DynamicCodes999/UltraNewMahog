@@ -57,7 +57,7 @@ public class ShotTable {
 
     /** Launcher RPM for this distance (inches). */
     public double rpmFor(double distanceIn) {
-        if (points.isEmpty()) return 2450;
+        if (points.isEmpty()) return 2250;   // was 2450
         if (distanceIn <= points.get(0)[0]) return points.get(0)[1];
         double[] last = points.get(points.size() - 1);
         if (distanceIn >= last[0]) return last[1];

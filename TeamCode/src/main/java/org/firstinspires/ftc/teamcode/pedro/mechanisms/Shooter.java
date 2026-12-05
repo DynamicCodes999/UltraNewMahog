@@ -79,7 +79,7 @@ public class Shooter {
     private final Servo gate;   // null if it's not in the config
 
     private boolean intaking = false, ejecting = false, spinning = false, feeding = false;
-    private double targetRpm = 2450;
+    private double targetRpm = 2250;   // until the OpMode sets one (was 2450)
     private boolean boosting = false;
     private boolean recovering = false;
     private boolean stageFeeder = true;
