@@ -40,8 +40,9 @@ public class Shooter {
     public static double INTAKE_SHOOT_RPM = 1000;    // about 87% of the 1150 RPM motor
     // Launcher
     public static double LAUNCHER_TICKS_PER_REV = 28;
-    public static double LAUNCHER_P = 14.0,   // was 65; 14 is drivetest's tuned value
-             LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7;
+    // Old: LAUNCHER_P = 14.0 (was 65 before that), LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7
+    public static double LAUNCHER_P = 7.0,    // 12/4/26
+             LAUNCHER_I = 0.0, LAUNCHER_D = 1.0, LAUNCHER_F = 11.7;
     public static double BOOST_BELOW_RPM = 80;       // full power when this far below target...
     public static double BOOST_UNTIL_RPM = 25;       // ...until this close (P 14 alone barely pushes the last 100 RPM)
     // Between balls: after a ball goes out the launcher slows down. This rule stopped the feeder

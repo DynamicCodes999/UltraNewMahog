@@ -42,7 +42,7 @@ public class drivetest extends LinearOpMode {
     private static final double MANUAL_TURRET_POWER = 0.5;
     // Launcher speed from the distance to the hive (same numbers as drive)
     private static final double BALL_FLIGHT_SEC = 0.35;    // corrects the distance while driving toward or away
-    private static final double NO_DISTANCE_RPM = 2450;    // no distance known: the old fixed speed
+    private static final double NO_DISTANCE_RPM = 2250;    // hive not seen (was 2450)
     private static final double HOLD_DISTANCE_SEC = 2.0;   // keep the last camera distance this long
     private double targetRpm = NO_DISTANCE_RPM;
     private boolean lastDpadUp = false;
@@ -75,10 +75,12 @@ public class drivetest extends LinearOpMode {
     // PIDF for the launcher velocity loop. F = 32767 / max ticks/sec (6000 RPM = 2800 t/s) ~= 11.7
     // P was 10: too weak, launcher recovered slowly after each ball. Raise if still slow,
     // lower if the RPM oscillates/overshoots.
-    private static final double LAUNCHER_P = 14.0; // 65.0 : 11/27/26
+    // private static final double LAUNCHER_P = 14.0; // old (65.0 before that : 11/27/26)
+    // private static final double LAUNCHER_D = 0.0;  // old
+    private static final double LAUNCHER_P = 7.0;  // 12/4/26
     private static final double LAUNCHER_I = 0.0;
-    private static final double LAUNCHER_D = 0.0;
-    private static final double LAUNCHER_F = 11.7; // 11.7 : 11/27/26
+    private static final double LAUNCHER_D = 1.0;  // 12/4/26
+    private static final double LAUNCHER_F = 11.7; // unchanged (11.7 : 11/27/26)
     private static final double SPINUP_FEEDER_POWER = 1.0;
     private static final double SPINUP_INTAKE_POWER = 1.0; // 1.0 = INTAKE_RPM
     // Fast recovery: whenever the launcher is this far below target, give it full power

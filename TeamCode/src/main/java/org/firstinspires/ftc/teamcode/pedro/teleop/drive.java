@@ -19,7 +19,7 @@ import java.util.Locale;
  * everything.
  *
  *   Left stick        drive and strafe           Right stick X     turn
- *   Right trigger     hold for slow, precise driving (the harder you press, the slower)
+ *                     (90% top speed, wheels brake when you let go)
  *   Left trigger      press to start shooting: only the launcher spins up (intake and feeder off,
  *                     gate closed), then the gate opens with everything on (it doesn't wait for
  *                     the turret) and it keeps shooting. Between balls it waits for the launcher
@@ -50,21 +50,9 @@ import java.util.Locale;
 @TeleOp(name = "drive")
 public class drive extends LinearOpMode {
 
-    // Drive
-    // Top speed. Lower = less sliding when you let go (the robot is light and slides on its
-    // rollers). The autos don't slide because Pedro actively holds the spot when it stops.
+    // Drive: plain mecanum, same as drivetest, with a 90% top speed. Wheels on BRAKE.
     static final double MAX_DRIVE_POWER = 0.9;      // driving and strafing (was 1.0)
     static final double MAX_TURN_POWER = 0.9;       // turning (was 1.0)
-    static final double SLOW_MIN = 0.35;            // right trigger all the way = 35% of that
-    // Heading hold: while you drive or strafe without turning, the Pinpoint keeps the robot
-    // pointing the same way, so a straight strafe stays straight.
-    static final boolean HEADING_HOLD = false;      // off to keep driving simple; true turns it back on
-    static final double HOLD_P = 0.02;              // turn power per degree off
-    static final double HOLD_MAX = 0.3;             // most turn power it adds
-    static final double HOLD_AFTER_TURN_SEC = 0.3;  // after you let go of turn, wait this long before locking
-    // Sticks inside this count as centered, so the power is exactly 0 and the wheels brake.
-    // A worn stick resting at 0.03 used to send a tiny power, and the wheels rolled instead of braking.
-    static final double STICK_DEADZONE = 0.08;
     // Intake
     static final double RB_FEEDER_RPM = 100;           // feeder speed while RB has the intake on
 
@@ -74,7 +62,7 @@ public class drive extends LinearOpMode {
 
     // Launcher speed from distance
     static final double BALL_FLIGHT_SEC = 0.35;      // corrects the distance while driving toward or away
-    static final double NO_DISTANCE_RPM = 2450;      // when the distance is unknown (drivetest's speed)
+    static final double NO_DISTANCE_RPM = 2250;      // when the hive isn't seen (was 2450)
     static final double HOLD_DISTANCE_SEC = 2.0;     // keep the last camera distance this long
 
     // Gate timing
@@ -202,9 +190,6 @@ public class drive extends LinearOpMode {
         boolean wasDip = false;
         int ballsOut = 0;
         String lastVolley = "";
-        ElapsedTime sinceTurn = new ElapsedTime();
-        double holdDeg = motion.getHeadingDeg();
-        boolean holding = false;
 
         while (opModeIsActive()) {
             // Buttons: gamepad 1, or gamepad 2 for everything except driving.
@@ -223,37 +208,13 @@ public class drive extends LinearOpMode {
             boolean dpadRight = gamepad1.dpad_right || gamepad2.dpad_right;
 
             // ---------------- Drive ----------------
-            double slow = 1.0 - (1.0 - SLOW_MIN) * gamepad1.right_trigger;
-            double sx = deadzone(gamepad1.left_stick_x);
-            double sy = deadzone(gamepad1.left_stick_y);
-            double sr = deadzone(gamepad1.right_stick_x);
-            double x = Math.pow(sx, 3) * slow * MAX_DRIVE_POWER;
-            double y = -Math.pow(sy, 3) * slow * MAX_DRIVE_POWER;
-            double turn = Math.pow(sr, 3) * slow * MAX_TURN_POWER;
-
-            boolean turning = sr != 0;
-            boolean moving = sx != 0 || sy != 0;
-            if (turning) sinceTurn.reset();
-            if (!HEADING_HOLD || !motion.hasOdometry() || turning || !moving
-                    || sinceTurn.seconds() < HOLD_AFTER_TURN_SEC) {
-                holdDeg = motion.getHeadingDeg();   // lock to wherever we point when the hold starts
-                holding = false;
-            } else {
-                holding = true;
-                double off = motion.getHeadingDeg() - holdDeg;   // + = drifted left (counter-clockwise)
-                if (Math.abs(off) > 45) {   // heading jumped (re-zero, big hit): lock to the new heading
-                    holdDeg = motion.getHeadingDeg();
-                    off = 0;
-                }
-                turn = Math.max(-HOLD_MAX, Math.min(HOLD_MAX, HOLD_P * off));   // + turn = turn right
-            }
-
-            // Scale down together so a full strafe plus a correction keeps its direction.
-            double scale = Math.max(1.0, Math.abs(y) + Math.abs(x) + Math.abs(turn));
-            leftFront.setPower((y + x + turn) / scale);
-            leftBack.setPower((y - x + turn) / scale);
-            rightFront.setPower((y - x - turn) / scale);
-            rightBack.setPower((y + x - turn) / scale);
+            double x = Math.pow(gamepad1.left_stick_x, 3) * MAX_DRIVE_POWER;    // strafe
+            double y = -Math.pow(gamepad1.left_stick_y, 3) * MAX_DRIVE_POWER;   // forward / back
+            double turn = Math.pow(gamepad1.right_stick_x, 3) * MAX_TURN_POWER; // turn
+            leftFront.setPower(y + x + turn);
+            leftBack.setPower(y - x + turn);
+            rightFront.setPower(y - x - turn);
+            rightBack.setPower(y + x - turn);
 
             // ---------------- Turret ----------------
             if (xPressed) {
@@ -414,8 +375,6 @@ public class drive extends LinearOpMode {
             if (shooter.getUnjamCount() > 0) telemetry.addData("Jams cleared", shooter.getUnjamCount());
             telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
                     : String.format(Locale.US, "%.0f in (%s)", distance, distanceSource));
-            telemetry.addData("Heading hold", !HEADING_HOLD ? "off" : !motion.hasOdometry() ? "off, no Pinpoint"
-                    : holding ? "holding straight" : "ready");
             telemetry.addData("Intake", ejecting ? "spitting out" : shooter.isFeeding() ? "feeding the launcher"
                     : intakeOn ? String.format(Locale.US, "on, feeder %.0f RPM", RB_FEEDER_RPM) : "off");
             telemetry.addData("Gate", shooter.isFeeding() ? "open, shooting" : gateHeld ? "held open (Y to close)" : "closed");
@@ -428,13 +387,6 @@ public class drive extends LinearOpMode {
         turret.stop();
         shooter.stop();
         light.off();
-    }
-
-    /** 0 inside the deadzone, then 0 to 1 over the rest of the stick, so small moves still work. */
-    private static double deadzone(double v) {
-        double a = Math.abs(v);
-        if (a < STICK_DEADZONE) return 0;
-        return Math.signum(v) * (a - STICK_DEADZONE) / (1 - STICK_DEADZONE);
     }
 
     private void rumbleBoth(int ms) {
