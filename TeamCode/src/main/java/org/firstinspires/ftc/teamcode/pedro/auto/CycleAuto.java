@@ -68,11 +68,11 @@ public class CycleAuto extends LinearOpMode {
     // ---------- route (red side, inches) ----------
     /** Where it shoots after the garden: across on the other side of our half, facing the hive.
      *  Was {30, 112}: moved 6 in back from the hive and 3 in toward the blue side after testing. */
-    public static double[] SHOOT_AFTER_GARDEN = {38.7, 117.5};   // 12/4/26: 8 in left (seen from the far wall), was {30.7, 117.5}
+    public static double[] SHOOT_AFTER_GARDEN = {42.7, 125.5};   // 12/4/26: 8 in back toward the far flower, 4 in toward the blue hive (was {38.7, 117.5}, before that {30.7, 117.5})
     /** Where it shoots after the alliance wall flower: backed out from the wall, facing the hive. */
     public static double[] SHOOT_AFTER_WALL_FLOWER = {20, 36};
     /** Where it shoots after the scoring side flower. */
-    public static double[] SHOOT_AFTER_FAR_FLOWER = {38.7, 117.5};   // same spot as after the garden (was {30.7, 117.5})
+    public static double[] SHOOT_AFTER_FAR_FLOWER = {42.7, 125.5};   // same spot as after the garden (was {38.7, 117.5})
     /** Every shooting spot above is moved this far straight back from the hive. They were about
      *  33 to 35 in from the near cell, which was too close to shoot the same way every time; 10 in
      *  back put them at about 43 to 45 in, which was too far, and 5 in (37 to 38 in) was still
