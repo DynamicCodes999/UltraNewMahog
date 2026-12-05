@@ -108,20 +108,25 @@ public class CycleAuto extends LinearOpMode {
 
     /** Start shooting this close to the shooting spot, while still driving. 0 turns it off. */
     public static double SHOOT_EARLY_IN = 12;
-    /** The launcher must be at speed this long before the gate first opens (the preloads).
-     *  Shooter's default is 2 s; shorter so the first shot doesn't wait as long. */
-    public static double FIRST_GATE_WAIT_SEC = 1.25;
-    /** At the spot, wait this long for a camera lock before firing on the odometry aim. */
-    public static double AIM_WAIT_SEC = 1.0;
-    /** Fire anyway if the launcher isn't ready after this long. */
-    public static double SPIN_UP_MAX_SEC = 4.0;
-    public static double VOLLEY_DONE_SEC = 1.0;
-    public static double NO_SHOT_SEC = 1.5;
-    public static double VOLLEY_MAX_SEC = 4.0;
+    // Shooting works the same way as LT in drive.java: only the launcher runs while it waits, the
+    // gate opens once the launcher has been at speed GATE_AT_SPEED_LOOPS loops in a row and then
+    // GATE_EXTRA_WAIT_SEC more (no waiting for the turret), feeder and intake hold their speed
+    // while it shoots, and the gate closes right away when the volley ends. The waits are shorter
+    // than drive's so the auto is faster.
+    public static int GATE_AT_SPEED_LOOPS = 3;          // same as drive
+    public static double GATE_EXTRA_WAIT_SEC = 0.25;    // drive waits 0.5
+    /** Feeder speed while the intake runs (driving between pickup and shooting), same as drive's RB. */
+    public static double INTAKE_FEEDER_RPM = 60;
+    /** Fire anyway if the launcher still isn't ready after this long at the spot. */
+    public static double SPIN_UP_MAX_SEC = 2.0;         // was 4 (from the start of the auto)
+    // drive stops when you press LT again; the auto stops by itself:
+    public static double VOLLEY_DONE_SEC = 0.6;         // this long after the last ball (was 1.0)
+    public static double NO_SHOT_SEC = 1.0;             // no ball at all this long after the gate opens (was 1.5)
+    public static double VOLLEY_MAX_SEC = 3.0;          // never longer than this (was 4.0)
     /** Shots at the far-side spot (SHOOT_AFTER_GARDEN / SHOOT_AFTER_FAR_FLOWER, across the field
      *  from the audience wall): keep the gate closed this much longer before feeding. Not the
-     *  preloads, and not the near spot after the wall flower. Was 0.5 s on every shot after the first. */
-    public static double FAR_SIDE_GATE_WAIT_SEC = 1.0;
+     *  preloads, and not the near spot after the wall flower. */
+    public static double FAR_SIDE_GATE_WAIT_SEC = 0.5;  // was 1.0
     /** End the volley the moment 4 shots are counted. */
     public static boolean END_AT_FOUR_SHOTS = true;
 
@@ -204,6 +209,10 @@ public class CycleAuto extends LinearOpMode {
     private boolean firing = false, intakeOn = false, loaded = true, firedOnTheMove = false;
     private int unjamsLogged = 0;
     private int pumpsLeft = 0;
+    // Launcher warm-up, counted the same way as drive.java
+    private int atSpeedLoops = 0;
+    private final ElapsedTime atSpeedTimer = new ElapsedTime();
+    private boolean warmedUp = false;
     private int volleyStartShots = 0, pickupStartGrabs = 0, scored = 0, volleys = 0;
     private double gateWait = 0;   // this volley's extra gate wait
     private String lastNote = "", parkReason = "";
@@ -247,7 +256,10 @@ public class CycleAuto extends LinearOpMode {
             return;
         }
         shooter = new Shooter(hardwareMap);
-        shooter.setGateOpenWaitSec(FIRST_GATE_WAIT_SEC);
+        shooter.setDirectGate(true);            // gate open = shooting, closed = not: drive's timing
+        shooter.setPauseBetweenBalls(false);    // same as drive
+        shooter.setHoldFeedSpeed(true);         // same as drive
+        shooter.setStageFeederRpm(INTAKE_FEEDER_RPM);
         counter = new BallCounter();
         tracker = new HiveTracker(hardwareMap, alliance);
         BallFinder finder = new BallFinder(hardwareMap, tracker.getLimelight());   // tilts the camera up to the tags
@@ -573,7 +585,7 @@ public class CycleAuto extends LinearOpMode {
                 if (s.job == Job.SHOOT) {
                     // Shoot on the move: close, ready and locked on, so don't wait to stop.
                     boolean close = drive.distanceToTarget() <= SHOOT_EARLY_IN;
-                    if (!there && close && shooter.isReadyToFeed() && aimOk()) {
+                    if (!there && close && warmedUp && aimOk()) {
                         firedOnTheMove = true;
                         startVolley(String.format(Locale.US, " on the move, %.0f in out", drive.distanceToTarget()));
                     } else if (there) {
@@ -659,8 +671,8 @@ public class CycleAuto extends LinearOpMode {
                 break;
             case WAIT_PARTNER: {
                 // Launcher spins and the turret stays aimed the whole time. When the partner's balls tip
-                // the hive, the up cell changes: shoot right then (AIM fires as soon as the turret is
-                // on the new up cell and the hive stops moving, about 0.3 s).
+                // the hive, the up cell changes: shoot right then (AIM fires as soon as the launcher
+                // is at speed, which it already is from waiting).
                 HiveTracker.Cell up = tracker.isTipConfirmed() ? tracker.getUpCell() : null;
                 if (upAtStart == null && up != null) upAtStart = up;   // first good look, if INIT didn't get one
                 if (upAtStart != null && up != null && up != upAtStart) {
@@ -675,16 +687,12 @@ public class CycleAuto extends LinearOpMode {
                 break;
             }
             case AIM: {
-                boolean ready = shooter.isReadyToFeed();
-                if (!ready && clock.seconds() > SPIN_UP_MAX_SEC && phaseTimer.seconds() > 0.5) {
-                    shooter.skipWarmUp();
-                    note(String.format(Locale.US, "launcher only at %.0f of %.0f RPM, firing anyway",
+                // Like LT in drive: fire as soon as the launcher is warmed up, without waiting for the turret.
+                if (warmedUp) {
+                    startVolley(aimOk() ? "" : tracker.hasTarget() ? " (" + whyNotAimed() + ")" : " on the odometry aim (no camera lock)");
+                } else if (phaseTimer.seconds() > SPIN_UP_MAX_SEC) {
+                    startVolley(String.format(Locale.US, " with the launcher only at %.0f of %.0f RPM",
                             shooter.getLauncherRpm(), shooter.getTargetRpm()));
-                    ready = true;
-                }
-                if (ready && aimOk()) startVolley("");
-                else if (ready && phaseTimer.seconds() > AIM_WAIT_SEC) {
-                    startVolley(tracker.hasTarget() ? " (" + whyNotAimed() + ", fired anyway)" : " on the odometry aim (no camera lock)");
                 }
                 break;
             }
@@ -729,9 +737,15 @@ public class CycleAuto extends LinearOpMode {
         shooter.setTargetRpm(solver.update(tracker, turret, motion));
         boolean parked = phase == Phase.PARKED;
         shooter.setSpinning(!parked);
-        shooter.setIntaking(intakeOn && !parked);
+        // Like drive's LT: only the launcher runs while it waits to shoot (intake and feeder off).
+        boolean waitingToShoot = phase == Phase.AIM || phase == Phase.WAIT_PARTNER || phase == Phase.FIRE;
+        shooter.setIntaking(intakeOn && !parked && !waitingToShoot);
         shooter.setFeeding(firing && (phase != Phase.FIRE || phaseTimer.seconds() >= gateWait));
         shooter.update();
+        // Warm-up, same as drive: at speed GATE_AT_SPEED_LOOPS loops in a row, then GATE_EXTRA_WAIT_SEC more.
+        atSpeedLoops = shooter.isAtSpeed() ? atSpeedLoops + 1 : 0;
+        if (atSpeedLoops == 1) atSpeedTimer.reset();
+        warmedUp = atSpeedLoops >= GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= GATE_EXTRA_WAIT_SEC;
         if (shooter.getUnjamCount() > unjamsLogged) {
             unjamsLogged = shooter.getUnjamCount();
             note("ball stuck at the gate, backed the feeder off (" + unjamsLogged + " so far)");
@@ -759,7 +773,7 @@ public class CycleAuto extends LinearOpMode {
             case DWELL: doing = String.format(Locale.US, "picking up, %d counted", counter.grabsTotal() - pickupStartGrabs); break;
             case WAIT_PARTNER: doing = String.format(Locale.US, "waiting for the hive to tip (%s up), shoots anyway in %.1f s",
                     upAtStart == null ? "up cell not seen yet" : cellName(upAtStart), Math.max(0, partnerSec - clock.seconds())); break;
-            case AIM: doing = !shooter.isReadyToFeed() ? "waiting for the launcher" : "aiming, " + whyNotAimed(); break;
+            case AIM: doing = "waiting for the launcher to be at speed"; break;
             case FIRE: doing = String.format(Locale.US, "shooting, %d out", counter.shotsTotal() - volleyStartShots); break;
             default: doing = "parked, done"; break;
         }
@@ -771,7 +785,7 @@ public class CycleAuto extends LinearOpMode {
         telemetry.addLine();
         telemetry.addData("Shot", solver.describe());
         telemetry.addData("Launcher", "%.0f of %.0f RPM%s", shooter.getLauncherRpm(), shooter.getTargetRpm(),
-                shooter.isReadyToFeed() ? ", ready" : "");
+                warmedUp ? ", ready" : "");
         telemetry.addData("Turret", "%s, %.1f deg off", turret.getState(), turret.getErrorDeg());
         if (unjamsLogged > 0) telemetry.addData("Jams cleared", unjamsLogged);
         telemetry.addData("Camera", !tracker.isConnected() ? "not connected" : tracker.hasTarget() ? "sees the hive" : "can't see the hive");
