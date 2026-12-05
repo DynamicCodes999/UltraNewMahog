@@ -23,8 +23,8 @@ public class Plow {
 
     /** Folded up and down (plowing) positions, from PlowServoTune. Cleared for new ones: until
      *  both are set the plow servo is never moved. Old: UP_POS = 0.370, DOWN_POS = 0.780. */
-    public static double UP_POS = Double.NaN;
-    public static double DOWN_POS = Double.NaN;
+    public static double UP_POS = 0.305; //0.370
+    public static double DOWN_POS = 0.7;
     /** Time for the plow to swing all the way down or up. */
     public static double FOLD_SEC = 0.5;
     /** Creep speed into a flower with the plow down (the old creep was 0.35). */
