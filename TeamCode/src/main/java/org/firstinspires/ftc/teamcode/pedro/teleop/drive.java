@@ -21,7 +21,7 @@ import java.util.Locale;
  * everything.
  *
  *   Left stick        drive and strafe           Right stick X     turn
- *                     (90% top speed, wheels brake when you let go)
+ *                     (full speed, wheels brake when you let go)
  *   Left trigger      press to start shooting: only the launcher spins up (intake and feeder off,
  *                     gate closed), then the gate opens with everything on (it doesn't wait for
  *                     the turret) and it keeps shooting. Between balls it waits for the launcher
@@ -52,9 +52,9 @@ import java.util.Locale;
 @TeleOp(name = "drive")
 public class drive extends LinearOpMode {
 
-    // Drive: plain mecanum, same as drivetest, with a 90% top speed. Wheels on BRAKE.
-    static final double MAX_DRIVE_POWER = 0.9;      // driving and strafing (was 1.0)
-    static final double MAX_TURN_POWER = 0.9;       // turning (was 1.0)
+    // Drive: plain mecanum, same as drivetest, full speed. Wheels on BRAKE.
+    static final double MAX_DRIVE_POWER = 1.0;      // driving and strafing, full speed (was 0.9)
+    static final double MAX_TURN_POWER = 1.0;       // turning, full speed (was 0.9)
     // Intake
     static final double RB_FEEDER_RPM = 60;            // feeder speed while RB has the intake on (was 100)
 
