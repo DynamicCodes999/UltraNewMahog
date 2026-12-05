@@ -16,7 +16,7 @@ import java.util.Locale;
  *   3. When the plow is where you want it UP (stowed), press Y. Where you want it DOWN (plowing),
  *      press A.
  *   4. X jumps to the saved up spot, B to the saved down spot, to check them.
- *   5. Copy the numbers on the screen into the code.
+ *   5. Copy the numbers on the screen into Plow.java (UP_POS and DOWN_POS).
  */
 @TeleOp(name = "PlowServoTune", group = "test")
 public class PlowServoTune extends LinearOpMode {
@@ -71,8 +71,8 @@ public class PlowServoTune extends LinearOpMode {
             if (!Double.isNaN(up) && !Double.isNaN(down)) {
                 telemetry.addLine();
                 telemetry.addLine("Copy these into the code:");
-                telemetry.addLine(String.format(Locale.US, "PLOW_UP_POS = %.3f", up));
-                telemetry.addLine(String.format(Locale.US, "PLOW_DOWN_POS = %.3f", down));
+                telemetry.addLine(String.format(Locale.US, "Plow.UP_POS = %.3f", up));
+                telemetry.addLine(String.format(Locale.US, "Plow.DOWN_POS = %.3f", down));
             }
             telemetry.update();
         }

@@ -21,8 +21,10 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.AutoSettings.Flower;
  */
 public class Plow {
 
-    public static double UP_POS = 0.370;     // folded up (PlowServoTune)
-    public static double DOWN_POS = 0.780;   // down, plowing (PlowServoTune)
+    /** Folded up and down (plowing) positions, from PlowServoTune. Cleared for new ones: until
+     *  both are set the plow servo is never moved. Old: UP_POS = 0.370, DOWN_POS = 0.780. */
+    public static double UP_POS = Double.NaN;
+    public static double DOWN_POS = Double.NaN;
     /** Time for the plow to swing all the way down or up. */
     public static double FOLD_SEC = 0.5;
     /** Creep speed into a flower with the plow down (the old creep was 0.35). */
@@ -87,8 +89,11 @@ public class Plow {
         if (d != down || first) moved.reset();   // the first call always counts as moving
         first = false;
         down = d;
-        servo.setPosition(d ? DOWN_POS : UP_POS);
+        if (hasPositions()) servo.setPosition(d ? DOWN_POS : UP_POS);
     }
+
+    /** False until UP_POS and DOWN_POS are filled in from PlowServoTune. */
+    public static boolean hasPositions() { return !Double.isNaN(UP_POS) && !Double.isNaN(DOWN_POS); }
 
     public boolean isDown() { return down; }
 
@@ -97,6 +102,7 @@ public class Plow {
 
     public String describe() {
         if (servo == null) return "no \"plow\" servo in the config";
+        if (!hasPositions()) return "not moving, no positions yet (run PlowServoTune)";
         return (down ? "down" : "up") + (isSettled() ? "" : ", moving");
     }
 }
