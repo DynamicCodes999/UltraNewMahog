@@ -68,15 +68,16 @@ public class CycleAuto extends LinearOpMode {
     // ---------- route (red side, inches) ----------
     /** Where it shoots after the garden: across on the other side of our half, facing the hive.
      *  Was {30, 112}: moved 6 in back from the hive and 3 in toward the blue side after testing. */
-    public static double[] SHOOT_AFTER_GARDEN = {30.7, 117.5};
+    public static double[] SHOOT_AFTER_GARDEN = {38.7, 117.5};   // 12/4/26: 8 in left (seen from the far wall), was {30.7, 117.5}
     /** Where it shoots after the alliance wall flower: backed out from the wall, facing the hive. */
     public static double[] SHOOT_AFTER_WALL_FLOWER = {20, 36};
     /** Where it shoots after the scoring side flower. */
-    public static double[] SHOOT_AFTER_FAR_FLOWER = {30.7, 117.5};   // same spot as after the garden
+    public static double[] SHOOT_AFTER_FAR_FLOWER = {38.7, 117.5};   // same spot as after the garden (was {30.7, 117.5})
     /** Every shooting spot above is moved this far straight back from the hive. They were about
      *  33 to 35 in from the near cell, which was too close to shoot the same way every time; 10 in
-     *  back puts them at about 43 to 45 in. 0 = the spots exactly as written above. */
-    public static double SHOOT_BACK_IN = 10;
+     *  back put them at about 43 to 45 in, which was too far. 5 in back: about 37 to 38 in.
+     *  0 = the spots exactly as written above. */
+    public static double SHOOT_BACK_IN = 5;   // was 10
     /** Extra rounds of both flowers after the first, if time allows (the park timer cuts it short). */
     public static int EXTRA_ROUNDS = 2;
     /** Garden: turn to face the wall here, out from it, then creep straight in to GARDEN_PICKUP.
@@ -95,6 +96,12 @@ public class CycleAuto extends LinearOpMode {
     public static double CREEP_MAX_SEC = 2.0;
     /** Time in the flower with the intake on. */
     public static double PICKUP_DWELL_SEC = 1.5;
+    /** At a flower (not the garden): once it's in, back up this far and push in again to shake
+     *  more pollen loose. FLOWER_PUMPS is how many times; 0 turns it off. */
+    public static int FLOWER_PUMPS = 1;
+    public static double PUMP_BACK_IN = 4;
+    /** Give up on each back-up or push-in after this long and carry on. */
+    public static double PUMP_MAX_SEC = 0.8;
     /** Leave the flower early when the ball counter says 4 are in. The grab count isn't tuned yet. */
     public static boolean TRUST_GRAB_COUNT = false;
 
@@ -160,7 +167,7 @@ public class CycleAuto extends LinearOpMode {
     }
 
     private enum Job { SHOOT, PICKUP, PARK }
-    private enum Phase { DRIVE, PLOW_DOWN, CREEP, DWELL, BACK_OUT, PLOW_UP, WAIT_PARTNER, AIM, FIRE, PARKED }
+    private enum Phase { DRIVE, PLOW_DOWN, CREEP, PUMP_BACK, PUMP_IN, DWELL, BACK_OUT, PLOW_UP, WAIT_PARTNER, AIM, FIRE, PARKED }
 
     private static class Step {
         final String name; final Job job; final Flower flower; final Pose spot;
@@ -195,6 +202,7 @@ public class CycleAuto extends LinearOpMode {
     private HiveTracker.Cell upAtStart = null;   // partner first: which cell was up before their shots
     private boolean firing = false, intakeOn = false, loaded = true, firedOnTheMove = false;
     private int unjamsLogged = 0;
+    private int pumpsLeft = 0;
     private int volleyStartShots = 0, pickupStartGrabs = 0, scored = 0, volleys = 0;
     private double gateWait = 0;   // this volley's extra gate wait
     private String lastNote = "", parkReason = "";
@@ -414,7 +422,7 @@ public class CycleAuto extends LinearOpMode {
         }
         if (s.job == Job.PICKUP) {
             Pose approach = approachFor(s.flower), in = s.spot;
-            double t = drive.estimateSec(from, approach) + drive.estimateSec(approach, in) + PICKUP_DWELL_SEC + Plow.extraSec(s.flower);
+            double t = drive.estimateSec(from, approach) + drive.estimateSec(approach, in) + PICKUP_DWELL_SEC + Plow.extraSec(s.flower) + pumpSec(s.flower);
             Pose shot = nextShootSpot(i);
             return shot == null ? t + parkCost(in) : t + drive.estimateSec(in, shot) + SHOOT_EST_SEC + parkCost(shot);
         }
@@ -435,7 +443,7 @@ public class CycleAuto extends LinearOpMode {
                 t += SHOOT_EST_SEC;
             } else if (s.job == Job.PICKUP) {
                 Pose approach = approachFor(s.flower);
-                t += drive.estimateSec(from, approach) + drive.estimateSec(approach, s.spot) + PICKUP_DWELL_SEC + Plow.extraSec(s.flower);
+                t += drive.estimateSec(from, approach) + drive.estimateSec(approach, s.spot) + PICKUP_DWELL_SEC + Plow.extraSec(s.flower) + pumpSec(s.flower);
                 from = s.spot;
             } else {
                 t += parkCost(from);
@@ -508,6 +516,23 @@ public class CycleAuto extends LinearOpMode {
                 break;
         }
     }
+
+    /** Back up PUMP_BACK_IN from the pickup spot, straight toward where it came in from. */
+    private void startPumpBack(Step s) {
+        Pose in = s.spot, out = approachFor(s.flower);
+        double dx = out.x() - in.x(), dy = out.y() - in.y(), len = Math.hypot(dx, dy);
+        Pose back = len < 1e-6 ? in
+                : new Pose(in.x() + dx / len * PUMP_BACK_IN, in.y() + dy / len * PUMP_BACK_IN, in.heading());
+        drive.goTo(back, creepPower(s.flower), false);
+        phaseTimer.reset();
+        phase = Phase.PUMP_BACK;
+    }
+
+    /** Creep speed at a pickup: slower with the plow down. */
+    private double creepPower(Flower f) { return Plow.usedAt(f) ? Plow.CREEP_POWER : INTAKE_POWER; }
+
+    /** Time the back-up-and-push-in adds at a pickup, for the park timer. */
+    private static double pumpSec(Flower f) { return f == Flower.GARDEN ? 0 : FLOWER_PUMPS * 2 * PUMP_MAX_SEC * 0.75; }
 
     private void nextStep() {
         index++;
@@ -584,8 +609,25 @@ public class CycleAuto extends LinearOpMode {
                 if (drive.arrived() || stuck || phaseTimer.seconds() > CREEP_MAX_SEC) {
                     drive.holdHere();
                     pickupStartGrabs = counter.grabsTotal();
+                    pumpsLeft = s.flower == Flower.GARDEN ? 0 : FLOWER_PUMPS;
                     phaseTimer.reset();
-                    phase = Phase.DWELL;
+                    if (pumpsLeft > 0) startPumpBack(s);
+                    else phase = Phase.DWELL;
+                }
+                break;
+            case PUMP_BACK:   // back up a little at the flower...
+                if (drive.arrived() || stuck || phaseTimer.seconds() > PUMP_MAX_SEC) {
+                    drive.goTo(s.spot, creepPower(s.flower), false);
+                    phaseTimer.reset();
+                    phase = Phase.PUMP_IN;
+                }
+                break;
+            case PUMP_IN:     // ...and push back in to get the rest of the pollen
+                if (drive.arrived() || stuck || phaseTimer.seconds() > PUMP_MAX_SEC) {
+                    pumpsLeft--;
+                    phaseTimer.reset();
+                    if (pumpsLeft > 0) startPumpBack(s);
+                    else { drive.holdHere(); phase = Phase.DWELL; }
                 }
                 break;
             case DWELL: {
@@ -710,6 +752,8 @@ public class CycleAuto extends LinearOpMode {
             case PLOW_DOWN: doing = "folding the plow down"; break;
             case CREEP: doing = plow.isDown() ? "creeping into the flower, plow down, intake on" : "creeping in, intake on"; break;
             case BACK_OUT: doing = "backing out, plow still down"; break;
+            case PUMP_BACK: doing = "backing up a little to shake more pollen loose"; break;
+            case PUMP_IN: doing = "pushing back into the flower"; break;
             case PLOW_UP: doing = "folding the plow up"; break;
             case DWELL: doing = String.format(Locale.US, "picking up, %d counted", counter.grabsTotal() - pickupStartGrabs); break;
             case WAIT_PARTNER: doing = String.format(Locale.US, "waiting for the hive to tip (%s up), shoots anyway in %.1f s",

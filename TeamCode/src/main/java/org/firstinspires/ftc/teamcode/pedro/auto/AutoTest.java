@@ -337,6 +337,7 @@ public class AutoTest extends LinearOpMode {
         RobotMotion motion = new RobotMotion(hardwareMap, follower);
         double[] hive = map.hiveCenter();
         turret.setHiveFieldPosition(hive[0], hive[1]);
+        ShotSolver solver = new ShotSolver(new ShotTable());   // launcher speed from the distance, like the autos
 
         AutoSettings.Flower garden = AutoSettings.Flower.GARDEN;
         Pose shootSpot = map.start(startSpot);
@@ -524,6 +525,7 @@ public class AutoTest extends LinearOpMode {
             if (step.job == Job.SHOOT && phase != Phase.FIRING && phase != Phase.DONE_HERE) intakeOn = i > 0;  // preloads: launcher alone first
 
             // ---- mechanisms ----
+            shooter.setTargetRpm(solver.update(tracker, turret, motion));
             shooter.setSpinning(launcherOn);
             shooter.setIntaking(intakeOn);
             shooter.setFeeding(feeding);
@@ -548,6 +550,7 @@ public class AutoTest extends LinearOpMode {
             telemetry.addData("Time", "%.1f s", clock.seconds());
             telemetry.addLine();
             telemetry.addData("Balls", counter.describe());
+            telemetry.addData("Shot", solver.describe());
             telemetry.addData("Launcher", "%s, %.0f of %.0f RPM", !launcherOn ? "off" : shooter.isAtSpeed() ? "at speed" : "spinning up",
                     shooter.getLauncherRpm(), shooter.getTargetRpm());
             telemetry.addData("Intake", feeding ? "on, feeding the launcher (gate open)" : intakeOn ? "on, holding balls (gate closed)" : "off");
