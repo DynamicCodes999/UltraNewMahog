@@ -81,6 +81,9 @@ public class CycleAuto extends LinearOpMode {
     public static double SHOOT_BACK_IN = 0;   // was 5, before that 10
     /** Extra rounds of both flowers after the first, if time allows (the park timer cuts it short). */
     public static int EXTRA_ROUNDS = 2;
+    /** The far flower (scoring side) pickup goes this much deeper than FieldMap's spot. It was
+     *  stopping 1 to 2 in short. The approach point doesn't move, only how far it creeps in. */
+    public static double FAR_FLOWER_DEEPER_IN = 2;
     /** Garden: turn to face the wall here, out from it, then creep straight in to GARDEN_PICKUP.
      *  It used to turn right at the wall and was too close. x lines the intake up with the outer ball. */
     public static double[] GARDEN_TURN = {9.8, 28, 270};
@@ -405,7 +408,11 @@ public class CycleAuto extends LinearOpMode {
 
     /** Where the intake ends up at a pickup. */
     private Pose pickupSpot(Flower f) {
-        return f == Flower.GARDEN ? map.pose(GARDEN_PICKUP) : map.flower(f);
+        if (f == Flower.GARDEN) return map.pose(GARDEN_PICKUP);
+        Pose p = map.flower(f);
+        if (f != Flower.SCORING_SIDE) return p;
+        return new Pose(p.x() + FAR_FLOWER_DEEPER_IN * Math.cos(p.heading()),
+                p.y() + FAR_FLOWER_DEEPER_IN * Math.sin(p.heading()), p.heading());
     }
 
     /** Where it turns to face a pickup before creeping in. */
