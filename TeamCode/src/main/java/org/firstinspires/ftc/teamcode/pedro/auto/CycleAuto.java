@@ -119,11 +119,11 @@ public class CycleAuto extends LinearOpMode {
     public static double FIRST_GATE_WAIT_SEC = 2.0;     // back to the original 2 s (was 1.25, then 0.25)
     /** Launcher speed for every shot in this auto. The speed from the distance was too hot and
      *  changed from volley to volley, mostly on the far side after the tip. */
-    public static double LAUNCHER_RPM = 2250;
+    public static double LAUNCHER_RPM = 2300;   // was 2250
     /** true = speed from the distance to the hive (the shot table) instead of LAUNCHER_RPM. */
     public static boolean SPEED_FROM_DISTANCE = false;
     /** Launcher PIDF for CycleAuto only (drive and the other autos keep Shooter's P 7, D 1, F 11.7). */
-    public static double LAUNCHER_P = 7.0, LAUNCHER_I = 0.0, LAUNCHER_D = 1.5, LAUNCHER_F = 11.7;   // P was 6
+    public static double LAUNCHER_P = 7.0, LAUNCHER_I = 0.0, LAUNCHER_D = 1.0, LAUNCHER_F = 11.7;   // P was 6, D was 1.5
     // Old CycleAuto PIDF (Shooter's): P = 7.0, I = 0.0, D = 1.0, F = 11.7
     /** Feeder speed while the intake runs (driving between pickup and shooting), same as drive's RB. */
     public static double INTAKE_FEEDER_RPM = 60;
@@ -133,6 +133,10 @@ public class CycleAuto extends LinearOpMode {
     public static double VOLLEY_DONE_SEC = 0.6;         // this long after the last ball (was 1.0)
     public static double NO_SHOT_SEC = 1.0;             // no ball at all this long after the gate opens (was 1.5)
     public static double VOLLEY_MAX_SEC = 3.0;          // never longer than this (was 4.0)
+    /** The gate stays open at least this long, whatever the ball count says. The count comes from
+     *  the launcher slowing down, and a missed or extra count used to close the gate on the balls
+     *  still going through. 4 balls take about 1 to 1.5 s. */
+    public static double GATE_MIN_OPEN_SEC = 1.5;
     /** Shots at the far-side spot (SHOOT_AFTER_GARDEN / SHOOT_AFTER_FAR_FLOWER, across the field
      *  from the audience wall): keep the gate closed this much longer before feeding. Not the
      *  preloads, and not the near spot after the wall flower. */
@@ -709,16 +713,20 @@ public class CycleAuto extends LinearOpMode {
             }
             case FIRE: {
                 int shot = counter.shotsTotal() - volleyStartShots;
-                boolean done = (shot > 0 && counter.secSinceShot() > VOLLEY_DONE_SEC)
-                        || (shot == 0 && phaseTimer.seconds() > NO_SHOT_SEC + gateWait)
-                        || (END_AT_FOUR_SHOTS && shot >= BallCounter.CAPACITY)
-                        || phaseTimer.seconds() > VOLLEY_MAX_SEC + gateWait;
-                if (done) {
+                double open = phaseTimer.seconds() - gateWait;   // how long the gate has been open
+                boolean minDone = open >= GATE_MIN_OPEN_SEC;
+                String why = null;
+                if (open >= VOLLEY_MAX_SEC) why = "time limit";
+                else if (minDone && END_AT_FOUR_SHOTS && shot >= BallCounter.CAPACITY) why = "4 counted";
+                else if (minDone && shot > 0 && counter.secSinceShot() > VOLLEY_DONE_SEC) why = "no more balls";
+                else if (minDone && shot == 0 && open > NO_SHOT_SEC) why = "no ball seen";
+                if (why != null) {
                     firing = false;
                     loaded = false;
                     scored += shot;
                     counter.set(0);
-                    note(String.format(Locale.US, "%s: %d out%s", s.name, shot, firedOnTheMove ? " (started on the move)" : ""));
+                    note(String.format(Locale.US, "%s: %d out, gate open %.1f s, closed: %s%s", s.name, shot, open, why,
+                            firedOnTheMove ? " (started on the move)" : ""));
                     nextStep();
                 }
                 break;

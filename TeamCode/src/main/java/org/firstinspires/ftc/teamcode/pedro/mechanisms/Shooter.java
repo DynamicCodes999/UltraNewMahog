@@ -69,7 +69,9 @@ public class Shooter {
     public static double MAX_PAUSE_SEC = 0.6;        // never pause longer than this (low battery)
     public static double AT_SPEED_TOLERANCE_RPM = 150;
     // Gate (same numbers and timing as drivetest)
-    public static double GATE_CLOSED_POS = 0.2, GATE_OPEN_POS = 0.1;   // open was 0.09
+    // The only two places the gate ever goes. Same as drivetest (tuned 11/29/26). Open was 0.1
+    // here, past drivetest's 0.13, which pushed the gate farther than it was tuned for.
+    public static double GATE_CLOSED_POS = 0.2, GATE_OPEN_POS = 0.13;   // open was 0.1 (0.09 before that)
     /** The gate first opens only once the launcher has been at speed this long since it was turned on. */
     public static double GATE_OPEN_WAIT_SEC = 2.0;
     /** After feeding stops, the gate (and feeder and launcher) stay on this much longer for the last ball. */
@@ -127,6 +129,9 @@ public class Shooter {
         Servo g;
         try { g = hardwareMap.get(Servo.class, "gate"); } catch (Exception e) { g = null; }
         gate = g;
+        // Closed right away, in INIT. Before, nothing told the gate where to be until start, so it
+        // hung loose with the preloads leaning on it.
+        if (gate != null) gate.setPosition(GATE_CLOSED_POS);
     }
 
     /**
