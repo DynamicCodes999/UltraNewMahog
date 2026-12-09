@@ -143,6 +143,10 @@ public class Turret {
 
     private double leftLimitDeg = Double.NaN, rightLimitDeg = Double.NaN;
 
+    // Lead for this OpMode only (statics would carry over into the next OpMode). Defaults = the statics.
+    private boolean leadOn = LEAD_ENABLED;
+    private double leadBallSpeed = BALL_SPEED_IN_PER_SEC, leadGain = 1.0, leadReleaseDelaySec = 0;
+
     public Turret(HardwareMap hardwareMap, String servoName) {
         servo = hardwareMap.get(Servo.class, servoName);
         configurePwm(servo);
@@ -223,7 +227,10 @@ public class Turret {
         }
         transSinceFrameDeg += transRateDps * dt;
         double bearingRateDps = transRateDps - motion.getYawRateDegPerSec();
-        leadDeg = computeLeadDeg(motion);
+        double leadRange = tracker.getTargetRangeIn();
+        if (Double.isNaN(leadRange)) leadRange = getOdometryDistance(motion);
+        if (Double.isNaN(leadRange)) leadRange = TYPICAL_SHOT_RANGE_IN;
+        leadDeg = computeLeadDeg(motion, leadRange);
         double heading = motion.getHeadingDeg();
 
         State before = state;
@@ -387,13 +394,37 @@ public class Turret {
         return Math.toDegrees(Math.atan2(CAMERA_LEFT_OF_SHOOTER_IN, r));
     }
 
+    /**
+     * Shoot-while-moving settings for this OpMode (MoveShootTest tunes them live).
+     * ballSpeedInPerSec: the ball's speed leaving the launcher; slower = more lead.
+     * gain: multiplies the lead (1 = the plain math).
+     * releaseDelaySec: time from "aimed" to the ball actually leaving; the robot keeps sliding
+     * sideways that long, so it adds that much more lead.
+     */
+    public void setLead(boolean on, double ballSpeedInPerSec, double gain, double releaseDelaySec) {
+        leadOn = on;
+        leadBallSpeed = Math.max(50, ballSpeedInPerSec);
+        leadGain = gain;
+        leadReleaseDelaySec = Math.max(0, releaseDelaySec);
+    }
+
     /** Aim this far left (+) of the hive to cancel the robot's sideways motion. */
-    private double computeLeadDeg(RobotMotion motion) {
-        if (!LEAD_ENABLED || !motion.hasOdometry()) return 0;
+    private double computeLeadDeg(RobotMotion motion, double rangeIn) {
+        if (!leadOn || !motion.hasOdometry()) return 0;
         double a = Math.toRadians(angleDeg);
         double vRight = motion.getRobotVxForward() * Math.sin(a) - motion.getRobotVyLeft() * Math.cos(a);
-        double lead = Math.toDegrees(Math.asin(Range.clip(vRight / BALL_SPEED_IN_PER_SEC, -1, 1)));
+        double lead = leadGain * Math.toDegrees(Math.asin(Range.clip(vRight / leadBallSpeed, -1, 1)));
+        if (leadReleaseDelaySec > 0) {
+            lead += Math.toDegrees(Math.atan2(vRight * leadReleaseDelaySec, Math.max(PREDICT_MIN_RANGE_IN, rangeIn)));
+        }
         return Range.clip(lead, -MAX_LEAD_DEG, MAX_LEAD_DEG);
+    }
+
+    /** Robot speed sideways across the turret's aim, in/s (+ = to the right). 0 without Pedro. */
+    public double getSpeedAcrossTarget(RobotMotion motion) {
+        if (!motion.hasOdometry()) return 0;
+        double a = Math.toRadians(angleDeg);
+        return motion.getRobotVxForward() * Math.sin(a) - motion.getRobotVyLeft() * Math.cos(a);
     }
 
     /** With odometry + a 3D range, store where the hive is on the field. */
