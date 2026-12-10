@@ -19,7 +19,8 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  * limits are exact: it's never sent past LEFT_LIMIT_POS / RIGHT_LIMIT_POS.
  *
  * Before it can move, set it up with the TurretServoTune TeleOp and copy SERVO_FORWARD_POS,
- * SERVO_RANGE_DEG and SERVO_DIRECTION in here. Until then it stays still.
+ * SERVO_RANGE_DEG, SERVO_DIRECTION, LEFT_LIMIT_POS and RIGHT_LIMIT_POS in here. Until all five
+ * are filled in it stays still.
  *
  * How it aims: each camera frame is 20 to 60 ms old when it arrives. On a new frame it works out
  *     hive direction = turret angle when the frame was taken - tx
@@ -45,13 +46,16 @@ public class Turret {
     public enum State { OFF, MANUAL, LOCKED, COAST, ODOMETRY, HOLD, SEARCH, FORWARD }
 
     // ---- Servo setup (from TurretServoTune) ----
+    // Cleared 12/10/26 to measure again. NaN = not measured yet, and the turret stays still until
+    // these three and the two limits below are all filled in. Old numbers: forward 0.730,
+    // range 333, direction 1, left limit 1.00, right limit 0.340.
     /** Servo position with the turret pointing straight forward. NaN = not set up, the turret stays still. */
-    public static double SERVO_FORWARD_POS = 0.730;   // measured on the robot
+    public static double SERVO_FORWARD_POS = Double.NaN;   // was 0.730
     /** Turret degrees for the whole servo travel (position 0 to 1). Axon servo mode is up to 355.
      *  Too big is the safe side: the turret then turns less than asked. */
-    public static double SERVO_RANGE_DEG = 333;   // measured: forward 0.730, straight left 1.000
+    public static double SERVO_RANGE_DEG = Double.NaN;   // was 333
     /** +1 if a higher servo position turns the turret left (counter-clockwise from above), -1 if right. */
-    public static double SERVO_DIRECTION = 1;   // left stop is at 1.00, right at 0.340, so higher = left
+    public static double SERVO_DIRECTION = Double.NaN;   // was 1
     /** Pulse widths for the Axon's full travel (its spec is 500 to 2500 us). */
     public static double PWM_MIN_US = 500, PWM_MAX_US = 2500;
     /** How fast the turret really turns, deg/s, used to guess where it is while it's still moving. */
@@ -65,7 +69,7 @@ public class Turret {
      * by hand or by itself. USE_LIMITS = false allows the servo's whole travel (0 to 1).
      */
     public static boolean USE_LIMITS = true;
-    public static double LEFT_LIMIT_POS = 1.00, RIGHT_LIMIT_POS = 0.340;
+    public static double LEFT_LIMIT_POS = Double.NaN, RIGHT_LIMIT_POS = Double.NaN;   // were 1.00 and 0.340
 
     // ---- Aim ----
     /** How far the Limelight sits left of the shooter's center line, inches (negative if right).
@@ -161,8 +165,11 @@ public class Turret {
         if (s instanceof PwmControl) ((PwmControl) s).setPwmRange(new PwmControl.PwmRange(PWM_MIN_US, PWM_MAX_US));
     }
 
-    /** SERVO_FORWARD_POS has been filled in from TurretServoTune. */
-    public static boolean isServoSetUp() { return !Double.isNaN(SERVO_FORWARD_POS); }
+    /** All the numbers from TurretServoTune have been filled in (the limits too, if they're used). */
+    public static boolean isServoSetUp() {
+        return !Double.isNaN(SERVO_FORWARD_POS) && !Double.isNaN(SERVO_RANGE_DEG) && !Double.isNaN(SERVO_DIRECTION)
+                && (!USE_LIMITS || (!Double.isNaN(LEFT_LIMIT_POS) && !Double.isNaN(RIGHT_LIMIT_POS)));
+    }
 
     /** Servo position for a turret angle (deg, + = left). */
     public static double servoPositionFor(double angleDeg) {
@@ -446,7 +453,7 @@ public class Turret {
 
     /** Why the turret isn't moving, or null if it's fine. */
     public String safetyStop() {
-        return isServoSetUp() ? null : "not set up. Run TurretServoTune and copy SERVO_FORWARD_POS into Turret.java.";
+        return isServoSetUp() ? null : "not set up. Run TurretServoTune and copy the numbers into Turret.java.";
     }
 
     /** Setup note for telemetry, or null. */
