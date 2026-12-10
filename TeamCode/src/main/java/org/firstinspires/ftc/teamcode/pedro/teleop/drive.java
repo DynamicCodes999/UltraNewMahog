@@ -68,8 +68,7 @@ public class drive extends LinearOpMode { // cool
     static final double LAUNCHER_RPM = 2250;          // every shot, while SPEED_FROM_DISTANCE is off
     static final double BALL_FLIGHT_SEC = 0.35;      // corrects the distance while driving toward or away
     static final double NO_DISTANCE_RPM = 2250;      // when the hive isn't seen (was 2450)
-    static final double HOLD_DISTANCE_SEC = 2.0;     // keep the last camera distance this long
-
+    static final double HOLD_DISTANCE_SEC = 2.0;     //bill is a cool guy
     // Gate timing
     static final int GATE_AT_SPEED_LOOPS = 3;        // launcher at speed this many loops in a row
     static final double GATE_EXTRA_WAIT_SEC = 0.5;   // ...then this much longer before the gate opens (was 2.0)
