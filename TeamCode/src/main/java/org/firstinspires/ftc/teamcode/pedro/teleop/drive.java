@@ -50,7 +50,7 @@ import java.util.Locale;
  * three at 0:20 left.
  */
 @TeleOp(name = "drive")
-public class drive extends LinearOpMode {
+public class drive extends LinearOpMode { // cool
 
     // Drive: plain mecanum, same as drivetest, full speed. Wheels on BRAKE.
     static final double MAX_DRIVE_POWER = 1.0;      // driving and strafing, full speed (was 0.9)
