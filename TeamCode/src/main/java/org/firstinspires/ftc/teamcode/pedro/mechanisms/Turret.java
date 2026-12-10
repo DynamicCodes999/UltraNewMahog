@@ -46,16 +46,16 @@ public class Turret {
     public enum State { OFF, MANUAL, LOCKED, COAST, ODOMETRY, HOLD, SEARCH, FORWARD }
 
     // ---- Servo setup (from TurretServoTune) ----
-    // Cleared 12/10/26 to measure again. NaN = not measured yet, and the turret stays still until
-    // these three and the two limits below are all filled in. Old numbers: forward 0.730,
-    // range 333, direction 1, left limit 1.00, right limit 0.340.
+    // Measured again 12/10/26: forward and both limits. Range and direction are still the old
+    // ones. Old numbers: forward 0.730, left limit 1.00, right limit 0.340.
+    // Setting any of these five to NaN makes the turret stay still.
     /** Servo position with the turret pointing straight forward. NaN = not set up, the turret stays still. */
-    public static double SERVO_FORWARD_POS = Double.NaN;   // was 0.730
+    public static double SERVO_FORWARD_POS = 0.650;   // was 0.730
     /** Turret degrees for the whole servo travel (position 0 to 1). Axon servo mode is up to 355.
      *  Too big is the safe side: the turret then turns less than asked. */
-    public static double SERVO_RANGE_DEG = Double.NaN;   // was 333
+    public static double SERVO_RANGE_DEG = 333;   // not measured again
     /** +1 if a higher servo position turns the turret left (counter-clockwise from above), -1 if right. */
-    public static double SERVO_DIRECTION = Double.NaN;   // was 1
+    public static double SERVO_DIRECTION = 1;   // left is the higher number
     /** Pulse widths for the Axon's full travel (its spec is 500 to 2500 us). */
     public static double PWM_MIN_US = 500, PWM_MAX_US = 2500;
     /** How fast the turret really turns, deg/s, used to guess where it is while it's still moving. */
@@ -69,7 +69,7 @@ public class Turret {
      * by hand or by itself. USE_LIMITS = false allows the servo's whole travel (0 to 1).
      */
     public static boolean USE_LIMITS = true;
-    public static double LEFT_LIMIT_POS = Double.NaN, RIGHT_LIMIT_POS = Double.NaN;   // were 1.00 and 0.340
+    public static double LEFT_LIMIT_POS = 1.0, RIGHT_LIMIT_POS = 0.010;   // right was 0.340
 
     // ---- Aim ----
     /** How far the Limelight sits left of the shooter's center line, inches (negative if right).
