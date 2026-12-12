@@ -59,6 +59,9 @@ public class CycleAuto extends LinearOpMode {
     public static boolean SHOOT_BY_UP_CELL = true;   // false: back spot after the garden and far flower, crowd spot after the wall flower
     public static int FIRST_TIP_BALLS = 3, NEXT_TIP_BALLS = 8;
     public static double HIT_RATE = 1.0;
+    // The preload volley always counts as a tip, even if the ball counter missed some shots
+    // or the camera still reads the old cell up. Go shoot the other cell next.
+    public static boolean PRELOADS_ALWAYS_TIP = true;
     public static int PARTNER_PRELOADS = 4;
     public static double PRELOADS_MAX_IN = 65;       // up cell farther than this: drive to its spot before the preloads
     public static double SWITCH_SPOT_MIN_IN = 30;
@@ -264,6 +267,7 @@ public class CycleAuto extends LinearOpMode {
     private Cell upByHand = null;
     private Cell upAtStart = null;
     private Cell guessedTipFrom = null;
+    private boolean preloadTipLocked = false;   // camera can't undo the preload tip until it agrees once
     private final ElapsedTime guessTimer = new ElapsedTime();
     private Cell upAtVolleyStart = null;
     private int toTipAtVolleyStart = 0;
@@ -562,7 +566,8 @@ public class CycleAuto extends LinearOpMode {
         if (!tracker.isTipConfirmed() || tracker.isTipUnsettled()) return;
         Cell seen = tracker.getUpCell();
         if (seen == null) return;
-        if (seen == hive.up) { guessedTipFrom = null; hiveSource = "camera"; return; }
+        if (seen == hive.up) { guessedTipFrom = null; preloadTipLocked = false; hiveSource = "camera"; return; }
+        if (preloadTipLocked) return;
         if (guessedTipFrom != null && guessTimer.seconds() < HiveTracker.TIP_STALE_SEC + 0.2) return;
         if (guessedTipFrom != null && seen == guessedTipFrom) {
             hive.tips = Math.max(0, hive.tips - 1);
@@ -581,12 +586,18 @@ public class CycleAuto extends LinearOpMode {
 
     private void countVolley(int shot) {
         int in = ballsIn(shot);
+        boolean preloads = !afterPickup && PRELOADS_ALWAYS_TIP && hive.up == upAtVolleyStart;
+        if (preloads && in < hive.toTip) {
+            note(String.format(Locale.US, "preloads: counted %d in, counting it as a tip anyway", in));
+            in = hive.toTip;
+        }
         if (hive.up != upAtVolleyStart) {
             hive.toTip = Math.max(1, NEXT_TIP_BALLS - Math.max(0, in - toTipAtVolleyStart));
         } else if (hive.add(in)) {
             guessedTipFrom = upAtVolleyStart;
             guessTimer.reset();
-            hiveSource = "our count";
+            preloadTipLocked = preloads;
+            hiveSource = preloads ? "preloads tip it" : "our count";
             note("our count says that tipped it, " + cellName(hive.up) + " up now");
         }
         aimTurretAt(hive.up);
