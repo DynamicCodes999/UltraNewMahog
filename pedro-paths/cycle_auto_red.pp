@@ -40,7 +40,7 @@
       "kind": "atomic",
       "endPoint": {
         "x": 9.8,
-        "y": 15.5
+        "y": 14.5
       },
       "controlPoints": [],
       "heading": {

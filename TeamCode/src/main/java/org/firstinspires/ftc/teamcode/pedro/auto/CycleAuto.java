@@ -49,7 +49,7 @@ public class CycleAuto extends LinearOpMode {
     public static double[] PARK_MIDDLE_END = {16, 97, 90};
     public static double[] PARK_CORNER_END = {16, 120, 270};
     public static double FAR_FLOWER_DEEPER_IN = 2;
-    public static double GARDEN_PLOW_STOP_SHORT_IN = 6;
+    public static double GARDEN_PLOW_STOP_SHORT_IN = 5;   // was 6
     public static int EXTRA_ROUNDS = 2;
 
     // Partner menu questions. Off: no partner questions, and we act as if the partner does nothing.
