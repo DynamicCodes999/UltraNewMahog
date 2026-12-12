@@ -110,9 +110,11 @@ public class CycleAuto extends LinearOpMode {
     public static int GARDEN_PUMPS = 1;
 
     /** Parking: each end of the loading zone (red x 0 to 11, y 97 to 120), with about half the
-     *  robot in it, so our partner fits at the other end. FieldMap's A and B overlap each other. */
-    public static double[] PARK_CROWD_END = {16, 97, 90};
-    public static double[] PARK_FAR_END = {16, 120, 270};
+     *  robot in it, so our partner fits at the other end. FieldMap's A and B overlap each other.
+     *  Middle end = toward the middle of the field; corner end = by the back wall for red, the
+     *  crowd wall for blue. */
+    public static double[] PARK_MIDDLE_END = {16, 97, 90};    // was PARK_CROWD_END
+    public static double[] PARK_CORNER_END = {16, 120, 270};  // was PARK_FAR_END
     /** Tilt the camera this many degrees lower than in drive while looking at the hive. */
     public static double CAMERA_DOWN_DEG = 5;
 
@@ -135,7 +137,7 @@ public class CycleAuto extends LinearOpMode {
     public static boolean TRUST_GRAB_COUNT = false;
 
     /** Start shooting this close to the shooting spot, while still driving. 0 turns it off. */
-    public static double SHOOT_EARLY_IN = 12;
+    public static double SHOOT_EARLY_IN = 0;   // was 12. Shots on the move went wide on the far side; the preloads are shot standing still.
     // Shooting works the same way as LT in drive.java: only the launcher runs while it waits, the
     // gate opens once the launcher has been at speed GATE_AT_SPEED_LOOPS loops in a row and then
     // GATE_EXTRA_WAIT_SEC more (no waiting for the turret), feeder and intake hold their speed
@@ -145,11 +147,22 @@ public class CycleAuto extends LinearOpMode {
     public static double GATE_EXTRA_WAIT_SEC = 0.25;    // drive waits 0.5
     /** The first volley (the preloads) waits longer: the launcher at speed this long first. */
     public static double FIRST_GATE_WAIT_SEC = 2.0;     // back to the original 2 s (was 1.25, then 0.25)
-    /** Launcher speed for every shot in this auto. The speed from the distance was too hot and
-     *  changed from volley to volley, mostly on the far side after the tip. */
+    /** Launcher speed for the preload shot (with SPEED_FROM_ODOMETRY off, for every shot). The
+     *  camera speed from the distance was too hot and changed from volley to volley, mostly on
+     *  the far side after the tip. */
     public static double LAUNCHER_RPM = 2300;   // was 2250
     /** true = speed from the distance to the hive (the shot table) instead of LAUNCHER_RPM. */
     public static boolean SPEED_FROM_DISTANCE = false;
+    /** true = speed from the odometry distance to the cell we're aiming at: LAUNCHER_RPM at
+     *  LAUNCHER_RPM_AT_IN (crowd wall start to the crowd-side cell, the preload shot that works),
+     *  plus RPM_PER_IN for every inch farther (minus for closer). Odometry doesn't jump around like
+     *  the camera distance did. The far-side spot is 39 in from the back cell but 71 in from the
+     *  crowd-side cell, so one fixed speed can't hit both. false = LAUNCHER_RPM for every shot. */
+    public static boolean SPEED_FROM_ODOMETRY = true;
+    public static double LAUNCHER_RPM_AT_IN = 47;
+    /** Starting guess from the shot table's slope (2200 at 36 in, 2450 at 60, 2750 at 84). */
+    public static double RPM_PER_IN = 11;
+    public static double MIN_LAUNCHER_RPM = 2100, MAX_LAUNCHER_RPM = 2700;
     /** Launcher PIDF for CycleAuto only (drive and the other autos keep Shooter's P 7, D 1, F 11.7). */
     public static double LAUNCHER_P = 7.0, LAUNCHER_I = 0.0, LAUNCHER_D = 1.0, LAUNCHER_F = 11.7;   // P was 6, D was 1.5
     // Old CycleAuto PIDF (Shooter's): P = 7.0, I = 0.0, D = 1.0, F = 11.7
@@ -159,6 +172,9 @@ public class CycleAuto extends LinearOpMode {
     public static double SPIN_UP_MAX_SEC = 2.0;         // was 4 (from the start of the auto)
     // drive stops when you press LT again; the auto stops by itself:
     public static double VOLLEY_DONE_SEC = 0.6;         // this long after the last ball (was 1.0)
+    /** Same, for volleys after a pickup: those balls come in spread out along the intake, so the
+     *  next one can take longer to reach the gate than with the preloads. */
+    public static double PICKUP_VOLLEY_DONE_SEC = 1.0;
     public static double NO_SHOT_SEC = 1.0;             // no ball at all this long after the gate opens (was 1.5)
     public static double VOLLEY_MAX_SEC = 3.0;          // never longer than this (was 4.0)
     /** The gate stays open at least this long, whatever the ball count says. The count comes from
@@ -203,6 +219,44 @@ public class CycleAuto extends LinearOpMode {
         @Override public String toString() { return label; }
     }
 
+    /** Which end of our side the partner's auto drives in. The garden end has the garden and the
+     *  flower on our driver-station wall; the flower end has the flower on the far wall. */
+    enum PartnerEnd { NONE, GARDEN_END, FLOWER_END }
+    /** Loading zone end to park in. */
+    enum ParkEnd { NEAREST, MIDDLE, CORNER }
+
+    private static class PartnerChoice {
+        final PartnerEnd end; final String label;
+        PartnerChoice(PartnerEnd e, String l) { end = e; label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    private static class ParkChoice {
+        final ParkEnd end; final String label;
+        ParkChoice(ParkEnd e, String l) { end = e; label = l; }
+        @Override public String toString() { return label; }
+    }
+
+    /** Red's garden is at the crowd wall, blue's at the back wall, so the names depend on the alliance. */
+    private static String gardenWall(Alliance a) { return a == Alliance.RED ? "crowd wall" : "back wall"; }
+    private static String flowerWall(Alliance a) { return a == Alliance.RED ? "back wall" : "crowd wall"; }
+
+    private static PartnerChoice[] partnerChoices(Alliance a) {
+        return new PartnerChoice[]{
+                new PartnerChoice(PartnerEnd.NONE, "No, or it stays out of our way. We go everywhere"),
+                new PartnerChoice(PartnerEnd.GARDEN_END, "Yes, at the garden end (" + gardenWall(a)
+                        + "). We skip the garden and the wall flower"),
+                new PartnerChoice(PartnerEnd.FLOWER_END, "Yes, at the far flower end (" + flowerWall(a)
+                        + "). We skip the far flower")};
+    }
+
+    private static ParkChoice[] parkChoices(Alliance a) {
+        return new ParkChoice[]{
+                new ParkChoice(ParkEnd.NEAREST, "Whichever end is closer"),
+                new ParkChoice(ParkEnd.MIDDLE, "End toward the middle of the field. Partner parks in the corner end"),
+                new ParkChoice(ParkEnd.CORNER, "Corner end, by the " + flowerWall(a) + ". Partner parks at the middle end")};
+    }
+
     private static StartChoice[] startChoices(Alliance a) {
         boolean red = a == Alliance.RED;
         return new StartChoice[]{
@@ -240,8 +294,8 @@ public class CycleAuto extends LinearOpMode {
     private StartSpot start = StartSpot.AUDIENCE_WALL;
     private Plan plan = Plan.EVERYTHING;
     private boolean partnerFirst = false;
-    private AutoSettings.PartnerSide partnerSide = AutoSettings.PartnerSide.NONE;
-    private AutoSettings.ParkSpot parkChoice = AutoSettings.ParkSpot.NEAREST;
+    private PartnerEnd partnerEnd = PartnerEnd.NONE;
+    private ParkEnd parkEnd = ParkEnd.NEAREST;
     private double partnerSec = 0;
     private Pose startPose;
     private final List<Step> route = new ArrayList<>();
@@ -261,6 +315,7 @@ public class CycleAuto extends LinearOpMode {
     private boolean warmedUp = false;
     private int volleyStartShots = 0, pickupStartGrabs = 0, scored = 0, volleys = 0;
     private double gateWait = 0;   // this volley's extra gate wait
+    private boolean afterPickup = false;   // this volley is not the preloads
     private String lastNote = "", parkReason = "";
     private final List<String> log = new ArrayList<>();
 
@@ -279,10 +334,10 @@ public class CycleAuto extends LinearOpMode {
                 .prompt("partnerSec", () -> prompter.getOrDefault("first", FirstShot.US) == FirstShot.PARTNER
                         ? new ValuePrompt<>("Longest to wait for the tip (seconds)", Integer.class, 1, 25, 10, 1)
                         : null)
-                .prompt("partnerSide", new OptionPrompt<>("Where does our partner's auto drive? We stay off that half",
-                        AutoSettings.PartnerSide.class))
-                .prompt("park", new OptionPrompt<>("Where do we park? Our partner takes the other end",
-                        AutoSettings.ParkSpot.class))
+                .prompt("partnerEnd", () -> new OptionPrompt<>("Does our partner's auto drive on our side of the field? If yes, which end? We stay out of that end so we don't crash",
+                        partnerChoices(prompter.getOrDefault("alliance", Alliance.RED))))
+                .prompt("park", () -> new OptionPrompt<>("Which end of our loading zone do we park in? Leave the other end for our partner",
+                        parkChoices(prompter.getOrDefault("alliance", Alliance.RED))))
                 .showSummary();
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
         alliance = prompter.getOrDefault("alliance", Alliance.RED);
@@ -292,8 +347,10 @@ public class CycleAuto extends LinearOpMode {
         int delaySec = prompter.getOrDefault("delay", 0);
         partnerFirst = prompter.getOrDefault("first", FirstShot.US) == FirstShot.PARTNER;
         partnerSec = partnerFirst ? prompter.getOrDefault("partnerSec", 10) : 0;
-        partnerSide = prompter.getOrDefault("partnerSide", AutoSettings.PartnerSide.NONE);
-        parkChoice = prompter.getOrDefault("park", AutoSettings.ParkSpot.NEAREST);
+        PartnerChoice pc = prompter.getOrDefault("partnerEnd", null);
+        partnerEnd = pc == null ? PartnerEnd.NONE : pc.end;
+        ParkChoice pk = prompter.getOrDefault("park", null);
+        parkEnd = pk == null ? ParkEnd.NEAREST : pk.end;
         // The menu buttons count as presses too. Clear them, or a B from the menu switches to red below.
         for (com.qualcomm.robotcore.hardware.Gamepad g : new com.qualcomm.robotcore.hardware.Gamepad[]{gamepad1, gamepad2}) {
             g.xWasPressed(); g.bWasPressed(); g.aWasPressed(); g.yWasPressed();
@@ -338,9 +395,8 @@ public class CycleAuto extends LinearOpMode {
             telemetry.addData("Place it", placement());
             telemetry.addData("First drive", firstDrive());
             telemetry.addData("Plan", plan);
-            telemetry.addData("Partner", partnerSide == AutoSettings.PartnerSide.NONE ? "anywhere, we go anywhere"
-                    : "uses " + (partnerSide == AutoSettings.PartnerSide.FAR_HALF ? "the far half" : "the crowd half") + ", we stay off it");
-            telemetry.addData("Park", parkChoice);
+            telemetry.addData("Partner", partnerLine());
+            telemetry.addData("Park", parkLine());
             if (partnerFirst) telemetry.addData("Partner first", "shoots when the hive tips (%s up now), or after %.0f s",
                     tracker.getUpCell() == null ? "don't know which cell" : cellName(tracker.getUpCell()), partnerSec);
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED, aiming by odometry only"
@@ -464,11 +520,32 @@ public class CycleAuto extends LinearOpMode {
         return map.flowerApproach(f);
     }
 
-    /** In the half of our side the partner said they use (red y under 72 is the crowd half). */
+    /** In the end of our side the partner said they use. In red coordinates the garden end is y
+     *  under 72 (blue is red turned around, so its garden end is at the back wall). */
     private boolean inPartnerHalf(Pose p) {
-        if (partnerSide == AutoSettings.PartnerSide.NONE) return false;
+        if (partnerEnd == PartnerEnd.NONE) return false;
         double redY = alliance == Alliance.BLUE ? 144 - p.y() : p.y();
-        return (redY < 72) == (partnerSide == AutoSettings.PartnerSide.AUDIENCE_HALF);
+        return (redY < 72) == (partnerEnd == PartnerEnd.GARDEN_END);
+    }
+
+    /** INIT line: what the partner choice means for our route, in plain words. */
+    private String partnerLine() {
+        if (partnerEnd == PartnerEnd.NONE) return "not on our side, we go everywhere";
+        List<String> skip = new ArrayList<>();
+        if (inPartnerHalf(pickupSpot(Flower.GARDEN))) skip.add("garden");
+        if (inPartnerHalf(pickupSpot(Flower.ALLIANCE_WALL))) skip.add("wall flower");
+        if (inPartnerHalf(pickupSpot(Flower.SCORING_SIDE))) skip.add("far flower");
+        String end = partnerEnd == PartnerEnd.GARDEN_END ? "garden end (" + gardenWall(alliance) + ")"
+                : "far flower end (" + flowerWall(alliance) + ")";
+        return "drives at the " + end + ". We skip the " + String.join(" and the ", skip)
+                + " and shoot from the other end";
+    }
+
+    /** INIT line: where we park and where that leaves room for the partner. */
+    private String parkLine() {
+        if (parkEnd == ParkEnd.MIDDLE) return "loading zone, end toward the middle. Partner parks in the corner end";
+        if (parkEnd == ParkEnd.CORNER) return "loading zone, corner end by the " + flowerWall(alliance) + ". Partner parks at the middle end";
+        return "loading zone, whichever end is closer when we get there";
     }
 
     /** A shooting spot turned to face the hive, moved to our half if the partner uses the other. */
@@ -495,9 +572,9 @@ public class CycleAuto extends LinearOpMode {
     }
 
     private Pose parkFrom(Pose p) {
-        Pose a = map.pose(PARK_CROWD_END), b = map.pose(PARK_FAR_END);
-        if (parkChoice == AutoSettings.ParkSpot.A) return a;
-        if (parkChoice == AutoSettings.ParkSpot.B) return b;
+        Pose a = map.pose(PARK_MIDDLE_END), b = map.pose(PARK_CORNER_END);
+        if (parkEnd == ParkEnd.MIDDLE) return a;
+        if (parkEnd == ParkEnd.CORNER) return b;
         return p.distance(a) <= p.distance(b) ? a : b;
     }
 
@@ -699,6 +776,7 @@ public class CycleAuto extends LinearOpMode {
     private void startVolley(String how) {
         firing = true;
         gateWait = volleys > 0 && isFarSideShot(current()) ? FAR_SIDE_GATE_WAIT_SEC : 0;
+        afterPickup = volleys > 0;
         volleys++;
         intakeOn = true;
         volleyStartShots = counter.shotsTotal();
@@ -853,15 +931,16 @@ public class CycleAuto extends LinearOpMode {
                 String why = null;
                 if (open >= VOLLEY_MAX_SEC) why = "time limit";
                 else if (minDone && END_AT_FOUR_SHOTS && shot >= BallCounter.CAPACITY) why = "4 counted";
-                else if (minDone && shot > 0 && counter.secSinceShot() > VOLLEY_DONE_SEC) why = "no more balls";
+                else if (minDone && shot > 0 && counter.secSinceShot() > (afterPickup ? PICKUP_VOLLEY_DONE_SEC : VOLLEY_DONE_SEC))
+                    why = "no more balls";
                 else if (minDone && shot == 0 && open > NO_SHOT_SEC) why = "no ball seen";
                 if (why != null) {
                     firing = false;
                     loaded = false;
                     scored += shot;
                     counter.set(0);
-                    note(String.format(Locale.US, "%s: %d out, gate open %.1f s, closed: %s%s", s.name, shot, open, why,
-                            firedOnTheMove ? " (started on the move)" : ""));
+                    note(String.format(Locale.US, "%s: %d out, gate open %.1f s, closed: %s%s, %s", s.name, shot, open, why,
+                            firedOnTheMove ? " (started on the move)" : "", shotInfo()));
                     nextStep();
                 }
                 break;
@@ -874,9 +953,37 @@ public class CycleAuto extends LinearOpMode {
     /** Distance and launcher speed for the log and the screen. */
     private String shotInfo() {
         if (SPEED_FROM_DISTANCE) return solver.describe();
+        double speed = Math.hypot(motion.getRobotVxForward(), motion.getRobotVyLeft());
+        String moving = speed > 3 ? String.format(Locale.US, ", robot moving %.0f in/s", speed) : "";
+        if (SPEED_FROM_ODOMETRY) return String.format(Locale.US, "%.0f RPM for %.0f in to the %s%s",
+                launcherRpm(), aimDistanceIn(), aimCellName(), moving);
         double d = solver.getDistance();
-        return String.format(Locale.US, "%.0f RPM (fixed)%s", LAUNCHER_RPM,
-                Double.isNaN(d) ? "" : String.format(Locale.US, ", %.0f in from the hive", d));
+        return String.format(Locale.US, "%.0f RPM (fixed)%s%s", LAUNCHER_RPM,
+                Double.isNaN(d) ? "" : String.format(Locale.US, ", %.0f in from the hive", d), moving);
+    }
+
+    /** The cell we're aiming at: the camera's pick, else the up cell, else null (hive middle). */
+    private HiveTracker.Cell aimCell() {
+        return tracker.getTargetCell() != null ? tracker.getTargetCell() : tracker.getUpCell();
+    }
+
+    private String aimCellName() {
+        HiveTracker.Cell c = aimCell();
+        return c == null ? "middle of the hive" : cellName(c);
+    }
+
+    /** Odometry distance from the robot to the cell we're aiming at. */
+    private double aimDistanceIn() {
+        HiveTracker.Cell c = aimCell();
+        double[] t = c != null ? map.cellPosition(c) : map.hiveCenter();
+        Pose p = follower.pose();
+        return Math.hypot(t[0] - p.x(), t[1] - p.y());
+    }
+
+    private double launcherRpm() {
+        if (!SPEED_FROM_ODOMETRY) return LAUNCHER_RPM;
+        return Range.clip(LAUNCHER_RPM + RPM_PER_IN * (aimDistanceIn() - LAUNCHER_RPM_AT_IN),
+                MIN_LAUNCHER_RPM, MAX_LAUNCHER_RPM);
     }
 
     /** Where the code thinks the robot starts, in words, so the drive team can check it in INIT. */
@@ -928,7 +1035,7 @@ public class CycleAuto extends LinearOpMode {
         tracker.update();
         turret.update(tracker, motion, 0);
         double tableRpm = solver.update(tracker, turret, motion);   // keeps the distance up to date either way
-        shooter.setTargetRpm(SPEED_FROM_DISTANCE ? tableRpm : LAUNCHER_RPM);
+        shooter.setTargetRpm(SPEED_FROM_DISTANCE ? tableRpm : launcherRpm());
         boolean parked = phase == Phase.PARKED;
         shooter.setSpinning(!parked);
         // Like drive's LT: only the launcher runs while it waits to shoot (intake and feeder off).
