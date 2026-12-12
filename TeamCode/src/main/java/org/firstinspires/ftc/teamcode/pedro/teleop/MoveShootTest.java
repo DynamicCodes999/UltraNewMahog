@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.teleop;
 
+import static org.firstinspires.ftc.teamcode.pedro.RobotSettings.*;
+
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
@@ -60,14 +62,9 @@ import java.util.Locale;
 public class MoveShootTest extends LinearOpMode {
 
     // Drive
-    static final double MAX_DRIVE_POWER = 1.0, MAX_TURN_POWER = 1.0;
     static final double SLOW_DRIVE_POWER = 0.4;   // right trigger held
-    static final double RB_FEEDER_RPM = 60;
-    static final double SHOOT_FEEDER_RPM = 400;   // same as drive and drive split
 
     // Turret
-    static final double MANUAL_TURRET_POWER = 0.5;
-    static final double REZERO_HOLD_SEC = 1.0;
 
     // Starting numbers (tuned live on gamepad 2)
     static final double START_BALL_SPEED_IN_PER_SEC = 300;   // Turret's default
@@ -121,7 +118,9 @@ public class MoveShootTest extends LinearOpMode {
         shooter.setDirectGate(true);
         shooter.setPauseBetweenBalls(false);
         shooter.setHoldFeedSpeed(true);
-        shooter.setFeederShootRpm(SHOOT_FEEDER_RPM);
+        shooter.setFeederShootRpm(TELEOP_SHOOT_FEEDER_RPM);
+        shooter.setIntakeShootRpm(TELEOP_SHOOT_INTAKE_RPM);
+        shooter.setLauncherPidf(TELEOP_LAUNCHER_P, TELEOP_LAUNCHER_I, TELEOP_LAUNCHER_D, TELEOP_LAUNCHER_F);
         ShotTable table = new ShotTable();
 
         // Wheels after RobotMotion: Pedro's setup switches them to FLOAT (same fix as drive).
@@ -199,8 +198,8 @@ public class MoveShootTest extends LinearOpMode {
             boolean lt = gamepad1.left_trigger > 0.5;
             boolean ejecting = gamepad1.left_bumper;
 
-            double drivePower = gamepad1.right_trigger > 0.5 ? SLOW_DRIVE_POWER : MAX_DRIVE_POWER;
-            double turnPower = gamepad1.right_trigger > 0.5 ? SLOW_DRIVE_POWER : MAX_TURN_POWER;
+            double drivePower = gamepad1.right_trigger > 0.5 ? SLOW_DRIVE_POWER : TELEOP_DRIVE_POWER;
+            double turnPower = gamepad1.right_trigger > 0.5 ? SLOW_DRIVE_POWER : TELEOP_TURN_POWER;
             double x = Math.pow(gamepad1.left_stick_x, 3) * drivePower;
             double y = -Math.pow(gamepad1.left_stick_y, 3) * drivePower;
             double turn = Math.pow(gamepad1.right_stick_x, 3) * turnPower;
@@ -210,11 +209,11 @@ public class MoveShootTest extends LinearOpMode {
             rightBack.setPower(y + x - turn);
 
             double manual = 0;
-            if (gamepad1.dpad_left) manual = -MANUAL_TURRET_POWER;
-            else if (gamepad1.dpad_right) manual = MANUAL_TURRET_POWER;
+            if (gamepad1.dpad_left) manual = -TELEOP_MANUAL_TURRET_POWER;
+            else if (gamepad1.dpad_right) manual = TELEOP_MANUAL_TURRET_POWER;
             boolean back = gamepad1.back;
             if (back && !backWasDown) { backHeld.reset(); rezeroed = false; }
-            if (back && !rezeroed && backHeld.seconds() >= REZERO_HOLD_SEC) {
+            if (back && !rezeroed && backHeld.seconds() >= TELEOP_REZERO_HOLD_SEC) {
                 turret.rezero();
                 rezeroed = true;
                 gamepad1.rumble(400);
@@ -321,7 +320,7 @@ public class MoveShootTest extends LinearOpMode {
             shooter.setStaging(false);
             shooter.setIntaking(intakeOn && !lt);
             shooter.setStageFeeder(true);
-            shooter.setStageFeederRpm(RB_FEEDER_RPM);
+            shooter.setStageFeederRpm(TELEOP_RB_FEEDER_RPM);
             shooter.setEjecting(ejecting);
             shooter.setGateHeldOpen(false);
             shooter.update();

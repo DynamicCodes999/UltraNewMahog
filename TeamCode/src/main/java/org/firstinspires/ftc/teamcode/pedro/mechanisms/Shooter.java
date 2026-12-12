@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.mechanisms;
 
+import static org.firstinspires.ftc.teamcode.pedro.RobotSettings.*;
+
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -25,57 +27,10 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
  */
 public class Shooter {
 
-    // Intake
+    // Tuning numbers (speeds, PIDF, gate, jam) are in RobotSettings. These are hardware facts.
     public static double INTAKE_TICKS_PER_REV = 145.1;
-    public static double INTAKE_RPM = 500;
-    public static double INTAKE_SHOOT_POWER = 1.0;   // while shooting: full power
-    // Feeder
     public static double FEEDER_TICKS_PER_REV = 145.1;
-    public static double FEEDER_STAGE_RPM = 225;     // while intaking: stage balls under the gate
-    public static double FEEDER_SHOOT_POWER = 0.75;  // while shooting (was 1.0)
-    // Hold-speed feeding (drive turns it on): while shooting, the feeder and intake run on speed
-    // control instead of plain power, so they keep their speed when the launcher pulls the battery
-    // down or a ball drags on them. Each is set below its top speed so there's power left to push.
-    public static double FEEDER_SHOOT_RPM = 860;     // 75% of the 1150 RPM motor
-    public static double INTAKE_SHOOT_RPM = 1000;    // about 87% of the 1150 RPM motor
-    // Launcher
     public static double LAUNCHER_TICKS_PER_REV = 28;
-    // Old: LAUNCHER_P = 14.0 (was 65 before that), LAUNCHER_I = 0.0, LAUNCHER_D = 0.0, LAUNCHER_F = 11.7
-    public static double LAUNCHER_P = 7.0,    // 12/4/26
-             LAUNCHER_I = 0.0, LAUNCHER_D = 1.0, LAUNCHER_F = 11.7;
-    public static double BOOST_BELOW_RPM = 80;       // full power when this far below target...
-    public static double BOOST_UNTIL_RPM = 25;       // ...until this close (P 14 alone barely pushes the last 100 RPM)
-    // Between balls: after a ball goes out the launcher slows down. This rule stopped the feeder
-    // and intake dead until it was back up to speed. Off everywhere now: stopping left the next
-    // ball sitting half under the gate, which is where the balls were jamming. drive had it off already.
-    public static boolean WAIT_FOR_SPEED_BETWEEN_BALLS = false;
-    /** Feeder and intake hold FEEDER_SHOOT_RPM / INTAKE_SHOOT_RPM while shooting (drive's setting, now the autos' too). */
-    public static boolean HOLD_FEED_SPEED = true;
-    // Jam: while shooting, the feeder nearly stopped means a ball is stuck. Back the feeder and
-    // intake off for a moment so the ball drops loose, then push again.
-    public static boolean UNJAM = true;
-    public static double JAM_RPM = 200;              // feeder slower than this while shooting = stuck
-    public static double JAM_SEC = 0.25;             // ...for this long
-    public static double JAM_IGNORE_SEC = 0.3;       // not right after the gate opens (feeder still speeding up)
-    public static double UNJAM_RPM = 400;            // backwards at this speed
-    public static double UNJAM_SEC = 0.2;            // for this long
-    public static int UNJAM_TRIES = 3;               // most back-offs in one volley
-    // Gate closing: run the feeder backwards slowly for a moment with the gate still open, so a
-    // leftover ball drops back down and the gate doesn't close on it. 0 = close right away.
-    public static double PULL_BACK_SEC = 0.15;
-    public static double PULL_BACK_RPM = 300;
-    public static double PAUSE_BELOW_RPM = 100;      // a ball just went out: pause the feeder and intake
-    public static double RESUME_WITHIN_RPM = 50;     // back within this of the target: feed the next ball
-    public static double MAX_PAUSE_SEC = 0.6;        // never pause longer than this (low battery)
-    public static double AT_SPEED_TOLERANCE_RPM = 150;
-    // Gate (same numbers and timing as drivetest)
-    // The only two places the gate ever goes. Same as drivetest (tuned 11/29/26). Open was 0.1
-    // here, past drivetest's 0.13, which pushed the gate farther than it was tuned for.
-    public static double GATE_CLOSED_POS = 0.2, GATE_OPEN_POS = 0.13;   // open was 0.1 (0.09 before that)
-    /** The gate first opens only once the launcher has been at speed this long since it was turned on. */
-    public static double GATE_OPEN_WAIT_SEC = 2.0;
-    /** After feeding stops, the gate (and feeder and launcher) stay on this much longer for the last ball. */
-    public static double GATE_CLOSE_DELAY_SEC = 0.5;   // was 1.0
 
     private final DcMotorEx intake, feeder, launcher;
     private final Servo gate;   // null if it's not in the config
@@ -93,7 +48,8 @@ public class Shooter {
     private boolean directGate = false;   // the OpMode does the gate timing itself (drive)
     private boolean pauseBetweenBalls = WAIT_FOR_SPEED_BETWEEN_BALLS;
     private boolean holdFeedSpeed = HOLD_FEED_SPEED;
-    private double feederShootRpm = FEEDER_SHOOT_RPM;
+    private double feederShootRpm = AUTO_SHOOT_FEEDER_RPM;
+    private double intakeShootRpm = AUTO_SHOOT_INTAKE_RPM;
     private boolean wasGateOpen = false, pullingBack = false, unjamming = false, slow = false;
     private int unjamsThisVolley = 0, unjamsTotal = 0;
     private final ElapsedTime openedTimer = new ElapsedTime();
@@ -125,7 +81,7 @@ public class Shooter {
         launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         launcher.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER,
-                new PIDFCoefficients(LAUNCHER_P, LAUNCHER_I, LAUNCHER_D, LAUNCHER_F));
+                new PIDFCoefficients(AUTO_LAUNCHER_P, AUTO_LAUNCHER_I, AUTO_LAUNCHER_D, AUTO_LAUNCHER_F));
 
         Servo g;
         try { g = hardwareMap.get(Servo.class, "gate"); } catch (Exception e) { g = null; }
@@ -136,7 +92,7 @@ public class Shooter {
     }
 
     /**
-     * Launcher PIDF for this OpMode only (CycleAuto has its own). The LAUNCHER_P/I/D/F above stay
+     * Launcher PIDF for this OpMode only (CycleAuto has its own). The AUTO_LAUNCHER_P/I/D/F above stay
      * the same, so the next OpMode (drive) still gets those.
      */
     public void setLauncherPidf(double p, double i, double d, double f) {
@@ -162,10 +118,12 @@ public class Shooter {
      * True (autos): stop them until the launcher is back up to speed (WAIT_FOR_SPEED_BETWEEN_BALLS).
      */
     public void setPauseBetweenBalls(boolean on) { pauseBetweenBalls = on; }
-    /** True: feeder and intake hold FEEDER_SHOOT_RPM / INTAKE_SHOOT_RPM while shooting instead of a fixed power. */
+    /** True: feeder and intake hold AUTO_SHOOT_FEEDER_RPM / AUTO_SHOOT_INTAKE_RPM while shooting instead of a fixed power. */
     public void setHoldFeedSpeed(boolean on) { holdFeedSpeed = on; }
-    /** Feeder speed while shooting, for this OpMode only (FEEDER_SHOOT_RPM unless changed). */
+    /** Feeder speed while shooting, for this OpMode only (AUTO_SHOOT_FEEDER_RPM unless changed). */
     public void setFeederShootRpm(double rpm) { feederShootRpm = rpm; }
+    /** Intake speed while shooting, for this OpMode only (AUTO_SHOOT_INTAKE_RPM unless changed). */
+    public void setIntakeShootRpm(double rpm) { intakeShootRpm = rpm; }
     /** How long the launcher must be at speed, after it's turned on, before the gate first opens (GATE_OPEN_WAIT_SEC by default). */
     public void setGateOpenWaitSec(double sec) { gateOpenWaitSec = sec; }
     /** Gate button, for clearing a jam: opens the servo without running the feeder. */
@@ -313,7 +271,7 @@ public class Shooter {
                 intake.setPower(0);                // let the launcher get back up to speed
                 feeder.setPower(0);
             } else if (holdFeedSpeed) {
-                intake.setVelocity(INTAKE_SHOOT_RPM * INTAKE_TICKS_PER_REV / 60.0);
+                intake.setVelocity(intakeShootRpm * INTAKE_TICKS_PER_REV / 60.0);
                 feeder.setVelocity(feederShootRpm * FEEDER_TICKS_PER_REV / 60.0);
             } else {
                 intake.setPower(INTAKE_SHOOT_POWER);   // shooting: intake full, feeder FEEDER_SHOOT_POWER

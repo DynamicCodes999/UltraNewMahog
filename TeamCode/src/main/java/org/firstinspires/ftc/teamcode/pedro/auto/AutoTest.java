@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.auto;
 
+import org.firstinspires.ftc.teamcode.pedro.RobotSettings;
+
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
@@ -160,9 +162,9 @@ public class AutoTest extends LinearOpMode {
         boolean plow = Plow.usedAt(f);
         legs.add(new Leg("drive to " + f, map.flowerApproach(f), fast, !plow, false));
         if (plow) legs.add(new Leg("fold the plow down", null, 0, false, false, 1));
-        legs.add(new Leg(creepName, map.flower(f), plow ? Plow.CREEP_POWER : slow, false, true));
+        legs.add(new Leg(creepName, map.flower(f), plow ? RobotSettings.PLOW_CREEP_POWER : slow, false, true));
         if (plow) {
-            legs.add(new Leg("back out with the plow down", Plow.backOutTarget(map.flower(f), map.flower(f).heading()), Plow.BACK_OUT_POWER, false, false));
+            legs.add(new Leg("back out with the plow down", Plow.backOutTarget(map.flower(f), map.flower(f).heading()), RobotSettings.PLOW_BACK_OUT_POWER, false, false));
             legs.add(new Leg("fold the plow up", null, 0, false, false, -1));
         }
     }
@@ -309,9 +311,9 @@ public class AutoTest extends LinearOpMode {
         boolean plow = Plow.usedAt(f);
         steps.add(new Step9("drive to " + f, Job.DRIVE, map.flowerApproach(f), fast, !plow));
         if (plow) steps.add(new Step9("fold the plow down", Job.PLOW_DOWN, null, 0, false));
-        steps.add(new Step9("pick up at " + f, Job.PICKUP, map.flower(f), plow ? Plow.CREEP_POWER : slow, false));
+        steps.add(new Step9("pick up at " + f, Job.PICKUP, map.flower(f), plow ? RobotSettings.PLOW_CREEP_POWER : slow, false));
         if (plow) {
-            steps.add(new Step9("back out with the plow down", Job.DRIVE, Plow.backOutTarget(map.flower(f), map.flower(f).heading()), Plow.BACK_OUT_POWER, false));
+            steps.add(new Step9("back out with the plow down", Job.DRIVE, Plow.backOutTarget(map.flower(f), map.flower(f).heading()), RobotSettings.PLOW_BACK_OUT_POWER, false));
             steps.add(new Step9("fold the plow up", Job.PLOW_UP, null, 0, false));
         }
     }
@@ -472,7 +474,7 @@ public class AutoTest extends LinearOpMode {
                     break;
                 }
                 case SPINNING_UP: {
-                    // Shooter waits 2 s at speed before the gate may open (Shooter.GATE_OPEN_WAIT_SEC).
+                    // Shooter waits 2 s at speed before the gate may open (RobotSettings.GATE_OPEN_WAIT_SEC).
                     boolean ready = spinTimer.seconds() >= SPIN_UP_SEC && shooter.isReadyToFeed();
                     boolean tooLong = spinTimer.seconds() > SPIN_UP_MAX_SEC;
                     status = String.format(Locale.US, "spinning up the launcher (%.1f s)", spinTimer.seconds());

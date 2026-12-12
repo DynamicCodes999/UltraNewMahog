@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.mechanisms;
 
+import static org.firstinspires.ftc.teamcode.pedro.RobotSettings.*;
+
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -16,10 +18,10 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  * Limelight that rides on it. The camera turns with the turret, so a tag's tx is the aiming error.
  *
  * The servo goes to the angle it's told, so the turret always knows where it points, and the
- * limits are exact: it's never sent past LEFT_LIMIT_POS / RIGHT_LIMIT_POS.
+ * limits are exact: it's never sent past TURRET_LEFT_LIMIT_POS / TURRET_RIGHT_LIMIT_POS.
  *
- * Before it can move, set it up with the TurretServoTune TeleOp and copy SERVO_FORWARD_POS,
- * SERVO_RANGE_DEG, SERVO_DIRECTION, LEFT_LIMIT_POS and RIGHT_LIMIT_POS in here. Until all five
+ * Before it can move, set it up with the TurretServoTune TeleOp and copy TURRET_FORWARD_POS,
+ * TURRET_RANGE_DEG, TURRET_DIRECTION, TURRET_LEFT_LIMIT_POS and TURRET_RIGHT_LIMIT_POS into RobotSettings. Until all five
  * are filled in it stays still.
  *
  * How it aims: each camera frame is 20 to 60 ms old when it arrives. On a new frame it works out
@@ -32,81 +34,27 @@ import org.firstinspires.ftc.teamcode.pedro.subsystems.HiveTracker;
  *   OFF       tracking turned off: holds its angle on the robot
  *   MANUAL    dpad
  *   LOCKED    tags visible
- *   COAST     tags lost < COAST_SEC: aim where the hive should be
+ *   COAST     tags lost < TURRET_COAST_SEC: aim where the hive should be
  *   ODOMETRY  tags lost: aim at the remembered hive position (needs Pedro)
  *   HOLD      tags lost: hold the direction the hive was last seen in (or where you let go of the
  *             dpad), turning against the robot as it turns
  *   FORWARD   tags lost, with setForwardWhenLost(true): face straight forward and lock there.
- *             After a dpad move it first holds where you let go for MANUAL_GRACE_SEC, and after
- *             losing the tags it keeps pointing at the hive for LOST_KEEP_AIM_SEC.
+ *             After a dpad move it first holds where you let go for TURRET_MANUAL_GRACE_SEC, and after
+ *             losing the tags it keeps pointing at the hive for TURRET_LOST_KEEP_AIM_SEC.
  *   SEARCH    not used with the position servo (kept so old code still compiles)
  */
 public class Turret {
 
     public enum State { OFF, MANUAL, LOCKED, COAST, ODOMETRY, HOLD, SEARCH, FORWARD }
 
-    // ---- Servo setup (from TurretServoTune) ----
-    // Measured again 12/10/26: forward and both limits. Range and direction are still the old
-    // ones. Old numbers: forward 0.730, left limit 1.00, right limit 0.340.
-    // Setting any of these five to NaN makes the turret stay still.
-    /** Servo position with the turret pointing straight forward. NaN = not set up, the turret stays still. */
-    public static double SERVO_FORWARD_POS = 0.650;   // was 0.730
-    /** Turret degrees for the whole servo travel (position 0 to 1). Axon servo mode is up to 355.
-     *  Too big is the safe side: the turret then turns less than asked. */
-    public static double SERVO_RANGE_DEG = 333;   // not measured again
-    /** +1 if a higher servo position turns the turret left (counter-clockwise from above), -1 if right. */
-    public static double SERVO_DIRECTION = 1;   // left is the higher number
+    // Tuning numbers (servo setup, limits, aim, lead) are in RobotSettings (TURRET_...).
+    // These are hardware facts.
     /** Pulse widths for the Axon's full travel (its spec is 500 to 2500 us). */
     public static double PWM_MIN_US = 500, PWM_MAX_US = 2500;
-    /** How fast the turret really turns, deg/s, used to guess where it is while it's still moving. */
-    public static double SERVO_SPEED_DEG_PER_SEC = 450;
-    /** Aim this far ahead in time to make up for the servo's travel and the loop, seconds. */
-    public static double SERVO_LAG_SEC = 0.06;
-
-    // ---- Limits ----
-    /**
-     * Turret limits as servo positions, measured on the robot: the servo is never sent past them,
-     * by hand or by itself. USE_LIMITS = false allows the servo's whole travel (0 to 1).
-     */
-    public static boolean USE_LIMITS = true;
-    public static double LEFT_LIMIT_POS = 1.0, RIGHT_LIMIT_POS = 0.010;   // right was 0.340
-
-    // ---- Aim ----
     /** How far the Limelight sits left of the shooter's center line, inches (negative if right).
      *  The camera then has to see the target a little right of center for the shooter to point
      *  straight at it. */
     public static double CAMERA_LEFT_OF_SHOOTER_IN = 4.625;
-    /** Distance used for that correction when there's no 3D range. */
-    public static double TYPICAL_SHOT_RANGE_IN = 60.0;
-    /** Each loop the aim moves this part of the way to the newest answer (1 = all the way).
-     *  Lower is smoother but slower. */
-    public static double AIM_FILTER = 0.6;
-    /** Don't move the servo for aim changes smaller than this (camera noise). */
-    public static double AIM_DEADBAND_DEG = 0.5;
-    /** Locked and within this of the hive for ON_TARGET_LOOPS loops = ready to shoot. */
-    public static double ON_TARGET_DEG = 2.0;
-    public static int ON_TARGET_LOOPS = 2;
-    /** Dpad speed at full stick, deg/s. drive sends 0.5, so 60 deg/s. */
-    public static double MANUAL_DEG_PER_SEC = 120;
-
-    // ---- Shoot while moving (needs Pedro) ----
-    public static boolean LEAD_ENABLED = true;
-    /** Ball's horizontal speed leaving the launcher, in/s. Tune with real shots. */
-    public static double BALL_SPEED_IN_PER_SEC = 300;
-    public static double MAX_LEAD_DEG = 20;
-    /** Predict how the hive moves in the picture as the robot drives (needs the Pinpoint). */
-    public static boolean TRANSLATION_PREDICT = true;
-    /** Closest range used for that prediction, so it doesn't blow up right under the hive. */
-    public static double PREDICT_MIN_RANGE_IN = 24;
-
-    // ---- Lost target ----
-    /** If the tags are gone for less than this, keep aiming where the hive was. */
-    public static double COAST_SEC = 0.5;
-    /** With setForwardWhenLost: after a dpad move with no tags, hold there this long before facing forward. */
-    public static double MANUAL_GRACE_SEC = 1.5;
-    /** With setForwardWhenLost: after losing the tags, keep pointing at the hive this long before
-     *  facing forward, so a tag blinking out at speed doesn't swing it forward and back. */
-    public static double LOST_KEEP_AIM_SEC = 2.0;
 
     private final Servo servo;
     private State state = State.OFF;
@@ -148,8 +96,8 @@ public class Turret {
     private double leftLimitDeg = Double.NaN, rightLimitDeg = Double.NaN;
 
     // Lead for this OpMode only (statics would carry over into the next OpMode). Defaults = the statics.
-    private boolean leadOn = LEAD_ENABLED;
-    private double leadBallSpeed = BALL_SPEED_IN_PER_SEC, leadGain = 1.0, leadReleaseDelaySec = 0;
+    private boolean leadOn = TURRET_LEAD_ENABLED;
+    private double leadBallSpeed = TURRET_BALL_SPEED_IN_PER_SEC, leadGain = 1.0, leadReleaseDelaySec = 0;
 
     public Turret(HardwareMap hardwareMap, String servoName) {
         servo = hardwareMap.get(Servo.class, servoName);
@@ -167,27 +115,27 @@ public class Turret {
 
     /** All the numbers from TurretServoTune have been filled in (the limits too, if they're used). */
     public static boolean isServoSetUp() {
-        return !Double.isNaN(SERVO_FORWARD_POS) && !Double.isNaN(SERVO_RANGE_DEG) && !Double.isNaN(SERVO_DIRECTION)
-                && (!USE_LIMITS || (!Double.isNaN(LEFT_LIMIT_POS) && !Double.isNaN(RIGHT_LIMIT_POS)));
+        return !Double.isNaN(TURRET_FORWARD_POS) && !Double.isNaN(TURRET_RANGE_DEG) && !Double.isNaN(TURRET_DIRECTION)
+                && (!TURRET_USE_LIMITS || (!Double.isNaN(TURRET_LEFT_LIMIT_POS) && !Double.isNaN(TURRET_RIGHT_LIMIT_POS)));
     }
 
     /** Servo position for a turret angle (deg, + = left). */
     public static double servoPositionFor(double angleDeg) {
-        return Range.clip(SERVO_FORWARD_POS + SERVO_DIRECTION * angleDeg / SERVO_RANGE_DEG, 0, 1);
+        return Range.clip(TURRET_FORWARD_POS + TURRET_DIRECTION * angleDeg / TURRET_RANGE_DEG, 0, 1);
     }
 
     /** Turret angle (deg, + = left) at a servo position. */
     public static double angleForPosition(double pos) {
-        return (pos - SERVO_FORWARD_POS) * SERVO_RANGE_DEG / SERVO_DIRECTION;
+        return (pos - TURRET_FORWARD_POS) * TURRET_RANGE_DEG / TURRET_DIRECTION;
     }
 
     /** The limits as angles (deg, + = left), from the limit positions. */
     public static double minLimitDeg() {
-        double a = angleForPosition(USE_LIMITS ? LEFT_LIMIT_POS : 1), b = angleForPosition(USE_LIMITS ? RIGHT_LIMIT_POS : 0);
+        double a = angleForPosition(TURRET_USE_LIMITS ? TURRET_LEFT_LIMIT_POS : 1), b = angleForPosition(TURRET_USE_LIMITS ? TURRET_RIGHT_LIMIT_POS : 0);
         return Math.min(a, b);
     }
     public static double maxLimitDeg() {
-        double a = angleForPosition(USE_LIMITS ? LEFT_LIMIT_POS : 1), b = angleForPosition(USE_LIMITS ? RIGHT_LIMIT_POS : 0);
+        double a = angleForPosition(TURRET_USE_LIMITS ? TURRET_LEFT_LIMIT_POS : 1), b = angleForPosition(TURRET_USE_LIMITS ? TURRET_RIGHT_LIMIT_POS : 0);
         return Math.max(a, b);
     }
 
@@ -217,26 +165,26 @@ public class Turret {
 
         // Where the turret is now: heading for the target at the servo's speed.
         double prev = angleDeg;
-        double stepMax = SERVO_SPEED_DEG_PER_SEC * dt;
+        double stepMax = TURRET_SERVO_SPEED_DEG_PER_SEC * dt;
         angleDeg += Range.clip(targetDeg - angleDeg, -stepMax, stepMax);
         turretSpeedDps = (angleDeg - prev) / dt;
 
         // How fast the hive's direction on the robot changes, deg/s, + = left: driving to the
         // camera's right slides it left, the robot turning left slides it right.
         double transRateDps = 0;
-        if (TRANSLATION_PREDICT && motion.hasOdometry()) {
+        if (TURRET_TRANSLATION_PREDICT && motion.hasOdometry()) {
             double a = Math.toRadians(angleDeg);
             double vRight = motion.getRobotVxForward() * Math.sin(a) - motion.getRobotVyLeft() * Math.cos(a);
             double r = tracker.getTargetRangeIn();
             if (Double.isNaN(r)) r = getOdometryDistance(motion);
-            if (Double.isNaN(r)) r = TYPICAL_SHOT_RANGE_IN;
-            transRateDps = Math.toDegrees(vRight / Math.max(PREDICT_MIN_RANGE_IN, r));
+            if (Double.isNaN(r)) r = TURRET_TYPICAL_SHOT_RANGE_IN;
+            transRateDps = Math.toDegrees(vRight / Math.max(TURRET_PREDICT_MIN_RANGE_IN, r));
         }
         transSinceFrameDeg += transRateDps * dt;
         double bearingRateDps = transRateDps - motion.getYawRateDegPerSec();
         double leadRange = tracker.getTargetRangeIn();
         if (Double.isNaN(leadRange)) leadRange = getOdometryDistance(motion);
-        if (Double.isNaN(leadRange)) leadRange = TYPICAL_SHOT_RANGE_IN;
+        if (Double.isNaN(leadRange)) leadRange = TURRET_TYPICAL_SHOT_RANGE_IN;
         leadDeg = computeLeadDeg(motion, leadRange);
         double heading = motion.getHeadingDeg();
 
@@ -245,7 +193,7 @@ public class Turret {
         boolean aiming = false;   // camera or odometry aim: smoothed. Holds and forward: go straight there.
         if (manualPower != 0) {
             state = State.MANUAL;
-            desired = targetDeg - manualPower * MANUAL_DEG_PER_SEC * dt;
+            desired = targetDeg - manualPower * TURRET_MANUAL_DEG_PER_SEC * dt;
             setHold(desired, heading, true);   // let go: it holds right here
             manualHold = true;
             sinceManual.reset();
@@ -254,7 +202,7 @@ public class Turret {
             holdFieldFixed = false;
             state = State.OFF;
             desired = holdTarget(heading);
-        } else if (tracker.hasTarget() || (haveFrame && lostTimer.seconds() < COAST_SEC)) {
+        } else if (tracker.hasTarget() || (haveFrame && lostTimer.seconds() < TURRET_COAST_SEC)) {
             if (tracker.hasTarget() && tracker.isNewFrame()) {
                 double ageMs = tracker.getFrameAgeMs();
                 frameTx = tracker.getRawTx() - cameraOffsetDeg(tracker.getTargetRangeIn());
@@ -272,17 +220,17 @@ public class Turret {
             double e = frameTx + (heading - frameHeading) + (angleDeg - frameAngle) - transSinceFrameDeg - leadDeg;
             state = tracker.hasTarget() ? State.LOCKED : State.COAST;
             error = e;
-            desired = angleDeg - e + bearingRateDps * SERVO_LAG_SEC;
+            desired = angleDeg - e + bearingRateDps * TURRET_SERVO_LAG_SEC;
             aiming = true;
-        } else if (forwardWhenLost && manualHold && sinceManual.seconds() < MANUAL_GRACE_SEC) {
+        } else if (forwardWhenLost && manualHold && sinceManual.seconds() < TURRET_MANUAL_GRACE_SEC) {
             state = State.HOLD;   // just let go of the dpad: hold there so the camera can find the tags
             desired = holdTarget(heading);
         } else if (forwardWhenLost && !manualHold && haveBearing
-                && lostTimer.seconds() < COAST_SEC + LOST_KEEP_AIM_SEC) {
+                && lostTimer.seconds() < TURRET_COAST_SEC + TURRET_LOST_KEEP_AIM_SEC) {
             // Just lost the tags: keep pointing at the hive so the camera finds it again fast.
             if (motion.hasOdometry() && hiveFieldKnown) {
                 state = State.ODOMETRY;
-                desired = odometryBearing(motion) + leadDeg + bearingRateDps * SERVO_LAG_SEC;
+                desired = odometryBearing(motion) + leadDeg + bearingRateDps * TURRET_SERVO_LAG_SEC;
                 aiming = true;
             } else {
                 if (before != State.HOLD) setHold(seenBearingRobotDeg, seenHeadingDeg, true);
@@ -295,7 +243,7 @@ public class Turret {
             desired = 0;
         } else if (motion.hasOdometry() && hiveFieldKnown) {
             state = State.ODOMETRY;
-            desired = odometryBearing(motion) + leadDeg + bearingRateDps * SERVO_LAG_SEC;
+            desired = odometryBearing(motion) + leadDeg + bearingRateDps * TURRET_SERVO_LAG_SEC;
             aiming = true;
         } else {
             if (before != State.HOLD) {
@@ -312,8 +260,8 @@ public class Turret {
         if (state != State.LOCKED && state != State.COAST) error = angleDeg - inside;
 
         if (aiming) {
-            double step = AIM_FILTER * (inside - targetDeg);
-            if (Math.abs(inside - targetDeg) >= AIM_DEADBAND_DEG || atWireLimit) targetDeg += step;
+            double step = TURRET_AIM_FILTER * (inside - targetDeg);
+            if (Math.abs(inside - targetDeg) >= TURRET_AIM_DEADBAND_DEG || atWireLimit) targetDeg += step;
         } else {
             targetDeg = inside;
         }
@@ -323,7 +271,7 @@ public class Turret {
         if (!sentOnce || Math.abs(pos - servo.getPosition()) > 1e-4) servo.setPosition(pos);
         sentOnce = true;
 
-        boolean onTarget = state == State.LOCKED && Math.abs(error) < ON_TARGET_DEG;
+        boolean onTarget = state == State.LOCKED && Math.abs(error) < TURRET_ON_TARGET_DEG;
         onTargetCount = onTarget ? onTargetCount + 1 : 0;
 
         histT[histI] = System.nanoTime();
@@ -397,7 +345,7 @@ public class Turret {
     /** Angle the target appears right of camera center when the shooter is aimed at it. */
     private double cameraOffsetDeg(double rangeIn) {
         if (CAMERA_LEFT_OF_SHOOTER_IN == 0) return 0;
-        double r = (Double.isNaN(rangeIn) || rangeIn < 12) ? TYPICAL_SHOT_RANGE_IN : rangeIn;
+        double r = (Double.isNaN(rangeIn) || rangeIn < 12) ? TURRET_TYPICAL_SHOT_RANGE_IN : rangeIn;
         return Math.toDegrees(Math.atan2(CAMERA_LEFT_OF_SHOOTER_IN, r));
     }
 
@@ -422,9 +370,9 @@ public class Turret {
         double vRight = motion.getRobotVxForward() * Math.sin(a) - motion.getRobotVyLeft() * Math.cos(a);
         double lead = leadGain * Math.toDegrees(Math.asin(Range.clip(vRight / leadBallSpeed, -1, 1)));
         if (leadReleaseDelaySec > 0) {
-            lead += Math.toDegrees(Math.atan2(vRight * leadReleaseDelaySec, Math.max(PREDICT_MIN_RANGE_IN, rangeIn)));
+            lead += Math.toDegrees(Math.atan2(vRight * leadReleaseDelaySec, Math.max(TURRET_PREDICT_MIN_RANGE_IN, rangeIn)));
         }
-        return Range.clip(lead, -MAX_LEAD_DEG, MAX_LEAD_DEG);
+        return Range.clip(lead, -TURRET_MAX_LEAD_DEG, TURRET_MAX_LEAD_DEG);
     }
 
     /** Robot speed sideways across the turret's aim, in/s (+ = to the right). 0 without Pedro. */
@@ -453,12 +401,12 @@ public class Turret {
 
     /** Why the turret isn't moving, or null if it's fine. */
     public String safetyStop() {
-        return isServoSetUp() ? null : "not set up. Run TurretServoTune and copy the numbers into Turret.java.";
+        return isServoSetUp() ? null : "not set up. Run TurretServoTune and copy the numbers into RobotSettings.java.";
     }
 
     /** Setup note for telemetry, or null. */
     public String encoderNote() {
-        return isServoSetUp() ? null : "Turret servo not set up: run TurretServoTune, then copy the numbers into Turret.java.";
+        return isServoSetUp() ? null : "Turret servo not set up: run TurretServoTune, then copy the numbers into RobotSettings.java.";
     }
 
     /** For telemetry. */
@@ -491,8 +439,8 @@ public class Turret {
 
     public State getState() { return state; }
 
-    /** Centered on the target for ON_TARGET_LOOPS loops in a row. */
-    public boolean isSteadyOnTarget() { return onTargetCount >= ON_TARGET_LOOPS; }
+    /** Centered on the target for TURRET_ON_TARGET_LOOPS loops in a row. */
+    public boolean isSteadyOnTarget() { return onTargetCount >= TURRET_ON_TARGET_LOOPS; }
 
     public double getLeadDeg() { return leadDeg; }
 
@@ -536,7 +484,7 @@ public class Turret {
     public void stop() { }
 
     public void addTelemetry(Telemetry telemetry) {
-        if (!isServoSetUp()) telemetry.addLine("TURRET NOT SET UP: run TurretServoTune, copy the numbers into Turret.java.");
+        if (!isServoSetUp()) telemetry.addLine("TURRET NOT SET UP: run TurretServoTune, copy the numbers into RobotSettings.java.");
         if (atWireLimit) telemetry.addLine("Turret at its limit: the hive is past its range. Turn the robot.");
         telemetry.addData("Turret", "%s, %.1f deg off", state, error);
         telemetry.addData("Turret angle", "%.1f deg, going to %.1f (servo %.3f)", angleDeg, targetDeg, servo.getPosition());

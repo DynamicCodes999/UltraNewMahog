@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.auto;
 
+import org.firstinspires.ftc.teamcode.pedro.RobotSettings;
+
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
@@ -531,14 +533,14 @@ public class SmartAuto extends LinearOpMode {
                     // Fold only once really out (CLEAR_IN back from the deepest point). Slowing down
                     // or "stuck" is the plow dragging, still in the flower: back out harder instead.
                     double backed = follower.pose().distance(plowDeep);
-                    if (backed >= Plow.CLEAR_IN || stepTimer.seconds() > Plow.BACK_OUT_MAX_SEC) {
-                        if (backed < Plow.CLEAR_IN) note(String.format(Locale.US, "only got %.0f in out of the flower, lifting the plow anyway", backed));
+                    if (backed >= RobotSettings.PLOW_CLEAR_IN || stepTimer.seconds() > RobotSettings.PLOW_BACK_OUT_MAX_SEC) {
+                        if (backed < RobotSettings.PLOW_CLEAR_IN) note(String.format(Locale.US, "only got %.0f in out of the flower, lifting the plow anyway", backed));
                         drive.holdHere();
                         plow.up();
                         plowRaising = true;
                     } else if (!plowPushing && (drive.isStuck() || drive.stoppedShort() || !drive.isDriving())) {
                         plowPushing = true;
-                        drive.goTo(Plow.backOutTarget(plowDeep, plowHeading), Plow.BACK_OUT_PUSH_POWER);
+                        drive.goTo(Plow.backOutTarget(plowDeep, plowHeading), RobotSettings.PLOW_BACK_OUT_PUSH_POWER);
                     }
                 } else if (plow.isSettled()) {
                     plowRaising = false;
@@ -890,7 +892,7 @@ public class SmartAuto extends LinearOpMode {
      */
     private void startCreep(Pose target, double power, String why) {
         if (Plow.usedAt(currentFlower)) {
-            double p = Plow.CREEP_POWER * (power / INTAKE_POWER);   // keeps the slower retry creep slower
+            double p = RobotSettings.PLOW_CREEP_POWER * (power / INTAKE_POWER);   // keeps the slower retry creep slower
             if (!plow.isDown()) {
                 drive.holdHere();
                 plow.down();
@@ -923,7 +925,7 @@ public class SmartAuto extends LinearOpMode {
         plowDeep = follower.pose();
         plowHeading = map.flower(f).heading();
         plowPushing = false;
-        drive.goTo(Plow.backOutTarget(plowDeep, plowHeading), Plow.BACK_OUT_POWER);
+        drive.goTo(Plow.backOutTarget(plowDeep, plowHeading), RobotSettings.PLOW_BACK_OUT_POWER);
         plowRaising = false;
         step = Step.PLOW_OUT;
         stepTimer.reset();

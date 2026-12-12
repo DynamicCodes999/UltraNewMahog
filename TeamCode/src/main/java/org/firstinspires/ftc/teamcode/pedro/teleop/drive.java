@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.teleop;
 
+import static org.firstinspires.ftc.teamcode.pedro.RobotSettings.*;
+
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
@@ -52,28 +54,7 @@ import java.util.Locale;
 @TeleOp(name = "drive")
 public class drive extends LinearOpMode {
 
-    // Drive: plain mecanum, same as drivetest, full speed. Wheels on BRAKE.
-    static final double MAX_DRIVE_POWER = 1.0;      // driving and strafing, full speed (was 0.9)
-    static final double MAX_TURN_POWER = 1.0;       // turning, full speed (was 0.9)
-    // Intake
-    static final double RB_FEEDER_RPM = 60;            // feeder speed while RB has the intake on (was 100)
-    static final double SHOOT_FEEDER_RPM = 400;        // feeder speed while shooting, same as drive split (was 860)
-
-    // Turret
-    static final double MANUAL_TURRET_POWER = 0.5;
-    static final double REZERO_HOLD_SEC = 1.0;
-
-    // Launcher speed: fixed at LAUNCHER_RPM. SPEED_FROM_DISTANCE true = follow the distance (shot table)
-    static final boolean SPEED_FROM_DISTANCE = false;   // was true (speed from the distance)
-    static final double LAUNCHER_RPM = 2250;          // every shot, while SPEED_FROM_DISTANCE is off
-    static final double BALL_FLIGHT_SEC = 0.35;      // corrects the distance while driving toward or away
-    static final double NO_DISTANCE_RPM = 2250;      // when the hive isn't seen (was 2450)
-    static final double HOLD_DISTANCE_SEC = 2.0;     // keep the last camera distance this long
-
-    // Gate timing
-    static final int GATE_AT_SPEED_LOOPS = 3;        // launcher at speed this many loops in a row
-    static final double GATE_EXTRA_WAIT_SEC = 0.5;   // ...then this much longer before the gate opens (was 2.0)
-    static final double BALL_DIP_RPM = 150;          // launcher this far below target = a ball went out
+    // Tuning numbers are in RobotSettings (TELEOP_...).
 
     // Match clock
     static final double TELEOP_SEC = 120;
@@ -115,7 +96,9 @@ public class drive extends LinearOpMode {
         shooter.setDirectGate(true);                           // drive times the gate itself (drivetest's timing)
         shooter.setPauseBetweenBalls(false);                   // feeder and intake keep going when the launcher dips
         shooter.setHoldFeedSpeed(true);                        // ...and hold their speed instead of sagging with it
-        shooter.setFeederShootRpm(SHOOT_FEEDER_RPM);           // feeder 400 RPM while shooting (was 860, same as drive split)
+        shooter.setFeederShootRpm(TELEOP_SHOOT_FEEDER_RPM);
+        shooter.setIntakeShootRpm(TELEOP_SHOOT_INTAKE_RPM);
+        shooter.setLauncherPidf(TELEOP_LAUNCHER_P, TELEOP_LAUNCHER_I, TELEOP_LAUNCHER_D, TELEOP_LAUNCHER_F);
         ShotTable table = new ShotTable();
 
         // Wheel motors: set up AFTER everything above. RobotMotion builds a Pedro Follower (for the
@@ -154,7 +137,7 @@ public class drive extends LinearOpMode {
             if (!light.isConnected()) telemetry.addLine("No \"light\" servo in the config, so the light is off.");
             telemetry.addData("Turret", Turret.isServoSetUp()
                     ? String.format(Locale.US, "set up: forward %.3f, stops %.3f left / %.3f right",
-                            Turret.SERVO_FORWARD_POS, Turret.LEFT_LIMIT_POS, Turret.RIGHT_LIMIT_POS)
+                            TURRET_FORWARD_POS, TURRET_LEFT_LIMIT_POS, TURRET_RIGHT_LIMIT_POS)
                     : "NOT SET UP, it won't move. Run TurretServoTune.");
             telemetry.addLine();
             telemetry.addLine("LT shoot all, no aim wait (again to cancel).");
@@ -236,9 +219,9 @@ public class drive extends LinearOpMode {
             boolean dpadRight = gamepad1.dpad_right || gamepad2.dpad_right;
 
             // ---------------- Drive ----------------
-            double x = Math.pow(gamepad1.left_stick_x, 3) * MAX_DRIVE_POWER;    // strafe
-            double y = -Math.pow(gamepad1.left_stick_y, 3) * MAX_DRIVE_POWER;   // forward / back
-            double turn = Math.pow(gamepad1.right_stick_x, 3) * MAX_TURN_POWER; // turn
+            double x = Math.pow(gamepad1.left_stick_x, 3) * TELEOP_DRIVE_POWER;    // strafe
+            double y = -Math.pow(gamepad1.left_stick_y, 3) * TELEOP_DRIVE_POWER;   // forward / back
+            double turn = Math.pow(gamepad1.right_stick_x, 3) * TELEOP_TURN_POWER; // turn
             leftFront.setPower(y + x + turn);
             leftBack.setPower(y - x + turn);
             rightFront.setPower(y - x - turn);
@@ -251,12 +234,12 @@ public class drive extends LinearOpMode {
             }
             turret.setTrackingEnabled(tracking);
             double manual = 0;
-            if (dpadLeft) manual = -MANUAL_TURRET_POWER;
-            else if (dpadRight) manual = MANUAL_TURRET_POWER;
+            if (dpadLeft) manual = -TELEOP_MANUAL_TURRET_POWER;
+            else if (dpadRight) manual = TELEOP_MANUAL_TURRET_POWER;
 
             // Back held 1 s: the turret is pointing forward now
             if (back && !backWasDown) { backHeld.reset(); rezeroed = false; }
-            if (back && !rezeroed && backHeld.seconds() >= REZERO_HOLD_SEC) {
+            if (back && !rezeroed && backHeld.seconds() >= TELEOP_REZERO_HOLD_SEC) {
                 turret.rezero();
                 rezeroed = true;
                 rumbleBoth(400);
@@ -283,16 +266,16 @@ public class drive extends LinearOpMode {
             } else if (!Double.isNaN(odoRange)) {
                 distance = odoRange;
                 distanceSource = "odometry";
-            } else if (!Double.isNaN(distance) && sinceCameraDistance.seconds() < HOLD_DISTANCE_SEC) {
+            } else if (!Double.isNaN(distance) && sinceCameraDistance.seconds() < TELEOP_HOLD_DISTANCE_SEC) {
                 distanceSource = "last seen";
             } else {
                 distance = Double.NaN;
                 distanceSource = "none";
             }
             double shotDistance = Double.isNaN(distance) ? Double.NaN
-                    : Math.max(12, distance - turret.getSpeedTowardTarget(motion) * BALL_FLIGHT_SEC);
-            double targetRpm = !SPEED_FROM_DISTANCE ? LAUNCHER_RPM
-                    : Double.isNaN(shotDistance) ? NO_DISTANCE_RPM : table.rpmFor(shotDistance);
+                    : Math.max(12, distance - turret.getSpeedTowardTarget(motion) * TELEOP_BALL_FLIGHT_SEC);
+            double targetRpm = !TELEOP_SPEED_FROM_DISTANCE ? TELEOP_LAUNCHER_RPM
+                    : Double.isNaN(shotDistance) ? TELEOP_NO_DISTANCE_RPM : table.rpmFor(shotDistance);
             shooter.setTargetRpm(targetRpm);
 
             // ---------------- Intake, launcher, gate button ----------------
@@ -321,10 +304,10 @@ public class drive extends LinearOpMode {
             }
             boolean spinning = keepSpinning || shot != Shot.IDLE;
 
-            // At speed GATE_AT_SPEED_LOOPS loops in a row, then GATE_EXTRA_WAIT_SEC more
+            // At speed TELEOP_GATE_AT_SPEED_LOOPS loops in a row, then TELEOP_GATE_EXTRA_WAIT_SEC more
             atSpeedLoops = (spinning && shooter.isAtSpeed()) ? atSpeedLoops + 1 : 0;
             if (atSpeedLoops == 1) atSpeedTimer.reset();
-            boolean warmedUp = atSpeedLoops >= GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= GATE_EXTRA_WAIT_SEC;
+            boolean warmedUp = atSpeedLoops >= TELEOP_GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= TELEOP_GATE_EXTRA_WAIT_SEC;
 
             if (shot == Shot.WAITING && warmedUp && (forced || aimOk)) {
                 shot = Shot.FIRING;                     // open the gate
@@ -335,7 +318,7 @@ public class drive extends LinearOpMode {
                 rumbleBoth(100);
             } else if (shot == Shot.FIRING) {
                 // Each ball makes the launcher dip: count them. It keeps going until LT again.
-                boolean dip = shooter.getLauncherRpm() < targetRpm - BALL_DIP_RPM;
+                boolean dip = shooter.getLauncherRpm() < targetRpm - TELEOP_BALL_DIP_RPM;
                 if (dip && !wasDip) { ballsOut++; lastBallTimer.reset(); }
                 wasDip = dip;
             }
@@ -343,11 +326,11 @@ public class drive extends LinearOpMode {
             shooter.setSpinning(keepSpinning || shot != Shot.IDLE);
             shooter.setFeeding(shot == Shot.FIRING);
             // Spinning up, gate closed: only the launcher runs (intake and feeder off).
-            // Gate open: feeder and intake both full (setFeeding). RB: intake, and the feeder slow (RB_FEEDER_RPM).
+            // Gate open: feeder and intake both full (setFeeding). RB: intake, and the feeder slow (TELEOP_RB_FEEDER_RPM).
             shooter.setStaging(false);
             shooter.setIntaking(intakeOn && shot == Shot.IDLE);
             shooter.setStageFeeder(true);
-            shooter.setStageFeederRpm(RB_FEEDER_RPM);
+            shooter.setStageFeederRpm(TELEOP_RB_FEEDER_RPM);
             shooter.setEjecting(ejecting);
             shooter.setGateHeldOpen(gateHeld);
             shooter.update();
@@ -384,8 +367,8 @@ public class drive extends LinearOpMode {
                 if (ejecting) status = "Spitting pollen out";
                 else if (shot == Shot.FIRING) status = "SHOOTING, " + ballsOut + " out so far. LT to stop.";
                 else if (shot == Shot.WAITING) {
-                    if (!warmedUp) status = atSpeedLoops >= GATE_AT_SPEED_LOOPS
-                            ? String.format(Locale.US, "At speed, gate opens in %.1f s", Math.max(0, GATE_EXTRA_WAIT_SEC - atSpeedTimer.seconds()))
+                    if (!warmedUp) status = atSpeedLoops >= TELEOP_GATE_AT_SPEED_LOOPS
+                            ? String.format(Locale.US, "At speed, gate opens in %.1f s", Math.max(0, TELEOP_GATE_EXTRA_WAIT_SEC - atSpeedTimer.seconds()))
                             : "Spinning up the launcher";
                     else status = "Waiting to shoot: " + why;
                 } else if (aimNeeded && aimOk) status = "Ready to shoot";
@@ -412,7 +395,7 @@ public class drive extends LinearOpMode {
                 telemetry.addData("Distance", Double.isNaN(distance) ? "unknown"
                         : String.format(Locale.US, "%.0f in (%s)", distance, distanceSource));
                 telemetry.addData("Intake", ejecting ? "spitting out" : shooter.isFeeding() ? "feeding the launcher"
-                        : intakeOn ? String.format(Locale.US, "on, feeder %.0f RPM", RB_FEEDER_RPM) : "off");
+                        : intakeOn ? String.format(Locale.US, "on, feeder %.0f RPM", TELEOP_RB_FEEDER_RPM) : "off");
                 telemetry.addData("Gate", shooter.isFeeding() ? "open, shooting" : gateHeld ? "held open (Y to close)" : "closed");
                 if (keepSpinning) telemetry.addLine("Launcher kept spinning (A)");
                 if (!lastVolley.isEmpty()) telemetry.addData("Last volley", lastVolley);

@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.pedro.teleop;
 
+
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.Servo;
@@ -18,7 +19,7 @@ import java.util.Locale;
  *   3. When the plow is where you want it UP (stowed), press Y. Where you want it DOWN (plowing),
  *      press A.
  *   4. X jumps to the saved up spot, B to the saved down spot, to check them.
- *   5. Copy the numbers on the screen into Plow.java (UP_POS and DOWN_POS).
+ *   5. Copy the numbers on the screen into RobotSettings.java (PLOW_UP_POS and PLOW_DOWN_POS).
  *
  * Each press only changes the number by 0.005 (about 1 to 2 degrees). If one press still sends
  * the plow end to end, it's the hardware: watch the servo horn. Horn moves a little but the plow
@@ -90,8 +91,8 @@ public class PlowServoTune extends LinearOpMode {
             if (!Double.isNaN(up) && !Double.isNaN(down)) {
                 telemetry.addLine();
                 telemetry.addLine("Copy these into the code:");
-                telemetry.addLine(String.format(Locale.US, "Plow.UP_POS = %.3f", up));
-                telemetry.addLine(String.format(Locale.US, "Plow.DOWN_POS = %.3f", down));
+                telemetry.addLine(String.format(Locale.US, "PLOW_UP_POS = %.3f", up));
+                telemetry.addLine(String.format(Locale.US, "PLOW_DOWN_POS = %.3f", down));
             }
             telemetry.update();
         }

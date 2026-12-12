@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.subsystems;
 
+import org.firstinspires.ftc.teamcode.pedro.RobotSettings;
+
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
 import com.pedropathing.math.Pose;
@@ -139,7 +141,7 @@ public class FieldMap {
         double[] tip = f == AutoSettings.Flower.SCORING_SIDE ? FLOWER_SCORING_SIDE_TIP : FLOWER_ALLIANCE_WALL_TIP;
         double h = Math.toRadians(tip[2]);
         double back = INTAKE_FRONT_FROM_CENTER_IN - FLOWER_REACH_IN
-                + (Plow.usedAt(f) ? Plow.STOP_SHORT_IN : 0);   // plow sticks out ahead: stop farther out
+                + (Plow.usedAt(f) ? RobotSettings.PLOW_STOP_SHORT_IN : 0);   // plow sticks out ahead: stop farther out
         return pose(new double[]{tip[0] - back * Math.cos(h), tip[1] - back * Math.sin(h), tip[2]});
     }
 

@@ -19,7 +19,7 @@ import java.util.Locale;
  *   4. A quarter turn (90 deg) to the left: press B. Or to the right: press X. Only one is needed.
  *   5. As far left as it can safely go: dpad up. As far right: dpad down. The turret never goes
  *      past these two, so leave a little slack in the wires.
- *   6. Copy the five numbers on the screen into Turret.java.
+ *   6. Copy the five numbers on the screen into RobotSettings.java.
  *
  * Y goes back to the saved forward position.
  */
@@ -88,12 +88,12 @@ public class TurretServoTune extends LinearOpMode {
                     && !Double.isNaN(leftStop) && !Double.isNaN(rightStop);
             telemetry.addLine();
             if (ready) {
-                telemetry.addLine("Copy these into Turret.java:");
-                telemetry.addLine(String.format(Locale.US, "SERVO_FORWARD_POS = %.3f", forward));
-                telemetry.addLine(String.format(Locale.US, "SERVO_RANGE_DEG = %.0f", 90.0 / Math.abs(quarter)));
-                telemetry.addLine(String.format(Locale.US, "SERVO_DIRECTION = %.0f", Math.signum(quarter)));
-                telemetry.addLine(String.format(Locale.US, "LEFT_LIMIT_POS = %.3f", leftStop));
-                telemetry.addLine(String.format(Locale.US, "RIGHT_LIMIT_POS = %.3f", rightStop));
+                telemetry.addLine("Copy these into RobotSettings.java:");
+                telemetry.addLine(String.format(Locale.US, "TURRET_FORWARD_POS = %.3f", forward));
+                telemetry.addLine(String.format(Locale.US, "TURRET_RANGE_DEG = %.0f", 90.0 / Math.abs(quarter)));
+                telemetry.addLine(String.format(Locale.US, "TURRET_DIRECTION = %.0f", Math.signum(quarter)));
+                telemetry.addLine(String.format(Locale.US, "TURRET_LEFT_LIMIT_POS = %.3f", leftStop));
+                telemetry.addLine(String.format(Locale.US, "TURRET_RIGHT_LIMIT_POS = %.3f", rightStop));
                 if ((leftStop - forward) * quarter <= 0 || (rightStop - forward) * quarter >= 0) {
                     telemetry.addLine("CHECK: a stop is on the wrong side of forward. Save them again.");
                 }

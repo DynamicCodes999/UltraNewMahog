@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.auto;
 
+import static org.firstinspires.ftc.teamcode.pedro.RobotSettings.*;
+
 import org.firstinspires.ftc.teamcode.pedro.subsystems.*;
 import org.firstinspires.ftc.teamcode.pedro.mechanisms.*;
 
@@ -81,19 +83,7 @@ public class CycleAuto extends LinearOpMode {
     public static int GARDEN_PUMPS = 1;
 
     // Shooting
-    public static double LAUNCHER_RPM = 2300;
-    public static boolean SPEED_FROM_ODOMETRY = true;
-    public static double LAUNCHER_RPM_AT_IN = 47;
-    public static double RPM_PER_IN = 11;
-    public static double MIN_LAUNCHER_RPM = 2100, MAX_LAUNCHER_RPM = 2700;
-    public static boolean SPEED_FROM_DISTANCE = false;
-    public static double LAUNCHER_P = 7.0, LAUNCHER_I = 0.0, LAUNCHER_D = 1.0, LAUNCHER_F = 11.7;
-    public static double INTAKE_FEEDER_RPM = 60;
     public static double SHOOT_EARLY_IN = 0;
-    public static int GATE_AT_SPEED_LOOPS = 3;
-    public static double GATE_EXTRA_WAIT_SEC = 0.25;
-    public static double FIRST_GATE_WAIT_SEC = 2.0;
-    public static double FAR_SIDE_GATE_WAIT_SEC = 0.5;
     public static double SPIN_UP_MAX_SEC = 2.0;
     public static double VOLLEY_DONE_SEC = 0.6;
     public static double PICKUP_VOLLEY_DONE_SEC = 1.0;
@@ -105,7 +95,6 @@ public class CycleAuto extends LinearOpMode {
 
     // Time
     public static double AUTO_LENGTH_SEC = 30;
-    public static double DRIVE_POWER = 1.0;
     public static double SHOOT_EST_SEC = 2.0;
     public static double PARK_MARGIN_SEC = 1.0;
 
@@ -321,11 +310,11 @@ public class CycleAuto extends LinearOpMode {
             return;
         }
         shooter = new Shooter(hardwareMap);
-        shooter.setLauncherPidf(LAUNCHER_P, LAUNCHER_I, LAUNCHER_D, LAUNCHER_F);
+        shooter.setLauncherPidf(AUTO_LAUNCHER_P, AUTO_LAUNCHER_I, AUTO_LAUNCHER_D, AUTO_LAUNCHER_F);
         shooter.setDirectGate(true);
         shooter.setPauseBetweenBalls(false);
         shooter.setHoldFeedSpeed(true);
-        shooter.setStageFeederRpm(INTAKE_FEEDER_RPM);
+        shooter.setStageFeederRpm(AUTO_INTAKE_FEEDER_RPM);
         counter = new BallCounter();
         tracker = new HiveTracker(hardwareMap, alliance);
         BallFinder finder = new BallFinder(hardwareMap, tracker.getLimelight());
@@ -618,7 +607,7 @@ public class CycleAuto extends LinearOpMode {
         map = new FieldMap(a);
         drive = new AutoDrive(follower);
         drive.addObstacle(map.frameZone());
-        drive.setMaxPower(DRIVE_POWER);
+        drive.setMaxPower(AUTO_DRIVE_POWER);
         tracker.setAlliance(a);
         startPose = map.start(start);
         follower.setPose(startPose);
@@ -793,7 +782,7 @@ public class CycleAuto extends LinearOpMode {
             case SHOOT:
                 if (s.spot != null) {
                     if (s.flower != null) note(s.name + ": " + spotName(s.spot) + ", " + cellName(hive.up) + " up");
-                    drive.goTo(s.spot, DRIVE_POWER, false);
+                    drive.goTo(s.spot, AUTO_DRIVE_POWER, false);
                     phase = Phase.DRIVE;
                 } else if (s.preloads && partnerFirst && volleys == 0) {
                     drive.holdHere();
@@ -806,12 +795,12 @@ public class CycleAuto extends LinearOpMode {
                 break;
             case PICKUP:
                 intakeOn = true;
-                drive.goTo(approachFor(s.flower), DRIVE_POWER, s.flower != Flower.GARDEN && !plowAt(s.flower));
+                drive.goTo(approachFor(s.flower), AUTO_DRIVE_POWER, s.flower != Flower.GARDEN && !plowAt(s.flower));
                 phase = Phase.DRIVE;
                 break;
             case PARK:
                 intakeOn = false;
-                drive.goTo(parkFrom(here), DRIVE_POWER, false);
+                drive.goTo(parkFrom(here), AUTO_DRIVE_POWER, false);
                 phase = Phase.DRIVE;
                 break;
         }
@@ -823,7 +812,7 @@ public class CycleAuto extends LinearOpMode {
             s.spot = spotBy(hive.up);
             note(String.format(Locale.US, "%s is %.0f in away, driving to the %s for the preloads", cellName(hive.up),
                     distance(follower.pose(), map.cellPosition(hive.up)), spotName(s.spot)));
-            drive.goTo(s.spot, DRIVE_POWER, false);
+            drive.goTo(s.spot, AUTO_DRIVE_POWER, false);
             phase = Phase.DRIVE;
             return;
         }
@@ -835,7 +824,7 @@ public class CycleAuto extends LinearOpMode {
     private void startBackOut(Step s) {
         plowDeep = follower.pose();
         backOutPushing = false;
-        drive.goTo(backOutTarget(s), Plow.BACK_OUT_POWER, false);
+        drive.goTo(backOutTarget(s), PLOW_BACK_OUT_POWER, false);
         phaseTimer.reset();
         phase = Phase.BACK_OUT;
     }
@@ -854,12 +843,12 @@ public class CycleAuto extends LinearOpMode {
 
     private static double plowExtraSec(Flower f) {
         if (!plowAt(f)) return 0;
-        return 2 * Plow.FOLD_SEC + 1.0 + (f == Flower.GARDEN ? 1.5 : 0);
+        return 2 * PLOW_FOLD_SEC + 1.0 + (f == Flower.GARDEN ? 1.5 : 0);
     }
 
     private double creepPower(Flower f) {
         if (!plowAt(f)) return INTAKE_POWER;
-        return f == Flower.GARDEN ? GARDEN_CREEP_POWER : Plow.CREEP_POWER;
+        return f == Flower.GARDEN ? GARDEN_CREEP_POWER : PLOW_CREEP_POWER;
     }
 
     private static double creepMaxSec(Flower f) { return f == Flower.GARDEN && plowAt(f) ? GARDEN_CREEP_MAX_SEC : CREEP_MAX_SEC; }
@@ -882,7 +871,7 @@ public class CycleAuto extends LinearOpMode {
     private double foldAfterIn(Step s) {
         // Garden: fold back where the plow came down (it fit there going in), not a fixed 12 in.
         if (s.flower == Flower.GARDEN) return Math.max(1, plowDeep.distance(backOutTarget(s)) - 2);
-        return Plow.CLEAR_IN;
+        return PLOW_CLEAR_IN;
     }
 
     private void nextStep() {
@@ -897,7 +886,7 @@ public class CycleAuto extends LinearOpMode {
 
     private void startVolley(String how) {
         firing = true;
-        gateWait = volleys > 0 && isFarSideShot(current()) ? FAR_SIDE_GATE_WAIT_SEC : 0;
+        gateWait = volleys > 0 && isFarSideShot(current()) ? AUTO_FAR_SIDE_GATE_WAIT_SEC : 0;
         afterPickup = volleys > 0;
         volleys++;
         intakeOn = true;
@@ -930,7 +919,7 @@ public class CycleAuto extends LinearOpMode {
                         if (better.distance(s.spot) > 1) {
                             s.spot = better;
                             note("hive changed on the way, going to the " + spotName(better) + " instead");
-                            drive.goTo(better, DRIVE_POWER, false);
+                            drive.goTo(better, AUTO_DRIVE_POWER, false);
                             break;
                         }
                     }
@@ -1008,16 +997,16 @@ public class CycleAuto extends LinearOpMode {
                     drive.holdHere();
                     plow.up();
                     phase = Phase.PLOW_UP;
-                } else if (phaseTimer.seconds() > Plow.BACK_OUT_MAX_SEC) {
+                } else if (phaseTimer.seconds() > PLOW_BACK_OUT_MAX_SEC) {
                     note(String.format(Locale.US, "only got %.0f in out of the flower in %.0f s, lifting the plow anyway",
-                            backed, Plow.BACK_OUT_MAX_SEC));
+                            backed, PLOW_BACK_OUT_MAX_SEC));
                     drive.holdHere();
                     plow.up();
                     phase = Phase.PLOW_UP;
                 } else if (!backOutPushing && (stuck || !drive.isDriving())) {
                     backOutPushing = true;
                     note(String.format(Locale.US, "plow dragging %.0f in out, backing out harder", backed));
-                    drive.goTo(backOutTarget(s), Plow.BACK_OUT_PUSH_POWER, false);
+                    drive.goTo(backOutTarget(s), PLOW_BACK_OUT_PUSH_POWER, false);
                 }
                 break;
             }
@@ -1097,13 +1086,13 @@ public class CycleAuto extends LinearOpMode {
     }
 
     private String shotInfo() {
-        if (SPEED_FROM_DISTANCE) return solver.describe();
+        if (AUTO_SPEED_FROM_DISTANCE) return solver.describe();
         double speed = Math.hypot(motion.getRobotVxForward(), motion.getRobotVyLeft());
         String moving = speed > 3 ? String.format(Locale.US, ", robot moving %.0f in/s", speed) : "";
-        if (SPEED_FROM_ODOMETRY) return String.format(Locale.US, "%.0f RPM for %.0f in to the %s%s",
+        if (AUTO_SPEED_FROM_ODOMETRY) return String.format(Locale.US, "%.0f RPM for %.0f in to the %s%s",
                 launcherRpm(), aimDistanceIn(), cellName(aimCell()), moving);
         double d = solver.getDistance();
-        return String.format(Locale.US, "%.0f RPM (fixed)%s%s", LAUNCHER_RPM,
+        return String.format(Locale.US, "%.0f RPM (fixed)%s%s", AUTO_LAUNCHER_RPM,
                 Double.isNaN(d) ? "" : String.format(Locale.US, ", %.0f in from the hive", d), moving);
     }
 
@@ -1112,9 +1101,9 @@ public class CycleAuto extends LinearOpMode {
     private double aimDistanceIn() { return distance(follower.pose(), map.cellPosition(aimCell())); }
 
     private double launcherRpm() {
-        if (!SPEED_FROM_ODOMETRY) return LAUNCHER_RPM;
-        return Range.clip(LAUNCHER_RPM + RPM_PER_IN * (aimDistanceIn() - LAUNCHER_RPM_AT_IN),
-                MIN_LAUNCHER_RPM, MAX_LAUNCHER_RPM);
+        if (!AUTO_SPEED_FROM_ODOMETRY) return AUTO_LAUNCHER_RPM;
+        return Range.clip(AUTO_LAUNCHER_RPM + AUTO_RPM_PER_IN * (aimDistanceIn() - AUTO_LAUNCHER_RPM_AT_IN),
+                AUTO_MIN_LAUNCHER_RPM, AUTO_MAX_LAUNCHER_RPM);
     }
 
     private String placement() {
@@ -1164,7 +1153,7 @@ public class CycleAuto extends LinearOpMode {
         if (running) followCamera();
         turret.update(tracker, motion, 0);
         double tableRpm = solver.update(tracker, turret, motion);
-        shooter.setTargetRpm(SPEED_FROM_DISTANCE ? tableRpm : launcherRpm());
+        shooter.setTargetRpm(AUTO_SPEED_FROM_DISTANCE ? tableRpm : launcherRpm());
         boolean parked = phase == Phase.PARKED;
         shooter.setSpinning(!parked);
         boolean waitingToShoot = phase == Phase.AIM || phase == Phase.WAIT_PARTNER || phase == Phase.FIRE;
@@ -1173,8 +1162,8 @@ public class CycleAuto extends LinearOpMode {
         shooter.update();
         atSpeedLoops = shooter.isAtSpeed() ? atSpeedLoops + 1 : 0;
         if (atSpeedLoops == 1) atSpeedTimer.reset();
-        double gateExtra = volleys == 0 ? FIRST_GATE_WAIT_SEC : GATE_EXTRA_WAIT_SEC;
-        warmedUp = atSpeedLoops >= GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= gateExtra;
+        double gateExtra = volleys == 0 ? AUTO_FIRST_GATE_WAIT_SEC : AUTO_GATE_EXTRA_WAIT_SEC;
+        warmedUp = atSpeedLoops >= AUTO_GATE_AT_SPEED_LOOPS && atSpeedTimer.seconds() >= gateExtra;
         if (shooter.getUnjamCount() > unjamsLogged) {
             unjamsLogged = shooter.getUnjamCount();
             note("ball stuck at the gate, backed the feeder off (" + unjamsLogged + " so far)");
