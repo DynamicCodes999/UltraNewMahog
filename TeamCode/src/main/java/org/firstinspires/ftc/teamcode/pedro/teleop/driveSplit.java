@@ -63,7 +63,7 @@ public class driveSplit extends LinearOpMode {
     // Intake
     static final double RB_FEEDER_RPM = 60;            // feeder speed while RB has the intake on (was 100)
     static final double SHOOT_FEEDER_RPM = 500;        // feeder speed while shooting, same as drive (was 400)
-    static final double LAUNCHER_P = 8.0;              // drive and drive split only (Shooter's is 7)
+    static final double LAUNCHER_P = 7.0;              // drive and drive split (same as Shooter, was 8 briefly)
 
     // Turret
     static final double MANUAL_TURRET_POWER = 0.5;
