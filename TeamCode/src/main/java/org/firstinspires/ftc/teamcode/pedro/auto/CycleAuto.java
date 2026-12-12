@@ -45,7 +45,7 @@ public class CycleAuto extends LinearOpMode {
     public static double[] SHOOT_BY_BACK_CELL = {42.7, 125.5};
     public static double[] GARDEN_TURN = {9.8, 28, 270};
     public static double[] GARDEN_PICKUP = {9.8, 9.5, 270};
-    public static double[] GARDEN_PLOW_DOWN_AT = {9.8, 36, 270};
+    public static double[] GARDEN_PLOW_DOWN_AT = {9.8, 24, 270};   // was 36
     public static double[] PARK_MIDDLE_END = {16, 97, 90};
     public static double[] PARK_CORNER_END = {16, 120, 270};
     public static double FAR_FLOWER_DEEPER_IN = 2;
@@ -869,7 +869,8 @@ public class CycleAuto extends LinearOpMode {
     }
 
     private double foldAfterIn(Step s) {
-        if (s.flower == Flower.GARDEN) return Math.max(Plow.CLEAR_IN, plowDeep.distance(backOutTarget(s)) - 2);
+        // Garden: fold back where the plow came down (it fit there going in), not a fixed 12 in.
+        if (s.flower == Flower.GARDEN) return Math.max(1, plowDeep.distance(backOutTarget(s)) - 2);
         return Plow.CLEAR_IN;
     }
 
