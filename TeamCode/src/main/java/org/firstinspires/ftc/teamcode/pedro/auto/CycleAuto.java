@@ -52,6 +52,9 @@ public class CycleAuto extends LinearOpMode {
     public static double GARDEN_PLOW_STOP_SHORT_IN = 6;
     public static int EXTRA_ROUNDS = 2;
 
+    // Partner menu questions. Off: no partner questions, and we act as if the partner does nothing.
+    public static boolean PARTNER_OPTIONS = false;
+
     // Hive
     public static boolean SHOOT_BY_UP_CELL = true;   // false: back spot after the garden and far flower, crowd spot after the wall flower
     public static int FIRST_TIP_BALLS = 3, NEXT_TIP_BALLS = 8;
@@ -172,8 +175,8 @@ public class CycleAuto extends LinearOpMode {
     private static Choice<ParkEnd>[] parkChoices(Alliance a) {
         return options(
                 new Choice<>(ParkEnd.NEAREST, "Whichever end is closer"),
-                new Choice<>(ParkEnd.MIDDLE, "End toward the middle of the field. Partner parks in the corner end"),
-                new Choice<>(ParkEnd.CORNER, "Corner end, by the " + flowerWall(a) + ". Partner parks at the middle end"));
+                new Choice<>(ParkEnd.MIDDLE, "End toward the middle of the field"),
+                new Choice<>(ParkEnd.CORNER, "Corner end, by the " + flowerWall(a)));
     }
 
     // ---------- route ----------
@@ -280,10 +283,11 @@ public class CycleAuto extends LinearOpMode {
         prompter.prompt("alliance", new OptionPrompt<>("Our alliance color", Alliance.RED, Alliance.BLUE))
                 .prompt("start", () -> new OptionPrompt<>("Where is the robot sitting?",
                         startChoices(prompter.getOrDefault("alliance", Alliance.RED))))
-                .prompt("scenario", () -> new OptionPrompt<>("What does our partner's auto do?",
-                        scenarioChoices(prompter.getOrDefault("alliance", Alliance.RED))))
-                .prompt("plan", () -> isCustom(prompter)
-                        ? new OptionPrompt<>("What should we do?", Plan.class) : null)
+                .prompt("scenario", () -> PARTNER_OPTIONS
+                        ? new OptionPrompt<>("What does our partner's auto do?",
+                                scenarioChoices(prompter.getOrDefault("alliance", Alliance.RED))) : null)
+                .prompt("plan", () -> !PARTNER_OPTIONS || isCustom(prompter)
+                        ? new OptionPrompt<>("What should it do?", Plan.class) : null)
                 .prompt("shots", () -> isCustom(prompter)
                         ? new OptionPrompt<>("Does our partner shoot into our hive?", Shots.class) : null)
                 .prompt("area", () -> isCustom(prompter)
@@ -349,7 +353,7 @@ public class CycleAuto extends LinearOpMode {
         clock.reset();
         running = true;
         shooter.setSpinning(true);
-        note(alliance + ", " + startName() + ", " + scenarioName() + ", " + plan + ". Placed: " + placement()
+        note(alliance + ", " + startName() + (PARTNER_OPTIONS ? ", " + scenarioName() : "") + ", " + plan + ". Placed: " + placement()
                 + ". First drive: " + firstDrive());
         note(String.format(Locale.US, "hive: %s up (%s), %d to tip", cellName(hive.up), hiveSource, hive.toTip));
         for (String line : forecast) log.add("        plan " + line);
@@ -391,11 +395,13 @@ public class CycleAuto extends LinearOpMode {
     // ================= menu =================
 
     private static boolean isCustom(Prompter p) {
+        if (!PARTNER_OPTIONS) return false;
         Choice<Scenario> c = p.getOrDefault("scenario", null);
         return c != null && c.value == Scenario.CUSTOM;
     }
 
     private static boolean waitsForPartner(Prompter p) {
+        if (!PARTNER_OPTIONS) return false;
         Choice<Scenario> c = p.getOrDefault("scenario", null);
         if (c == null) return false;
         if (c.value == Scenario.SHOOTS_FIRST) return true;
@@ -407,7 +413,7 @@ public class CycleAuto extends LinearOpMode {
         Choice<StartSpot> s = p.getOrDefault("start", null);
         start = s == null ? StartSpot.AUDIENCE_WALL : s.value;
         Choice<Scenario> sc = p.getOrDefault("scenario", null);
-        scenario = sc == null ? Scenario.NOTHING : sc.value;
+        scenario = !PARTNER_OPTIONS || sc == null ? Scenario.NOTHING : sc.value;
         Choice<ParkEnd> pk = p.getOrDefault("park", null);
         parkEnd = pk == null ? ParkEnd.NEAREST : pk.value;
 
@@ -426,6 +432,7 @@ public class CycleAuto extends LinearOpMode {
                 Choice<Area> a = p.getOrDefault("area", null);
                 partnerArea = a == null ? Area.NONE : a.value;
         }
+        if (!PARTNER_OPTIONS) plan = p.getOrDefault("plan", Plan.EVERYTHING);
         partnerFirst = partnerShots == Shots.BEFORE_US;
         partnerSec = partnerFirst ? p.getOrDefault("partnerSec", 10) : 0;
     }
@@ -445,10 +452,13 @@ public class CycleAuto extends LinearOpMode {
         telemetry.addData("Start", startName());
         telemetry.addData("Place it", placement());
         telemetry.addData("First drive", firstDrive());
-        telemetry.addData("Partner", scenarioName());
-        telemetry.addData("Their shots", shotsLine());
-        telemetry.addData("Their area", areaLine());
-        if (inPartnerEnd(startPose)) telemetry.addLine("HEADS UP: we start in our partner's end. They should start at the other wall.");
+        telemetry.addData("Plan", plan);
+        if (PARTNER_OPTIONS) {
+            telemetry.addData("Partner", scenarioName());
+            telemetry.addData("Their shots", shotsLine());
+            telemetry.addData("Their area", areaLine());
+            if (inPartnerEnd(startPose)) telemetry.addLine("HEADS UP: we start in our partner's end. They should start at the other wall.");
+        }
         telemetry.addData("Park", parkLine());
         telemetry.addData("Hive now", "%s up (%s), %d balls tip it", cellName(hive.up), hiveSource, hive.toTip);
         telemetry.addLine("   Wrong? Dpad up: back cell up. Dpad down: crowd-side up. Dpad left: camera decides");
@@ -487,8 +497,8 @@ public class CycleAuto extends LinearOpMode {
     }
 
     private String parkLine() {
-        if (parkEnd == ParkEnd.MIDDLE) return "loading zone, end toward the middle. Partner parks in the corner end";
-        if (parkEnd == ParkEnd.CORNER) return "loading zone, corner end by the " + flowerWall(alliance) + ". Partner parks at the middle end";
+        if (parkEnd == ParkEnd.MIDDLE) return "loading zone, end toward the middle of the field";
+        if (parkEnd == ParkEnd.CORNER) return "loading zone, corner end by the " + flowerWall(alliance);
         return "loading zone, whichever end is closer when we get there";
     }
 
