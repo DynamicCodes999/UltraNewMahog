@@ -52,7 +52,12 @@ import java.util.Locale;
  * - Stuck or pushed short: it counts the spot as reached and carries on instead of stalling.
  * - Teleop (drive) starts with this auto's pose, turret angle and alliance.
  * - Plow (servo "plow", see Plow.java) at the two flowers: stop out front, plow down, creep in
- *   slowly, wait for the pollen, back out with the plow down, plow up, carry on.
+ *   slowly, wait for the pollen, back out with the plow down, plow up, carry on. At the garden too
+ *   (GARDEN_PLOW): plow down far out at GARDEN_PLOW_DOWN_AT, creep slowly in, back up and push in
+ *   once, then back straight out to GARDEN_PLOW_DOWN_AT and fold it up there.
+ * - "Where does our partner's auto drive?": it stays off that half of our side. Pickups there are
+ *   skipped and it shoots from a spot on our half instead.
+ * - "Where do we park?": one end of the loading zone, leaving the other end for our partner.
  * - Writes cycle_auto_log.txt with the time of every step, to compare against the video.
  * - "Does our partner shoot first? Yes": it holds the preloads with the launcher spinning and the
  *   turret aimed, watching which cell of the hive is up. The moment the camera sees the hive tip
@@ -88,6 +93,26 @@ public class CycleAuto extends LinearOpMode {
      *  It used to turn right at the wall and was too close. x lines the intake up with the outer ball. */
     public static double[] GARDEN_TURN = {9.8, 28, 270};
     public static double[] GARDEN_PICKUP = {9.8, 9.5, 270};
+    /** Use the plow at the garden (CycleAuto only; SmartAuto and AutoTest don't). */
+    public static boolean GARDEN_PLOW = true;
+    /** With the plow: where it stops, folds the plow down, and later backs out to and folds it up.
+     *  Far out from the wall on purpose, so the plow can't catch on anything while it swings.
+     *  Test and move it closer (lower y) if the creep in takes too long. */
+    public static double[] GARDEN_PLOW_DOWN_AT = {9.8, 36, 270};
+    /** With the plow: stop this much farther from the wall than GARDEN_PICKUP, so the plow
+     *  doesn't hit the wall. Lower it if it doesn't reach the pollen. */
+    public static double GARDEN_PLOW_STOP_SHORT_IN = 6;
+    /** With the plow: creep speed into the garden (slower than the flowers' 0.25). */
+    public static double GARDEN_CREEP_POWER = 0.2;
+    /** With the plow: give up creeping in after this long (it starts farther out than a flower). */
+    public static double GARDEN_CREEP_MAX_SEC = 4.0;
+    /** With the plow: back up and push in again this many times at the garden. */
+    public static int GARDEN_PUMPS = 1;
+
+    /** Parking: each end of the loading zone (red x 0 to 11, y 97 to 120), with about half the
+     *  robot in it, so our partner fits at the other end. FieldMap's A and B overlap each other. */
+    public static double[] PARK_CROWD_END = {16, 97, 90};
+    public static double[] PARK_FAR_END = {16, 120, 270};
     /** Tilt the camera this many degrees lower than in drive while looking at the hive. */
     public static double CAMERA_DOWN_DEG = 5;
 
@@ -215,6 +240,8 @@ public class CycleAuto extends LinearOpMode {
     private StartSpot start = StartSpot.AUDIENCE_WALL;
     private Plan plan = Plan.EVERYTHING;
     private boolean partnerFirst = false;
+    private AutoSettings.PartnerSide partnerSide = AutoSettings.PartnerSide.NONE;
+    private AutoSettings.ParkSpot parkChoice = AutoSettings.ParkSpot.NEAREST;
     private double partnerSec = 0;
     private Pose startPose;
     private final List<Step> route = new ArrayList<>();
@@ -252,6 +279,10 @@ public class CycleAuto extends LinearOpMode {
                 .prompt("partnerSec", () -> prompter.getOrDefault("first", FirstShot.US) == FirstShot.PARTNER
                         ? new ValuePrompt<>("Longest to wait for the tip (seconds)", Integer.class, 1, 25, 10, 1)
                         : null)
+                .prompt("partnerSide", new OptionPrompt<>("Where does our partner's auto drive? We stay off that half",
+                        AutoSettings.PartnerSide.class))
+                .prompt("park", new OptionPrompt<>("Where do we park? Our partner takes the other end",
+                        AutoSettings.ParkSpot.class))
                 .showSummary();
         while (opModeInInit() && !prompter.isCompleted()) prompter.run();
         alliance = prompter.getOrDefault("alliance", Alliance.RED);
@@ -261,6 +292,8 @@ public class CycleAuto extends LinearOpMode {
         int delaySec = prompter.getOrDefault("delay", 0);
         partnerFirst = prompter.getOrDefault("first", FirstShot.US) == FirstShot.PARTNER;
         partnerSec = partnerFirst ? prompter.getOrDefault("partnerSec", 10) : 0;
+        partnerSide = prompter.getOrDefault("partnerSide", AutoSettings.PartnerSide.NONE);
+        parkChoice = prompter.getOrDefault("park", AutoSettings.ParkSpot.NEAREST);
         // The menu buttons count as presses too. Clear them, or a B from the menu switches to red below.
         for (com.qualcomm.robotcore.hardware.Gamepad g : new com.qualcomm.robotcore.hardware.Gamepad[]{gamepad1, gamepad2}) {
             g.xWasPressed(); g.bWasPressed(); g.aWasPressed(); g.yWasPressed();
@@ -305,6 +338,9 @@ public class CycleAuto extends LinearOpMode {
             telemetry.addData("Place it", placement());
             telemetry.addData("First drive", firstDrive());
             telemetry.addData("Plan", plan);
+            telemetry.addData("Partner", partnerSide == AutoSettings.PartnerSide.NONE ? "anywhere, we go anywhere"
+                    : "uses " + (partnerSide == AutoSettings.PartnerSide.FAR_HALF ? "the far half" : "the crowd half") + ", we stay off it");
+            telemetry.addData("Park", parkChoice);
             if (partnerFirst) telemetry.addData("Partner first", "shoots when the hive tips (%s up now), or after %.0f s",
                     tracker.getUpCell() == null ? "don't know which cell" : cellName(tracker.getUpCell()), partnerSec);
             telemetry.addData("Camera", !tracker.isConnected() ? "NOT CONNECTED, aiming by odometry only"
@@ -401,6 +437,7 @@ public class CycleAuto extends LinearOpMode {
     }
 
     private void addTrip(Flower f) {
+        if (inPartnerHalf(pickupSpot(f))) return;   // that's where our partner drives
         String name = f == Flower.GARDEN ? "garden" : f == Flower.ALLIANCE_WALL ? "wall flower" : "far flower";
         route.add(new Step("pick up at the " + name, Job.PICKUP, f, pickupSpot(f)));
         route.add(new Step("shoot after the " + name, Job.SHOOT, null, shootSpotAfter(f)));
@@ -408,7 +445,13 @@ public class CycleAuto extends LinearOpMode {
 
     /** Where the intake ends up at a pickup. */
     private Pose pickupSpot(Flower f) {
-        if (f == Flower.GARDEN) return map.pose(GARDEN_PICKUP);
+        if (f == Flower.GARDEN) {
+            Pose g = map.pose(GARDEN_PICKUP);
+            if (!plowAt(f)) return g;
+            // Plow down: stop short of the wall, straight back along the heading.
+            return new Pose(g.x() - GARDEN_PLOW_STOP_SHORT_IN * Math.cos(g.heading()),
+                    g.y() - GARDEN_PLOW_STOP_SHORT_IN * Math.sin(g.heading()), g.heading());
+        }
         Pose p = map.flower(f);
         if (f != Flower.SCORING_SIDE) return p;
         return new Pose(p.x() + FAR_FLOWER_DEEPER_IN * Math.cos(p.heading()),
@@ -417,13 +460,28 @@ public class CycleAuto extends LinearOpMode {
 
     /** Where it turns to face a pickup before creeping in. */
     private Pose approachFor(Flower f) {
-        return f == Flower.GARDEN ? map.pose(GARDEN_TURN) : map.flowerApproach(f);
+        if (f == Flower.GARDEN) return map.pose(plowAt(f) ? GARDEN_PLOW_DOWN_AT : GARDEN_TURN);
+        return map.flowerApproach(f);
     }
 
-    /** A shooting spot turned to face the hive. */
+    /** In the half of our side the partner said they use (red y under 72 is the crowd half). */
+    private boolean inPartnerHalf(Pose p) {
+        if (partnerSide == AutoSettings.PartnerSide.NONE) return false;
+        double redY = alliance == Alliance.BLUE ? 144 - p.y() : p.y();
+        return (redY < 72) == (partnerSide == AutoSettings.PartnerSide.AUDIENCE_HALF);
+    }
+
+    /** A shooting spot turned to face the hive, moved to our half if the partner uses the other. */
     private Pose shootSpotAfter(Flower f) {
         double[] xy = f == Flower.GARDEN ? SHOOT_AFTER_GARDEN
                 : f == Flower.ALLIANCE_WALL ? SHOOT_AFTER_WALL_FLOWER : SHOOT_AFTER_FAR_FLOWER;
+        Pose first = shootSpotAt(xy);
+        if (!inPartnerHalf(first)) return first;
+        // The usual spot is in the partner's half: use the spot in the other half.
+        return shootSpotAt(xy[1] < 72 ? SHOOT_AFTER_FAR_FLOWER : SHOOT_AFTER_WALL_FLOWER);
+    }
+
+    private Pose shootSpotAt(double[] xy) {
         double hx = FieldMap.HIVE_FACE_X, hy = (FieldMap.AUDIENCE_CELL[1] + FieldMap.FAR_CELL[1]) / 2;
         // Step back from the hive along the line to its center, staying 12 in off the walls.
         double away = Math.hypot(xy[0] - hx, xy[1] - hy);
@@ -437,7 +495,9 @@ public class CycleAuto extends LinearOpMode {
     }
 
     private Pose parkFrom(Pose p) {
-        Pose a = map.park(AutoSettings.ParkSpot.A), b = map.park(AutoSettings.ParkSpot.B);
+        Pose a = map.pose(PARK_CROWD_END), b = map.pose(PARK_FAR_END);
+        if (parkChoice == AutoSettings.ParkSpot.A) return a;
+        if (parkChoice == AutoSettings.ParkSpot.B) return b;
         return p.distance(a) <= p.distance(b) ? a : b;
     }
 
@@ -470,7 +530,7 @@ public class CycleAuto extends LinearOpMode {
         }
         if (s.job == Job.PICKUP) {
             Pose approach = approachFor(s.flower), in = s.spot;
-            double t = drive.estimateSec(from, approach) + drive.estimateSec(approach, in) + PICKUP_DWELL_SEC + Plow.extraSec(s.flower) + pumpSec(s.flower);
+            double t = drive.estimateSec(from, approach) + drive.estimateSec(approach, in) + PICKUP_DWELL_SEC + plowExtraSec(s.flower) + pumpSec(s.flower);
             Pose shot = nextShootSpot(i);
             return shot == null ? t + parkCost(in) : t + drive.estimateSec(in, shot) + SHOOT_EST_SEC + parkCost(shot);
         }
@@ -491,7 +551,7 @@ public class CycleAuto extends LinearOpMode {
                 t += SHOOT_EST_SEC;
             } else if (s.job == Job.PICKUP) {
                 Pose approach = approachFor(s.flower);
-                t += drive.estimateSec(from, approach) + drive.estimateSec(approach, s.spot) + PICKUP_DWELL_SEC + Plow.extraSec(s.flower) + pumpSec(s.flower);
+                t += drive.estimateSec(from, approach) + drive.estimateSec(approach, s.spot) + PICKUP_DWELL_SEC + plowExtraSec(s.flower) + pumpSec(s.flower);
                 from = s.spot;
             } else {
                 t += parkCost(from);
@@ -554,7 +614,7 @@ public class CycleAuto extends LinearOpMode {
 
                 // flower
                 // Flowers with the plow: stop out front so the plow can fold down before creeping in.
-                drive.goTo(approachFor(s.flower), DRIVE_POWER, s.flower != Flower.GARDEN && !Plow.usedAt(s.flower));
+                drive.goTo(approachFor(s.flower), DRIVE_POWER, s.flower != Flower.GARDEN && !plowAt(s.flower));
                 phase = Phase.DRIVE;
                 break;
             case PARK:
@@ -569,7 +629,7 @@ public class CycleAuto extends LinearOpMode {
     private void startBackOut(Step s) {
         plowDeep = follower.pose();
         backOutPushing = false;
-        drive.goTo(Plow.backOutTarget(plowDeep, s.spot.heading()), Plow.BACK_OUT_POWER, false);
+        drive.goTo(backOutTarget(s), Plow.BACK_OUT_POWER, false);
         phaseTimer.reset();
         phase = Phase.BACK_OUT;
     }
@@ -585,11 +645,46 @@ public class CycleAuto extends LinearOpMode {
         phase = Phase.PUMP_BACK;
     }
 
-    /** Creep speed at a pickup: slower with the plow down. */
-    private double creepPower(Flower f) { return Plow.usedAt(f) ? Plow.CREEP_POWER : INTAKE_POWER; }
+    /** Whether the plow goes down at this pickup (the garden only in CycleAuto, with GARDEN_PLOW). */
+    private static boolean plowAt(Flower f) { return f == Flower.GARDEN ? GARDEN_PLOW : Plow.usedAt(f); }
+
+    /** Extra time the plow adds at a pickup, for the park timer. */
+    private static double plowExtraSec(Flower f) {
+        if (!plowAt(f)) return 0;
+        return 2 * Plow.FOLD_SEC + 1.0 + (f == Flower.GARDEN ? 1.5 : 0);   // the garden creep starts farther out
+    }
+
+    /** Creep speed at a pickup: slower with the plow down, slowest at the garden. */
+    private double creepPower(Flower f) {
+        if (!plowAt(f)) return INTAKE_POWER;
+        return f == Flower.GARDEN ? GARDEN_CREEP_POWER : Plow.CREEP_POWER;
+    }
+
+    private static double creepMaxSec(Flower f) { return f == Flower.GARDEN && plowAt(f) ? GARDEN_CREEP_MAX_SEC : CREEP_MAX_SEC; }
+
+    /** Back-up-and-push-in count at a pickup. The garden only with the plow. */
+    private static int pumpsAt(Flower f) {
+        if (f != Flower.GARDEN) return FLOWER_PUMPS;
+        return plowAt(f) ? GARDEN_PUMPS : 0;
+    }
 
     /** Time the back-up-and-push-in adds at a pickup, for the park timer. */
-    private static double pumpSec(Flower f) { return f == Flower.GARDEN ? 0 : FLOWER_PUMPS * 2 * PUMP_MAX_SEC * 0.75; }
+    private static double pumpSec(Flower f) { return pumpsAt(f) * 2 * PUMP_MAX_SEC * 0.75; }
+
+    /** Where it backs out to with the plow down: the garden goes back to where the plow came down. */
+    private Pose backOutTarget(Step s) {
+        if (s.flower == Flower.GARDEN) {
+            Pose o = approachFor(Flower.GARDEN);
+            return new Pose(o.x(), o.y(), s.spot.heading());
+        }
+        return Plow.backOutTarget(plowDeep, s.spot.heading());
+    }
+
+    /** How far back from the deepest point before the plow folds up. */
+    private double foldAfterIn(Step s) {
+        if (s.flower == Flower.GARDEN) return Math.max(Plow.CLEAR_IN, plowDeep.distance(backOutTarget(s)) - 2);
+        return Plow.CLEAR_IN;
+    }
 
     private void nextStep() {
         index++;
@@ -640,7 +735,7 @@ public class CycleAuto extends LinearOpMode {
                 } else if (s.job == Job.PICKUP && there) {
                     if (stuck) note("stopped short of the flower, creeping in from here");
                     phaseTimer.reset();
-                    if (Plow.usedAt(s.flower)) {
+                    if (plowAt(s.flower)) {
                         drive.holdHere();
                         plow.down();
                         phase = Phase.PLOW_DOWN;
@@ -657,16 +752,16 @@ public class CycleAuto extends LinearOpMode {
             }
             case PLOW_DOWN:
                 if (plow.isSettled()) {
-                    drive.goTo(s.spot, Plow.CREEP_POWER, false);   // slow, plow down
+                    drive.goTo(s.spot, creepPower(s.flower), false);   // slow, plow down
                     phaseTimer.reset();
                     phase = Phase.CREEP;
                 }
                 break;
             case CREEP:
-                if (drive.arrived() || stuck || phaseTimer.seconds() > CREEP_MAX_SEC) {
+                if (drive.arrived() || stuck || phaseTimer.seconds() > creepMaxSec(s.flower)) {
                     drive.holdHere();
                     pickupStartGrabs = counter.grabsTotal();
-                    pumpsLeft = s.flower == Flower.GARDEN ? 0 : FLOWER_PUMPS;
+                    pumpsLeft = pumpsAt(s.flower);
                     phaseTimer.reset();
                     if (pumpsLeft > 0) startPumpBack(s);
                     else phase = Phase.DWELL;
@@ -704,7 +799,7 @@ public class CycleAuto extends LinearOpMode {
                 // Fold the plow only once the robot is really out: CLEAR_IN back from the deepest point.
                 // Slowing down or "stuck" doesn't count any more (that's the plow dragging, still in).
                 double backed = follower.pose().distance(plowDeep);
-                if (backed >= Plow.CLEAR_IN) {
+                if (backed >= foldAfterIn(s)) {
                     drive.holdHere();
                     plow.up();
                     phase = Phase.PLOW_UP;
@@ -717,7 +812,7 @@ public class CycleAuto extends LinearOpMode {
                 } else if (!backOutPushing && (stuck || !drive.isDriving())) {
                     backOutPushing = true;   // the plow is dragging: back out harder
                     note(String.format(Locale.US, "plow dragging %.0f in out, backing out harder", backed));
-                    drive.goTo(Plow.backOutTarget(plowDeep, s.spot.heading()), Plow.BACK_OUT_PUSH_POWER, false);
+                    drive.goTo(backOutTarget(s), Plow.BACK_OUT_PUSH_POWER, false);
                 }
                 break;
             }
